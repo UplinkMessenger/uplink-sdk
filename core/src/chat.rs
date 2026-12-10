@@ -529,7 +529,7 @@ impl SpaceChat {
     fn answers(&self, asker: &str) -> bool {
         let s = self.state.lock().unwrap();
         let lowest = s.present.keys().filter(|id| *id != asker).min();
-        lowest.map_or(true, |l| s.me.as_str() <= l.as_str())
+        lowest.is_none_or(|l| s.me.as_str() <= l.as_str())
     }
 
     fn heard(&self, from: &str, payload: &[u8]) {
@@ -692,7 +692,7 @@ impl SpaceChat {
                         );
                     }
                 }
-                if roster.sig.is_some() && m["v"].as_i64().map_or(true, |v| roster.version > v) {
+                if roster.sig.is_some() && m["v"].as_i64().is_none_or(|v| roster.version > v) {
                     let _ = self.say(
                         json!({"t": "roster", "to": from, "r": roster.to_json()}),
                         false,

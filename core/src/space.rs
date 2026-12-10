@@ -156,7 +156,7 @@ impl Space {
     /// The space a link is (or just the part after its `#`).
     pub fn from_link(link: &str) -> Result<Self, Error> {
         let (link, relay) = match (link.rfind('@'), link.find('#')) {
-            (Some(at), hash) if hash.map_or(true, |h| at > h) => {
+            (Some(at), hash) if hash.is_none_or(|h| at > h) => {
                 (&link[..at], Some(link[at + 1..].to_lowercase()))
             }
             _ => (link, None),

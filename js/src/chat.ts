@@ -1,0 +1,464 @@
+/**
+ * A space's chat (`lib/voice/hangout.dart`, `HangoutRoom`; `core/src/chat.rs`): its room on the hub, sealed with the
+ * space's key, where messages, edits, deletions, the roster and moderation are said. Each packet is JSON with its kind
+ * in `t`.
+ *
+ * History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
+ * joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
+ * answers (`hist`), so one copy comes back, not one from each.
+ */
+import { open as openSealed, randomBytes, seal, toHex, utf8 } from './crypto.ts';
+import { Emitter } from './emitter.ts';
+import type { Hub, HubEvent } from './hub.ts';
+import { stringify } from './json.ts';
+import { type Perm, Role, Roster } from './roster.ts';
+import type { Space } from './space.ts';
+
+/** The most messages kept here and handed to someone catching up. */
+export const KEEP = 5000;
+const ANSWER_MOST = 1000;
+
+type Json = Record<string, unknown>;
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/** A message in a space's chat. */
+export interface Message {
+  /** 16 hex digits, made by its writer. */
+  id: string;
+  /** Its writer's name on the hub, as the hub said it. */
+  from: string;
+  /** The name its writer wrote under. */
+  name: string;
+  /** The words. */
+  text: string;
+  /** When it was written, in milliseconds since 1970. */
+  at: number;
+  /** When it was last edited. */
+  edited: number | null;
+  /** The message it replies to. */
+  replyTo: string | null;
+  /** The thread it is in: the id of the message the thread hangs from. */
+  thread: string | null;
+  /** Everything it said, for what this library doesn't read yet (files, stickers, polls…). */
+  raw: Json;
+}
+
+/** A message as said in the room: who wrote it is not in it, since the hub says who sent it. */
+export function messageJson(m: Message): Json {
+  const j: Json = { id: m.id, x: m.text, at: m.at, n: m.name };
+  if (m.edited != null) j.ed = m.edited;
+  if (m.replyTo != null) j.rp = { id: m.replyTo };
+  if (m.thread != null) j.th = m.thread;
+  return j;
+}
+
+/** A message from what `from` said; null where it is not one. */
+export function messageOf(j: Json, from: string): Message | null {
+  const { id, x, at } = j;
+  if (typeof id !== 'string' || typeof x !== 'string' || !isCount(at)) return null;
+  const extras = 'a' in j || 'st' in j || 'pl' in j;
+  const text = (extras ? (typeof j.w === 'string' ? j.w : '') : x).trim();
+  if (!text && !extras) return null;
+  const th = typeof j.th === 'string' && j.th && j.th.length <= 64 && j.th !== id ? j.th : null;
+  const rp = j.rp && typeof j.rp === 'object' && typeof (j.rp as Json).id === 'string' ? ((j.rp as Json).id as string) : null;
+  return {
+    id,
+    from,
+    name: typeof j.n === 'string' ? j.n.trim() : '',
+    text: [...text].slice(0, 4000).join(''),
+    at,
+    edited: isCount(j.ed) ? j.ed : null,
+    replyTo: rp,
+    thread: th,
+    raw: j,
+  };
+}
+
+function stored(m: Message): Json {
+  return { ...(m.raw && typeof m.raw === 'object' ? m.raw : messageJson(m)), f: m.from };
+}
+
+/** Someone in the space's chat. */
+export interface Person {
+  id: string;
+  name: string;
+  username: string | null;
+}
+
+/** What happens in a space's chat. */
+export type ChatEvent =
+  /** A message, new or caught up on. */
+  | { type: 'message'; message: Message }
+  /** A message was edited. */
+  | { type: 'edited'; id: string; text: string }
+  /** A message was taken away. */
+  | { type: 'deleted'; id: string }
+  /** Someone said who they are. */
+  | { type: 'hello'; person: Person }
+  /** Someone left. */
+  | { type: 'left'; id: string }
+  /** Someone started or stopped typing. */
+  | { type: 'typing'; id: string; on: boolean }
+  /** A newer roster was taken. */
+  | { type: 'roster'; roster: Roster }
+  /** This install was put out of the space. */
+  | { type: 'removed'; banned: boolean }
+  /** The relay connection closed. */
+  | { type: 'closed' };
+
+const order = (a: Message, b: Message) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** A space's chat, open: joined on the hub, hearing and saying. */
+export class SpaceChat {
+  readonly hub: Hub;
+  readonly space: Space;
+  readonly room: string;
+  #name: string;
+  #roster: Roster;
+  /** Oldest first, by when written and then id. */
+  #messages: Message[] = [];
+  #byId = new Map<string, Message>();
+  #present = new Map<string, Person>();
+  #events = new Emitter<ChatEvent>();
+  #off: () => void;
+
+  private constructor(hub: Hub, space: Space, name: string) {
+    this.hub = hub;
+    this.space = space;
+    this.room = space.chatRoom;
+    this.#name = name;
+    this.#roster = Roster.first(space.owner, space.kind);
+    // Listen before joining: the room's kept packets come right after the join's answer.
+    this.#off = hub.on((e) => this.#hubSaid(e));
+  }
+
+  /** Joins `space`'s chat on `hub`, as `name`, and asks for what was missed. */
+  static async open(hub: Hub, space: Space, name: string): Promise<SpaceChat> {
+    const chat = new SpaceChat(hub, space, name);
+    try {
+      await hub.join(chat.room, space.chatToken);
+    } catch (err) {
+      chat.#off();
+      throw err;
+    }
+    chat.#greet(null, true);
+    chat.#askSync();
+    return chat;
+  }
+
+  /** Calls `fn` with everything that happens from now on. Answers the function that stops it. */
+  on(fn: (e: ChatEvent) => void): () => void {
+    return this.#events.on(fn);
+  }
+
+  /** The first thing that happens from now on that `pick` answers something for. */
+  next<R>(pick: (e: ChatEvent) => R | undefined, ms?: number): Promise<R> {
+    return this.#events.next(pick, ms);
+  }
+
+  /** The messages held, oldest first. */
+  get messages(): Message[] {
+    return [...this.#messages];
+  }
+
+  /** Who has said they are here. */
+  get people(): Person[] {
+    return [...this.#present.values()];
+  }
+
+  /** The roster believed now. */
+  get roster(): Roster {
+    return this.#roster.clone();
+  }
+
+  get #me(): string {
+    return this.hub.id;
+  }
+
+  #hubSaid(e: HubEvent): void {
+    switch (e.type) {
+      case 'roomPacket':
+        if (e.room === this.room) this.#heard(e.from, e.payload);
+        break;
+      case 'roomWent':
+        if (e.room === this.room) {
+          this.#present.delete(e.id);
+          this.#events.emit({ type: 'left', id: e.id });
+        }
+        break;
+      case 'roomCame':
+        // A newcomer is told who is here: once, to them alone.
+        if (e.room === this.room) this.#greet(e.id, false);
+        break;
+      case 'closed':
+        this.#events.emit({ type: 'closed' });
+        this.#off();
+        break;
+    }
+  }
+
+  #add(m: Message): boolean {
+    if (this.#byId.has(m.id)) return false;
+    this.#byId.set(m.id, m);
+    // Mostly at the end: find the place from the back.
+    let i = this.#messages.length;
+    while (i > 0 && order(this.#messages[i - 1]!, m) > 0) i--;
+    this.#messages.splice(i, 0, m);
+    while (this.#messages.length > KEEP) this.#byId.delete(this.#messages.shift()!.id);
+    return true;
+  }
+
+  #say(what: Json, keep: boolean, to: string | null): void {
+    const sealed = seal(this.space.key, utf8(stringify(what)));
+    if (to && !keep) this.hub.sendRoomTo(this.room, to, sealed);
+    else this.hub.sendRoom(this.room, sealed, keep);
+  }
+
+  #greet(to: string | null, ask: boolean): void {
+    const hi: Json = { t: 'hi', n: this.#name, a: false };
+    if (ask) hi.q = true;
+    try {
+      this.#say(hi, false, to);
+    } catch {
+      // closed: nothing to greet
+    }
+  }
+
+  #askSync(): void {
+    const since = this.#messages.at(-1)?.at ?? 0;
+    try {
+      this.#say({ t: 'sync?', since, v: this.#roster.version, av: 0, pv: 0 }, false, null);
+    } catch {
+      // closed
+    }
+  }
+
+  /** Writes `text` in the chat. Answers the message as sent. */
+  async send(text: string, options: { replyTo?: string; thread?: string } = {}): Promise<Message> {
+    const t = text.trim();
+    if (!t) throw new Error('nothing to send');
+    if (!this.#roster.can(this.#me, 'chat')) throw new Error("not allowed: this space's roles don't let you write");
+    const m: Message = {
+      id: toHex(randomBytes(8)),
+      from: this.#me,
+      name: this.#name,
+      text: [...t].slice(0, 4000).join(''),
+      at: Date.now(),
+      edited: null,
+      replyTo: options.replyTo ?? null,
+      thread: options.thread ?? null,
+      raw: {},
+    };
+    m.raw = messageJson(m);
+    this.#say({ t: 'msg', ...messageJson(m) }, true, null);
+    this.#add(m);
+    return m;
+  }
+
+  /** Edits one of this install's own messages. */
+  edit(id: string, text: string): void {
+    const m = this.#byId.get(id);
+    if (!m) throw new Error('no such message');
+    if (m.from !== this.#me) throw new Error('not allowed: only its writer edits a message');
+    const at = Date.now();
+    m.text = text.trim();
+    m.edited = at;
+    this.#say({ t: 'edit', id, x: text.trim(), ed: at }, true, null);
+  }
+
+  /** Takes a message away: one's own, or anyone's below one with the right to manage messages. */
+  delete(id: string): void {
+    const m = this.#byId.get(id);
+    const r = this.#roster;
+    if (m && !(m.from === this.#me || r.isOwner(this.#me) || (r.can(this.#me, 'manageMessages') && r.outranks(this.#me, m.from))))
+      throw new Error("not allowed: you can't delete that message");
+    this.#say({ t: 'del', id }, true, null);
+    this.#drop(id);
+  }
+
+  /** Says this install is typing, or stopped. */
+  typing(on: boolean): void {
+    this.#say({ t: 'typing', on }, false, null);
+  }
+
+  /** Signs and says a new roster, made by `change` from the one held. Only the owner and admins can. */
+  updateRoster(change: (r: Roster) => void): Roster {
+    if (!this.#roster.canManage(this.#me)) throw new Error('not allowed: only the owner and admins change the roles');
+    const n = this.#roster.next();
+    change(n);
+    const signed = n.signedBy(this.hub.keys);
+    if (!signed.trustedFor(this.space.owner)) throw new Error('not allowed: that roster would not be believed');
+    this.#say({ t: 'roster', r: signed.toJson() }, true, null);
+    this.#takeRoster(signed);
+    return signed;
+  }
+
+  /** Bans `id` for good and puts them out now. */
+  ban(id: string): void {
+    if (!this.#roster.can(this.#me, 'ban') || !this.#roster.outranks(this.#me, id))
+      throw new Error("not allowed: you can't ban them");
+    this.updateRoster((r) => r.banned.add(id));
+    this.#say({ t: 'kick', to: id }, false, null);
+  }
+
+  /** Lets `id` back in. */
+  unban(id: string): void {
+    this.updateRoster((r) => r.banned.delete(id));
+  }
+
+  /** Gives `id` a role (`moderator`, `member`, or one of the space's own). Admin is {@link SpaceChat.grantAdmin}. */
+  setRole(id: string, role: string): void {
+    if (role === Role.ADMIN) return this.grantAdmin(id);
+    this.updateRoster((r) => {
+      r.assigned.set(id, role);
+      r.adminGrants.delete(id);
+    });
+  }
+
+  /** Names `id` an admin: only the owner can. */
+  grantAdmin(id: string): void {
+    if (!this.#roster.isOwner(this.hub.keys.id)) throw new Error('not allowed: only the owner names admins');
+    this.updateRoster((r) => r.grantAdmin(this.hub.keys, id));
+  }
+
+  /** Puts `id` out now; they can come back. */
+  remove(id: string): void {
+    if (!this.#roster.can(this.#me, 'removeMembers') || !this.#roster.outranks(this.#me, id))
+      throw new Error("not allowed: you can't remove them");
+    this.#say({ t: 'kick', to: id }, false, null);
+  }
+
+  /** Leaves the chat's room. */
+  close(): void {
+    this.#off();
+    if (!this.hub.closed) this.hub.leave(this.room);
+  }
+
+  #drop(id: string): void {
+    const m = this.#byId.get(id);
+    if (!m) return;
+    this.#byId.delete(id);
+    const i = this.#messages.indexOf(m);
+    if (i >= 0) this.#messages.splice(i, 1);
+    this.#events.emit({ type: 'deleted', id });
+  }
+
+  #takeRoster(r: Roster): void {
+    this.#roster = r;
+    this.#events.emit({ type: 'roster', roster: r.clone() });
+  }
+
+  /** Whether this install answers `asker`'s catching up: the lowest name of those here besides them. */
+  #answers(asker: string): boolean {
+    let lowest: string | null = null;
+    for (const id of this.#present.keys()) if (id !== asker && (lowest === null || id < lowest)) lowest = id;
+    return lowest === null || this.#me <= lowest;
+  }
+
+  #heard(from: string, payload: Uint8Array): void {
+    const clear = openSealed(this.space.key, payload);
+    if (!clear) return;
+    let m: Json;
+    try {
+      m = JSON.parse(new TextDecoder().decode(clear));
+    } catch {
+      return;
+    }
+    if (!m || typeof m !== 'object') return;
+    const me = this.#me;
+    if (typeof m.to === 'string' && m.to !== me) return;
+    const roster = this.#roster;
+    if (roster.banned.has(from)) return;
+    const can = (p: Perm) => roster.can(from, p);
+    switch (m.t) {
+      case 'typing':
+        if (from !== me) this.#events.emit({ type: 'typing', id: from, on: m.on === true });
+        break;
+      case 'hi': {
+        if (from === me) break;
+        const p: Person = {
+          id: from,
+          name: typeof m.n === 'string' ? m.n.trim() : '',
+          username: typeof m.u === 'string' ? m.u : null,
+        };
+        this.#present.set(from, p);
+        this.#events.emit({ type: 'hello', person: p });
+        if (m.q === true) this.#greet(from, false);
+        break;
+      }
+      case 'msg': {
+        const msg = messageOf(m, from);
+        if (msg && can('chat') && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+        break;
+      }
+      case 'hist':
+        for (const j of Array.isArray(m.m) ? m.m : []) {
+          if (!j || typeof j !== 'object' || typeof j.f !== 'string') continue;
+          const msg = messageOf(j, j.f);
+          if (msg && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+        }
+        break;
+      case 'edit': {
+        const { id, x, ed } = m;
+        if (typeof id !== 'string' || typeof x !== 'string' || !isCount(ed)) break;
+        const msg = this.#byId.get(id);
+        if (msg && msg.from === from) {
+          msg.text = x.trim();
+          msg.edited = ed;
+          this.#events.emit({ type: 'edited', id, text: x.trim() });
+        }
+        break;
+      }
+      case 'del': {
+        if (typeof m.id !== 'string') break;
+        const msg = this.#byId.get(m.id);
+        if (msg && (msg.from === from || roster.isOwner(from) || (can('manageMessages') && roster.outranks(from, msg.from))))
+          this.#drop(m.id);
+        break;
+      }
+      case 'roster': {
+        const r = Roster.fromJson(m.r);
+        if (r && r.version > roster.version && r.trustedFor(this.space.owner)) this.#takeRoster(r);
+        break;
+      }
+      case 'kick':
+        if (m.to === me && can('removeMembers') && roster.outranks(from, me)) {
+          this.#events.emit({ type: 'removed', banned: roster.banned.has(me) });
+          this.close();
+        }
+        break;
+      case 'sync?':
+        if (from !== me) this.#answerSync(from, m, roster);
+        break;
+    }
+  }
+
+  #answerSync(from: string, m: Json, roster: Roster): void {
+    if (this.#answers(from)) {
+      const since = isCount(m.since) ? m.since : 0;
+      const have = Array.isArray(m.have) ? new Set(m.have.filter((x): x is string => typeof x === 'string')) : null;
+      const fromAt = isCount(m.from) ? m.from : 0;
+      const all = this.#messages.filter((x) =>
+        have === null ? x.at > since : (x.at >= fromAt || x.at > since) && !have.has(x.id.slice(0, 12)),
+      );
+      const missed = all.slice(Math.max(0, all.length - ANSWER_MOST)).map(stored);
+      // In lots that fit one packet of the relay's 64 KB.
+      let lot: Json[] = [];
+      let size = 0;
+      for (const x of missed) {
+        const n = utf8(stringify(x)).length;
+        if (size + n > 48_000 && lot.length) {
+          this.#say({ t: 'hist', to: from, m: lot }, false, from);
+          lot = [];
+          size = 0;
+        }
+        size += n;
+        lot.push(x);
+      }
+      if (lot.length) this.#say({ t: 'hist', to: from, m: lot }, false, from);
+    }
+    if (roster.sig && (!Number.isInteger(m.v) || roster.version > (m.v as number)))
+      this.#say({ t: 'roster', to: from, r: roster.toJson() }, false, from);
+  }
+}

@@ -144,18 +144,7 @@ impl Hub {
         let (mut sink, mut stream) = ws.split();
 
         // The hub speaks first, with a number made for this connection.
-        let hello = tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(m) = stream.next().await {
-                if let Ws::Text(t) = m? {
-                    return Ok::<Value, Error>(
-                        serde_json::from_str(&t).map_err(|e| Error::Other(e.to_string()))?,
-                    );
-                }
-            }
-            Err(Error::Closed)
-        })
-        .await
-        .map_err(|_| Error::Timeout)??;
+        let hello = next_json(&mut stream).await?;
         let nonce = hello["hello"]
             .as_str()
             .and_then(|h| hex::decode(h).ok())
@@ -168,20 +157,9 @@ impl Hub {
             sign_in["v"] = 2.into();
             sign_in["host"] = host.into();
         }
-        sink.send(Ws::Text(sign_in.to_string().into())).await?;
+        sink.send(Ws::Text(sign_in.to_string())).await?;
 
-        let answer = tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(m) = stream.next().await {
-                if let Ws::Text(t) = m? {
-                    return Ok::<Value, Error>(
-                        serde_json::from_str(&t).map_err(|e| Error::Other(e.to_string()))?,
-                    );
-                }
-            }
-            Err(Error::Closed)
-        })
-        .await
-        .map_err(|_| Error::Timeout)??;
+        let answer = next_json(&mut stream).await?;
         if answer["ok"] != true {
             return Err(Error::Refused(
                 answer["err"].as_str().unwrap_or("signing in").to_string(),
@@ -276,14 +254,14 @@ impl Hub {
     fn text(&self, v: Value) -> Result<(), Error> {
         self.inner
             .out
-            .send(Ws::Text(v.to_string().into()))
+            .send(Ws::Text(v.to_string()))
             .map_err(|_| Error::Closed)
     }
 
     fn binary(&self, b: Vec<u8>) -> Result<(), Error> {
         self.inner
             .out
-            .send(Ws::Binary(b.into()))
+            .send(Ws::Binary(b))
             .map_err(|_| Error::Closed)
     }
 
@@ -475,6 +453,23 @@ impl Inner {
         }
         let _ = self.events.send(HubEvent::Text(v));
     }
+}
+
+/// The next text frame, as JSON, within ten seconds.
+async fn next_json<S>(stream: &mut S) -> Result<Value, Error>
+where
+    S: futures_util::Stream<Item = Result<Ws, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(m) = stream.next().await {
+            if let Ws::Text(t) = m? {
+                return serde_json::from_str(&t).map_err(|e| Error::Other(e.to_string()));
+            }
+        }
+        Err(Error::Closed)
+    })
+    .await
+    .map_err(|_| Error::Timeout)?
 }
 
 fn read_binary(b: &[u8]) -> Option<HubEvent> {

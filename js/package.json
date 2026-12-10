@@ -1,0 +1,25 @@
+{
+  "name": "@satellite-im/uplink-sdk",
+  "version": "0.1.0",
+  "description": "Uplink for JavaScript and TypeScript: spaces, their chat and roles, sealed end to end. Node and the browser.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "files": ["dist", "src"],
+  "repository": { "type": "git", "url": "https://github.com/Satellite-im/uplink-sdk", "directory": "js" },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^1.2.1",
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

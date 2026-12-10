@@ -1,0 +1,43 @@
+// Against a real relay: `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm test`. Skipped without it.
+// A relay of your own for it: `dart run bin/relay.dart --port 8787` in github.com/Satellite-im/uplink-relay.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { type ChatEvent, Hub, Keys, Space, SpaceChat } from '../src/index.ts';
+
+const url = process.env.UPLINK_TEST_HUB;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const said = (text: string) => (e: ChatEvent) => (e.type === 'message' && e.message.text === text ? true : undefined);
+
+test('two installs talk in a space; a latecomer catches up; a ban holds', { skip: !url }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Global chat', owner);
+
+  const a = await Hub.connect(url!, owner, 'sdk-test');
+  const chatA = await SpaceChat.open(a, space, 'Platform');
+  const b = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatB = await SpaceChat.open(b, Space.fromLink(space.link), 'Guest');
+
+  const heardA = chatB.next(said('hello from the platform'));
+  await chatA.send('hello from the platform');
+  assert.ok(await heardA, 'b heard a');
+  const heardB = chatA.next(said('hello back'));
+  await chatB.send('hello back');
+  assert.ok(await heardB, 'a heard b');
+
+  // Someone who comes later is handed what the hub kept.
+  const c = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatC = await SpaceChat.open(c, space, 'Late');
+  await sleep(1500);
+  const texts = chatC.messages.map((m) => m.text);
+  assert.ok(texts.includes('hello from the platform') && texts.includes('hello back'), `c caught up: ${texts}`);
+
+  // The owner bans b: everyone stops hearing b.
+  chatA.ban(b.id);
+  await sleep(800);
+  assert.ok(chatC.roster.banned.has(b.id), 'c took the owner\'s roster');
+  const heardBanned = chatC.next(said('am I still here?'), 2000).then(() => true, () => false);
+  await chatB.send('am I still here?').catch(() => {});
+  assert.equal(await heardBanned, false, 'nobody hears a banned install');
+
+  for (const h of [a, b, c]) h.close();
+});

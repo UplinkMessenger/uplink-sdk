@@ -1,0 +1,24 @@
+/**
+ * # @satellite-im/uplink-sdk
+ *
+ * The Uplink protocol in JavaScript and TypeScript, held byte for byte to the app and to the Rust core by the same
+ * test vectors: an install's keys and name, signing in to a relay's hub, rooms, a space's room, token and key made from
+ * its seed, and the space's chat with its roles, all sealed end to end. The relay carries bytes it cannot read.
+ *
+ * ```ts
+ * import { Keys, Space, Hub, SpaceChat } from '@satellite-im/uplink-sdk';
+ * const keys = Keys.generate();
+ * const space = Space.create('Lobby', keys);
+ * const hub = await Hub.connect('wss://satellite.im/hub', keys, 'bot');
+ * const chat = await SpaceChat.open(hub, space, 'Lobby bot');
+ * chat.on((e) => e.type === 'message' && console.log(e.message.name, e.message.text));
+ * await chat.send('Hello from JavaScript');
+ * ```
+ */
+export * from './crypto.ts';
+export * from './space.ts';
+export * from './hub.ts';
+export * from './roster.ts';
+export * from './chat.ts';
+export { Emitter } from './emitter.ts';
+export { stringify, sortedMap } from './json.ts';

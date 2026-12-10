@@ -11,7 +11,7 @@ bytes it cannot read.
 | Folder | What it is |
 | --- | --- |
 | `core/` | `uplink-core`: the Uplink protocol in Rust. Identity, the relay's hub, spaces and their chat, sealing. The reference every other library is held to. |
-| `js/` | `@uplink/sdk`: TypeScript, for Node and the browser, written natively (WebCrypto). |
+| `js/` | `@satellite-im/uplink-sdk`: TypeScript, for the browser, Node, Deno and Bun, written natively (audited `@noble` cryptography). |
 | `go/` | `uplink-go`: Go, written natively. |
 | `dart/` | `uplink_sdk`: Dart and Flutter, written natively. |
 | `vectors/` | Test vectors every library must reproduce byte for byte: keys, names, signatures, a space's room, token and key, sealed packets. |
@@ -21,11 +21,44 @@ Each language has its own library, written the way that language's developers ex
 Rust core is the reference: it is checked against the real app and relay, and it writes the vectors the others are
 checked against.
 
+## A global chat in a few lines
+
+Rust:
+
+```rust
+let keys = Keys::generate();                       // your platform's key: keep its scalar safe
+let space = Space::create("Lobby", Some(&keys));   // you own it: your signed roster decides who may write
+let hub = Hub::connect("wss://satellite.im/hub", keys, "bot").await?;
+let chat = SpaceChat::open(&hub, space.clone(), "Lobby bot").await?;
+chat.send("Welcome!").await?;
+println!("{}", space.link());                      // anyone opens this in the app or a browser to join
+```
+
+TypeScript:
+
+```ts
+import { Keys, Space, Hub, SpaceChat } from '@satellite-im/uplink-sdk';
+const keys = Keys.generate();
+const space = Space.create('Lobby', keys);
+const hub = await Hub.connect('wss://satellite.im/hub', keys, 'bot');
+const chat = await SpaceChat.open(hub, space, 'Lobby bot');
+chat.on((e) => { if (e.type === 'message') console.log(e.message.name, e.message.text); });
+await chat.send('Welcome!');
+```
+
+## Testing
+
+- `cargo test` and `cd js && npm test`: each library against `vectors/core.json`.
+- With a relay of your own (`dart run bin/relay.dart --port 8787` in
+  [uplink-relay](https://github.com/Satellite-im/uplink-relay)) and `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub`, the
+  live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript and Rust hear each other
+  (`cargo build --example chat` first).
+
 ## Roadmap
 
-- [ ] **Core protocol (Rust):** identity, hub sign-in, rooms, a space's seed → room, token and key, its chat
-- [ ] **Test vectors** shared by every language, checked against the app's own
-- [ ] **Headless libraries:** Rust, JavaScript/TypeScript, Go, Dart
+- [x] **Core protocol (Rust):** identity, hub sign-in, rooms, a space's seed → room, token and key, its chat and roles
+- [x] **Test vectors** shared by every language, checked against the app's own
+- [ ] **Headless libraries:** Rust ✓, JavaScript/TypeScript ✓, Go, Dart
 - [ ] **Global chat:** create a space for a platform, owned by the platform's key, with signed roles for moderators
 - [ ] **Embed a circle's spaces** through one platform-agnostic API
 - [ ] **UI kits** for Flutter, React Native, iOS and Android that match the app's look and behaviour

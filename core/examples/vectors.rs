@@ -10,7 +10,13 @@ fn main() {
     let a = Keys::from_hex(&"11".repeat(32)).unwrap();
     let b = Keys::from_hex(&"22".repeat(32)).unwrap();
     let seed = "3c".repeat(32);
-    let space = Space { seed: seed.clone(), name: "Global chat".into(), owner: a.public_hex(), kind: SpaceKind::Text, relay: None };
+    let space = Space {
+        seed: seed.clone(),
+        name: "Global chat".into(),
+        owner: a.public_hex(),
+        kind: SpaceKind::Text,
+        relay: None,
+    };
     let ro = space.read_only_room().unwrap();
     let nonce = [9u8; 12];
     let clear = json!({"t": "msg", "id": "0123456789abcdef", "x": "Hello, Uplink — ünïcödé ✓", "at": 1765000000000u64, "n": "Platform"}).to_string();
