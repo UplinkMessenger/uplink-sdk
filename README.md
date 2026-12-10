@@ -13,7 +13,7 @@ bytes it cannot read.
 | `core/` | `uplink-core`: the Uplink protocol in Rust. Identity, the relay's hub, spaces and their chat, sealing. The reference every other library is held to. |
 | `js/` | `@satellite-im/uplink-sdk`: TypeScript, for the browser, Node, Deno and Bun, written natively (audited `@noble` cryptography). |
 | `go/` | `github.com/UplinkMessenger/uplink-sdk/go`: Go, written natively on the standard library's cryptography. |
-| `dart/` | `uplink_sdk`: Dart and Flutter, written natively. |
+| `dart/` | `uplink_sdk`: Dart and Flutter (the web too), written natively on the cryptography the app itself uses. |
 | `vectors/` | Test vectors every library must reproduce byte for byte: keys, names, signatures, a space's room, token and key, sealed packets. |
 | `docs/` | The SDK's guide and reference, with examples in each language. |
 
@@ -61,19 +61,33 @@ chat.On(func(e uplink.ChatEvent) {
 chat.Send("Welcome!")
 ```
 
+Dart and Flutter:
+
+```dart
+final keys = Keys.generate();
+final space = Space.create('Lobby', keys);
+final hub = await Hub.connect('wss://satellite.im/hub', keys, 'bot');
+final chat = await SpaceChat.open(hub, space, 'Lobby bot');
+chat.events.listen((e) { if (e is MessageEvent) print('${e.message.name}: ${e.message.text}'); });
+await chat.send('Welcome!');
+```
+
 ## Testing
 
-- `cargo test`, `cd js && npm test` and `cd go && go test ./...`: each library against `vectors/core.json`.
+- `cargo test`, `cd js && npm test`, `cd go && go test ./...` and `cd dart && dart test`: each library against
+  `vectors/core.json`.
 - With a relay of your own (`dart run bin/relay.dart --port 8787` in
   [uplink-relay](https://github.com/UplinkMessenger/uplink-relay)) and `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub`, the
-  live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript and Go each hear the Rust core
+  live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript, Go and Dart each hear the
+  Rust core
   (`cargo build --example chat` first).
 
 ## Roadmap
 
 - [x] **Core protocol (Rust):** identity, hub sign-in, rooms, a space's seed → room, token and key, its chat and roles
 - [x] **Test vectors** shared by every language, checked against the app's own
-- [ ] **Headless libraries:** Rust ✓, JavaScript/TypeScript ✓, Go ✓, Dart
+- [x] **Headless libraries:** Rust, JavaScript/TypeScript, Go and Dart, each held to the vectors and to the Rust core on
+  a live relay
 - [ ] **Global chat:** create a space for a platform, owned by the platform's key, with signed roles for moderators
 - [ ] **Embed a circle's spaces** through one platform-agnostic API
 - [ ] **UI kits** for Flutter, React Native, iOS and Android that match the app's look and behaviour
