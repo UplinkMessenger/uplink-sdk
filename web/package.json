@@ -2,7 +2,7 @@
   "name": "@satellite-im/uplink-chat",
   "version": "0.1.0",
   "description": "A space's chat on any web page in one tag, <uplink-chat>, and a dashboard for its owner: Uplink, sealed end to end.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "type": "module",
   "main": "dist/uplink-chat.mjs",
   "exports": {

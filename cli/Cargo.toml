@@ -2,7 +2,7 @@
 name = "uplink-cli"
 version = "0.1.0"
 edition = "2021"
-license = "AGPL-3.0-only"
+license = "MIT"
 description = "uplink: make a space for your platform (its global chat, say) and run it from the command line or a server."
 repository = "https://github.com/UplinkMessenger/uplink-sdk"
 

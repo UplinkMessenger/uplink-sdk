@@ -2,7 +2,7 @@
   "name": "@satellite-im/uplink-sdk",
   "version": "0.1.0",
   "description": "Uplink for JavaScript and TypeScript: spaces, their chat and roles, sealed end to end. Node and the browser.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

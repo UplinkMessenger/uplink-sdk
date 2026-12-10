@@ -2,7 +2,7 @@ name: uplink_sdk
 description: Uplink for Dart and Flutter. Spaces, their chat and roles, sealed end to end, held byte for byte to the app.
 version: 0.1.0
 repository: https://github.com/UplinkMessenger/uplink-sdk/tree/main/dart
-license: AGPL-3.0-only
+license: MIT
 
 environment:
   sdk: ^3.5.0

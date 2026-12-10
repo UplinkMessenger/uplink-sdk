@@ -7,7 +7,7 @@ import { copyFile, mkdir } from 'node:fs/promises';
 
 const watch = process.argv.includes('--watch');
 const common = { bundle: true, minify: !watch, sourcemap: watch ? 'inline' : false, target: ['es2020', 'safari15'], legalComments: 'eof', logLevel: 'info',
-  banner: { js: '/* Uplink: https://github.com/UplinkMessenger/uplink-sdk (web/), AGPL-3.0-only. */' } };
+  banner: { js: '/* Uplink: https://github.com/UplinkMessenger/uplink-sdk (web/), MIT. */' } };
 const jobs = [
   { ...common, entryPoints: ['src/element.ts'], outfile: 'dist/uplink-chat.js', format: 'iife', globalName: 'UplinkChat' },
   { ...common, entryPoints: ['src/element.ts'], outfile: 'dist/uplink-chat.mjs', format: 'esm' },

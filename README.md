@@ -140,4 +140,4 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
 
 ## Licence
 
-AGPL-3.0, like the rest of Uplink. See `LICENSE`.
+MIT, like the rest of Uplink. See `LICENSE`.
