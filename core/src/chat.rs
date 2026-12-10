@@ -471,6 +471,37 @@ impl SpaceChat {
         .map(|_| ())
     }
 
+    /// Mutes `id` in the space's calls, for everyone (`on` false lifts it). Written in the roster, so only the owner
+    /// and admins can.
+    pub fn mute(&self, id: &str, on: bool) -> Result<(), Error> {
+        {
+            let s = self.state.lock().unwrap();
+            if !s.roster.can(&s.me, Perm::MuteOthers) || !s.roster.outranks(&s.me, id) {
+                return Err(Error::NotAllowed("you can't mute them"));
+            }
+        }
+        let id2 = id.to_string();
+        self.update_roster(move |r| {
+            if on {
+                r.muted.insert(id2);
+            } else {
+                r.muted.remove(&id2);
+            }
+        })
+        .map(|_| ())
+    }
+
+    /// Says the roster held again, kept, so the hub keeps it among the room's newest packets for whoever joins
+    /// later. The hub keeps only so many (300 by default); in a busy space a keeper says it again now and then. It is
+    /// the same signed roster, so nobody holding it changes anything. Does nothing where no one has signed one yet.
+    pub fn announce_roster(&self) -> Result<(), Error> {
+        let r = self.roster();
+        if r.sig.is_none() {
+            return Ok(());
+        }
+        self.say(json!({"t": "roster", "r": r.to_json()}), true, None)
+    }
+
     /// Gives `id` a role (`moderator`, `member`, or one of the space's own). Admin is [SpaceChat::grant_admin].
     pub fn set_role(&self, id: &str, role: &str) -> Result<(), Error> {
         if role == crate::roster::Role::ADMIN {

@@ -587,6 +587,35 @@ func (c *SpaceChat) Unban(id string) error {
 	return err
 }
 
+// Mute mutes id in the space's calls, for everyone (on false lifts it). Written in the roster, so only the owner and
+// admins can.
+func (c *SpaceChat) Mute(id string, on bool) error {
+	if err := c.check(PermMuteOthers, id, "mute"); err != nil {
+		return err
+	}
+	_, err := c.UpdateRoster(func(r *Roster) {
+		if on {
+			r.Muted[id] = true
+		} else {
+			delete(r.Muted, id)
+		}
+	})
+	return err
+}
+
+// AnnounceRoster says the roster held again, kept, so the hub keeps it among the room's newest packets for whoever
+// joins later. The hub keeps only so many (300 by default); in a busy space a keeper says it again now and then. It is
+// the same signed roster, so nobody holding it changes anything. Does nothing where no one has signed one yet.
+func (c *SpaceChat) AnnounceRoster() error {
+	c.mu.Lock()
+	r := c.roster.Clone()
+	c.mu.Unlock()
+	if r.Sig == "" {
+		return nil
+	}
+	return c.say(Obj{{"t", "roster"}, {"r", r.JSON()}}, true, "")
+}
+
 // SetRole gives id a role ("moderator", "member", or one of the space's own). Admin is [SpaceChat.GrantAdmin].
 func (c *SpaceChat) SetRole(id, role string) error {
 	if role == RoleAdmin {

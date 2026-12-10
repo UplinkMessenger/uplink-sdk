@@ -14,8 +14,11 @@ bytes it cannot read.
 | `js/` | `@satellite-im/uplink-sdk`: TypeScript, for the browser, Node, Deno and Bun, written natively (audited `@noble` cryptography). |
 | `go/` | `github.com/UplinkMessenger/uplink-sdk/go`: Go, written natively on the standard library's cryptography. |
 | `dart/` | `uplink_sdk`: Dart and Flutter (the web too), written natively on the cryptography the app itself uses. |
+| `cli/` | `uplink`: a command line to make a space, write in it, moderate it and keep it, from a terminal or a server. |
 | `vectors/` | Test vectors every library must reproduce byte for byte: keys, names, signatures, a space's room, token and key, sealed packets. |
-| `docs/` | The SDK's guide and reference, with examples in each language. |
+
+The guide and reference, with every example in each language, are at
+[satellite.im/docs/sdk](https://satellite.im/docs/sdk/).
 
 Each language has its own library, written the way that language's developers expect, where that makes sense. The
 Rust core is the reference: it is checked against the real app and relay, and it writes the vectors the others are
@@ -71,6 +74,21 @@ final chat = await SpaceChat.open(hub, space, 'Lobby bot');
 chat.events.listen((e) { if (e is MessageEvent) print('${e.message.name}: ${e.message.text}'); });
 await chat.send('Welcome!');
 ```
+
+## From the command line
+
+`uplink` (in `cli/`, `cargo install --path cli`) makes a space and runs it without writing any code:
+
+```sh
+uplink new "Acme Lobby"          # a key and a space it owns: keep the two lines it prints
+export UPLINK_KEY=… UPLINK_SPACE=…
+uplink send "Welcome!"
+uplink tail                      # the chat as JSON lines: what is held, then what comes
+uplink role <id> moderator       # and ban, unban, remove, mute, unmute, delete <message id>
+uplink keep                      # run on a server: hands latecomers the history and the roster
+```
+
+The relay is the one the link names, or `--hub` / `UPLINK_HUB`.
 
 ## Testing
 

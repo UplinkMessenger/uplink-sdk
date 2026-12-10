@@ -376,8 +376,20 @@ class SpaceChat {
   /// Lets [id] back in.
   void unban(String id) => updateRoster((r) => r.banned.remove(id));
 
-  /// Mutes [id] in the space's calls.
-  void mute(String id, {bool on = true}) => updateRoster((r) => on ? r.muted.add(id) : r.muted.remove(id));
+  /// Mutes [id] in the space's calls, for everyone (`on: false` lifts it). Written in the roster, so only the owner
+  /// and admins can.
+  void mute(String id, {bool on = true}) {
+    if (!_roster.can(_me, Perm.muteOthers) || !_roster.outranks(_me, id)) throw const NotAllowed("you can't mute them");
+    updateRoster((r) => on ? r.muted.add(id) : r.muted.remove(id));
+  }
+
+  /// Says the roster held again, kept, so the hub keeps it among the room's newest packets for whoever joins later.
+  /// The hub keeps only so many (300 by default); in a busy space a keeper says it again now and then. It is the same
+  /// signed roster, so nobody holding it changes anything. Does nothing where no one has signed one yet.
+  void announceRoster() {
+    if (_roster.sig == null) return;
+    _say({'t': 'roster', 'r': _roster.toJson()}, keep: true);
+  }
 
   /// Gives [id] a role (`moderator`, `member`, or one of the space's own). Admin is [grantAdmin].
   void setRole(String id, String role) {

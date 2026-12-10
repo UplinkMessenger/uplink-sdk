@@ -307,6 +307,23 @@ export class SpaceChat {
     this.updateRoster((r) => r.banned.delete(id));
   }
 
+  /** Mutes `id` in the space's calls, for everyone (`on` false lifts it). Written in the roster: the owner and admins. */
+  mute(id: string, on = true): void {
+    if (!this.#roster.can(this.#me, 'muteOthers') || !this.#roster.outranks(this.#me, id))
+      throw new Error("not allowed: you can't mute them");
+    this.updateRoster((r) => (on ? r.muted.add(id) : r.muted.delete(id)));
+  }
+
+  /**
+   * Says the roster held again, kept, so the hub keeps it among the room's newest packets for whoever joins later. The
+   * hub keeps only so many (300 by default); in a busy space a keeper says it again now and then. It is the same signed
+   * roster, so nobody holding it changes anything. Does nothing where no one has signed one yet.
+   */
+  announceRoster(): void {
+    if (this.#roster.sig == null) return;
+    this.#say({ t: 'roster', r: this.#roster.toJson() }, true, null);
+  }
+
   /** Gives `id` a role (`moderator`, `member`, or one of the space's own). Admin is {@link SpaceChat.grantAdmin}. */
   setRole(id: string, role: string): void {
     if (role === Role.ADMIN) return this.grantAdmin(id);
