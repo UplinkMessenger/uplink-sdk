@@ -284,7 +284,7 @@ fn event_json(e: &ChatEvent) -> Option<serde_json::Value> {
         ChatEvent::Typing { .. } => return None,
         ChatEvent::Roster(r) => json!({"type": "roster", "version": r.version}),
         ChatEvent::Removed { banned } => json!({"type": "removed", "banned": banned}),
-        ChatEvent::Closed => json!({"type": "closed"}),
+        ChatEvent::Closed { code } => json!({"type": "closed", "code": code}),
     })
 }
 
@@ -324,7 +324,7 @@ async fn settle(chat: &SpaceChat) {
     let until = Instant::now() + Duration::from_secs(6);
     while Instant::now() < until {
         match tokio::time::timeout(Duration::from_millis(1200), rx.recv()).await {
-            Ok(Ok(ChatEvent::Closed)) | Err(_) => break,
+            Ok(Ok(ChatEvent::Closed { .. })) | Err(_) => break,
             _ => {}
         }
     }
@@ -351,7 +351,7 @@ async fn tail(a: &Args) -> Result<(), String> {
                     if let Some(j) = event_json(&e) {
                         println!("{j}");
                     }
-                    if matches!(e, ChatEvent::Closed | ChatEvent::Removed { .. }) {
+                    if matches!(e, ChatEvent::Closed { .. } | ChatEvent::Removed { .. }) {
                         break;
                     }
                 }
@@ -444,7 +444,7 @@ async fn keep(a: &Args) -> Result<(), String> {
             loop {
                 let heard = tokio::time::timeout(Duration::from_secs(600), rx.recv()).await;
                 match heard {
-                    Ok(Ok(ChatEvent::Closed)) => break,
+                    Ok(Ok(ChatEvent::Closed { .. })) => break,
                     Ok(Ok(
                         ChatEvent::Message(_)
                         | ChatEvent::Edited { .. }

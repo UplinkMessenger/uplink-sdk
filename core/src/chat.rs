@@ -132,8 +132,8 @@ pub enum ChatEvent {
     Roster(Roster),
     /// This install was put out of the space.
     Removed { banned: bool },
-    /// The relay connection closed.
-    Closed,
+    /// The relay connection closed (`code` as [HubEvent::Closed] said it).
+    Closed { code: Option<u16> },
 }
 
 struct State {
@@ -187,11 +187,28 @@ fn now_ms() -> u64 {
 impl SpaceChat {
     /// Joins `space`'s chat on `hub`, as `name`, and asks for what was missed.
     pub async fn open(hub: &Hub, space: Space, name: &str) -> Result<SpaceChat, Error> {
+        Self::open_with_roster(hub, space, name, None).await
+    }
+
+    /// [SpaceChat::open], starting from a roster held from before (kept from a [ChatEvent::Roster], say), believed
+    /// where it is signed for the space's owner: the hub keeps only a room's newest packets, so a roster said long ago
+    /// may no longer be among them.
+    pub async fn open_with_roster(
+        hub: &Hub,
+        space: Space,
+        name: &str,
+        held: Option<Roster>,
+    ) -> Result<SpaceChat, Error> {
         let room = space.chat_room();
+        let first = Roster::first(&space.owner, space.kind);
+        let roster = match held {
+            Some(r) if r.version > first.version && r.trusted_for(&space.owner) => r,
+            _ => first,
+        };
         let state = State {
             me: hub.id().to_string(),
             name: name.to_string(),
-            roster: Roster::first(&space.owner, space.kind),
+            roster,
             room: room.clone(),
             space: space.clone(),
             messages: BTreeMap::new(),
@@ -236,8 +253,8 @@ impl SpaceChat {
                         // A newcomer is told who is here: once, to them alone.
                         chat.greet(Some(&id), false);
                     }
-                    HubEvent::Closed => {
-                        let _ = chat.events.send(ChatEvent::Closed);
+                    HubEvent::Closed { code } => {
+                        let _ = chat.events.send(ChatEvent::Closed { code });
                         break;
                     }
                     _ => {}

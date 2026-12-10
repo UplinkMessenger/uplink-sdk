@@ -209,3 +209,69 @@ func TestLiveGoAndRustHearEachOther(t *testing.T) {
 		t.Fatalf("Rust heard %q", heard)
 	}
 }
+
+func TestLiveAHeldRosterIsBelievedWhereTheOwnerSignedItAndACloseSaysItsCode(t *testing.T) {
+	url := liveHub(t)
+	owner, _ := GenerateKeys()
+	guest, _ := GenerateKeys()
+	space := CreateSpace("Held roster", owner)
+	// Signed by the owner and kept from before, but no longer among the room's newest packets (here: never said).
+	next := FirstRoster(space.Owner, space.Kind).Next()
+	next.Banned[guest.ID()] = true
+	held := next.SignedBy(owner)
+
+	chatB, err := OpenChat(context.Background(), connect(t, url, nil), space, "Guest", WithRoster(held))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := chatB.Roster(); r.Version != held.Version || !r.Banned[guest.ID()] {
+		t.Fatalf("held roster not taken: version %d", r.Version)
+	}
+	// One the owner didn't sign is not believed.
+	forged := held.Clone()
+	forged.Sig = ""
+	chatC, err := OpenChat(context.Background(), connect(t, url, nil), space, "Guest", WithRoster(forged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := chatC.Roster().Version; v != 0 {
+		t.Fatalf("unsigned roster taken: version %d", v)
+	}
+
+	// The same name and device again takes the first one's place: it is told 4409. Closing one's own says no code.
+	closed := func(h *Hub) chan int {
+		ch := make(chan int, 1)
+		h.On(func(e HubEvent) {
+			if c, ok := e.(ClosedEvent); ok {
+				ch <- c.Code
+			}
+		})
+		return ch
+	}
+	wait := func(ch chan int) int {
+		select {
+		case c := <-ch:
+			return c
+		case <-time.After(10 * time.Second):
+			t.Fatal("no close")
+			return -1
+		}
+	}
+	d1, err := Connect(context.Background(), url, guest, "same device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := closed(d1)
+	d2, err := Connect(context.Background(), url, guest, "same device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := wait(replaced); c != 4409 {
+		t.Fatalf("replaced said %d, not 4409", c)
+	}
+	mine := closed(d2)
+	_ = d2.Close()
+	if c := wait(mine); c != 0 {
+		t.Fatalf("own close said %d, not 0", c)
+	}
+}

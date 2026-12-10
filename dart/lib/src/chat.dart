@@ -175,7 +175,10 @@ final class RemovedEvent extends ChatEvent {
 
 /// The relay connection closed.
 final class ChatClosed extends ChatEvent {
-  const ChatClosed();
+  const ChatClosed([this.code]);
+
+  /// As [HubClosed.code] said it.
+  final int? code;
 }
 
 /// Something this install's roles don't allow.
@@ -214,8 +217,14 @@ class SpaceChat {
   late final StreamSubscription<HubEvent> _sub;
 
   /// Joins [space]'s chat on [hub], as [name], and asks for what was missed.
-  static Future<SpaceChat> open(Hub hub, Space space, String name) async {
+  ///
+  /// [roster] is one held from before (kept from a [RosterEvent], say), believed where it is signed for the space's
+  /// owner: the hub keeps only a room's newest packets, so a roster said long ago may no longer be among them.
+  static Future<SpaceChat> open(Hub hub, Space space, String name, {Roster? roster}) async {
     final chat = SpaceChat._(hub, space, name);
+    if (roster != null && roster.version > chat._roster.version && roster.trustedFor(space.owner)) {
+      chat._roster = roster.clone();
+    }
     try {
       await hub.join(chat.room, space.chatToken);
     } catch (_) {
@@ -259,8 +268,8 @@ class SpaceChat {
       // A newcomer is told who is here: once, to them alone.
       case RoomCame(room: final r, :final id) when r == room:
         _greet(id);
-      case HubClosed():
-        _emit(const ChatClosed());
+      case HubClosed(:final code):
+        _emit(ChatClosed(code));
         _sub.cancel();
         _events.close();
       default:

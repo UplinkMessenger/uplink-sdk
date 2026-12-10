@@ -244,8 +244,21 @@ type SpaceChat struct {
 	pendingDeletes map[string]string
 }
 
+// ChatOption is a choice made in opening a chat, such as [WithRoster].
+type ChatOption func(*chatOptions)
+
+type chatOptions struct{ roster *Roster }
+
+// WithRoster starts from a roster held from before (kept from a [RosterEvent], say), believed where it is signed for
+// the space's owner: the hub keeps only a room's newest packets, so a roster said long ago may no longer be among them.
+func WithRoster(r *Roster) ChatOption { return func(o *chatOptions) { o.roster = r } }
+
 // OpenChat joins space's chat on hub, as name, and asks for what was missed.
-func OpenChat(ctx context.Context, hub *Hub, space Space, name string) (*SpaceChat, error) {
+func OpenChat(ctx context.Context, hub *Hub, space Space, name string, options ...ChatOption) (*SpaceChat, error) {
+	var o chatOptions
+	for _, opt := range options {
+		opt(&o)
+	}
 	c := &SpaceChat{
 		hub:     hub,
 		space:   space,
@@ -258,6 +271,9 @@ func OpenChat(ctx context.Context, hub *Hub, space Space, name string) (*SpaceCh
 
 		pendingEdits:   map[string]pendingEdit{},
 		pendingDeletes: map[string]string{},
+	}
+	if r := o.roster; r != nil && r.Version > c.roster.Version && r.TrustedFor(space.Owner) {
+		c.roster = r.Clone()
 	}
 	// Listen before joining: the room's kept packets come right after the join's answer.
 	c.off = hub.On(c.hubSaid)
@@ -355,7 +371,7 @@ func (c *SpaceChat) hubSaid(e HubEvent) {
 		}
 	case ClosedEvent:
 		c.off()
-		c.events.emit(ClosedEvent{})
+		c.events.emit(e)
 	}
 }
 

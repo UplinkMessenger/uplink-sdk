@@ -77,8 +77,10 @@ type (
 	DirEvent struct{ JSON Obj }
 	// TextEvent is any other text frame.
 	TextEvent struct{ JSON Obj }
-	// ClosedEvent is the connection closing.
-	ClosedEvent struct{}
+	// ClosedEvent is the connection closing. Code is the close code the hub gave (4409: a newer connection took its
+	// place, from the same name and device, or any where the name has too many), 0 where this side closed it or none
+	// was given.
+	ClosedEvent struct{ Code int }
 )
 
 func (PacketEvent) hubEvent()       {}
@@ -144,7 +146,9 @@ type Hub struct {
 	queue  [][2]any // kind, bytes
 	wake   chan struct{}
 	closed bool
-	done   chan struct{}
+	// closing: this side asked to close, so the close says no code.
+	closing bool
+	done    chan struct{}
 }
 
 // Connect opens url (wss://satellite.im/hub, or ws://127.0.0.1:8787/hub for a relay of your own) and signs in as keys,
@@ -298,7 +302,7 @@ func (h *Hub) writeLoop() {
 			err := h.conn.Write(ctx, f[0].(websocket.MessageType), f[1].([]byte))
 			cancel()
 			if err != nil {
-				h.gone()
+				h.gone(0)
 				return
 			}
 		}
@@ -306,10 +310,14 @@ func (h *Hub) writeLoop() {
 }
 
 func (h *Hub) readLoop() {
-	defer h.gone()
+	code := 0
+	defer func() { h.gone(code) }()
 	for {
 		typ, data, err := h.conn.Read(context.Background())
 		if err != nil {
+			if s := websocket.CloseStatus(err); s != -1 {
+				code = int(s)
+			}
 			return
 		}
 		if typ == websocket.MessageBinary {
@@ -328,13 +336,16 @@ func (h *Hub) readLoop() {
 	}
 }
 
-func (h *Hub) gone() {
+func (h *Hub) gone(code int) {
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
 		return
 	}
 	h.closed = true
+	if h.closing {
+		code = 0
+	}
 	joins := h.joins
 	h.joins = map[string]chan Obj{}
 	close(h.done)
@@ -343,7 +354,7 @@ func (h *Hub) gone() {
 		ch <- Obj{{"room", room}, {"ok", false}, {"err", "the connection closed"}}
 	}
 	h.conn.CloseNow()
-	h.events.emit(ClosedEvent{})
+	h.events.emit(ClosedEvent{Code: code})
 }
 
 // SendJSON sends any JSON frame as it is: for the parts of the protocol this library has no method for yet.
@@ -521,9 +532,10 @@ func (h *Hub) Close() error {
 		h.mu.Unlock()
 		return nil
 	}
+	h.closing = true
 	h.mu.Unlock()
 	err := h.conn.Close(websocket.StatusNormalClosure, "")
-	h.gone()
+	h.gone(0)
 	return err
 }
 

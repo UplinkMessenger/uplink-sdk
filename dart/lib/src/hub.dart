@@ -98,7 +98,11 @@ final class TextFrame extends HubEvent {
 
 /// The connection closed.
 final class HubClosed extends HubEvent {
-  const HubClosed();
+  const HubClosed([this.code]);
+
+  /// The close code the hub gave (4409: a newer connection took its place, from the same name and device, or any where
+  /// the name has too many); null where this side closed it or none was given.
+  final int? code;
 }
 
 /// What the hub said of itself in its hello.
@@ -305,7 +309,7 @@ class Hub {
       hub._sub = sub;
       sub.onData(hub._read);
       sub.onError((Object _) {});
-      sub.onDone(hub._gone);
+      sub.onDone(() => hub._gone(ws.closeCode));
       for (final t in texts) {
         hub._readText(t);
       }
@@ -446,14 +450,14 @@ class Hub {
     await _ws.sink.close().catchError((_) {});
   }
 
-  void _gone() {
+  void _gone([int? code]) {
     if (_closed) return;
     _closed = true;
     for (final e in _joins.entries) {
       e.value.complete({'room': e.key, 'ok': false, 'err': 'the connection closed'});
     }
     _joins.clear();
-    _events.add(const HubClosed());
+    _events.add(HubClosed(code));
     _events.close();
   }
 

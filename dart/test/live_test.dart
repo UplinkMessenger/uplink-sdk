@@ -84,4 +84,43 @@ void main() {
     expect(heard, containsAll(['said in Dart before Rust came', 'said in Dart while Rust listens']));
     await hub.close();
   }, skip: url == null ? skip : (rust.existsSync() ? false : 'cargo build --example chat first'));
+
+  test('a roster held from before is believed where the owner signed it; a close says its code', () async {
+    final owner = Keys.generate();
+    final space = Space.create('Held roster', owner);
+    final guest = Keys.generate();
+    // Signed by the owner and kept from before, but no longer among the room's newest packets (here: never said).
+    final next = Roster.first(space.owner, space.kind).next();
+    next.banned.add(guest.id);
+    final held = next.signedBy(owner);
+    final hubs = <Hub>[];
+    Future<Hub> hub(Keys keys, [String device = 'sdk-test']) async {
+      final h = await Hub.connect(url!, keys, device);
+      hubs.add(h);
+      return h;
+    }
+
+    try {
+      final chatB = await SpaceChat.open(await hub(Keys.generate()), space, 'Guest', roster: held);
+      expect(chatB.roster.version, held.version);
+      expect(chatB.roster.banned, contains(guest.id));
+      // One the owner didn't sign is not believed.
+      final forged = held.clone()..sig = null;
+      final chatC = await SpaceChat.open(await hub(Keys.generate()), space, 'Guest', roster: forged);
+      expect(chatC.roster.version, 0);
+
+      // The same name and device again takes the first one's place: it is told 4409. Closing one's own says no code.
+      final d1 = await hub(guest, 'same device');
+      final replaced = d1.events.firstWhere((e) => e is HubClosed).timeout(const Duration(seconds: 10));
+      final d2 = await hub(guest, 'same device');
+      expect((await replaced as HubClosed).code, 4409);
+      final mine = d2.events.firstWhere((e) => e is HubClosed).timeout(const Duration(seconds: 10));
+      await d2.close();
+      expect((await mine as HubClosed).code, isNull);
+    } finally {
+      for (final h in hubs) {
+        await h.close();
+      }
+    }
+  }, skip: skip);
 }

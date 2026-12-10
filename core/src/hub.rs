@@ -3,7 +3,7 @@
 //! (satellite.im/docs/developer/hub/); the relay's side is `relay/lib/hub.dart`, the app's `lib/net/hub_carrier.dart`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -64,8 +64,9 @@ pub enum HubEvent {
     Dir(Value),
     /// Any other text frame.
     Text(Value),
-    /// The connection closed.
-    Closed,
+    /// The connection closed: `code` is the close code the hub gave (4409: a newer connection took its place, from the
+    /// same name and device, or any where the name has too many), `None` where this side closed it or none was given.
+    Closed { code: Option<u16> },
 }
 
 /// What the hub said of itself in its hello.
@@ -93,6 +94,7 @@ struct Inner {
     events: broadcast::Sender<HubEvent>,
     joins: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     seq: AtomicU32,
+    closing: AtomicBool,
 }
 
 /// A signed-in connection to a hub. Cheap to clone: every clone is the same connection.
@@ -185,6 +187,7 @@ impl Hub {
             events,
             joins: Mutex::new(HashMap::new()),
             seq: AtomicU32::new(1),
+            closing: AtomicBool::new(false),
         });
 
         // The writer: everything said goes out in order.
@@ -201,6 +204,7 @@ impl Hub {
         // The reader.
         let weak = Arc::downgrade(&inner);
         tokio::spawn(async move {
+            let mut code = None;
             while let Some(Ok(m)) = stream.next().await {
                 let Some(inner) = weak.upgrade() else { break };
                 match m {
@@ -214,12 +218,16 @@ impl Hub {
                             inner.read_text(v);
                         }
                     }
-                    Ws::Close(_) => break,
+                    Ws::Close(frame) => {
+                        code = frame.map(|f| u16::from(f.code));
+                        break;
+                    }
                     _ => {}
                 }
             }
             if let Some(inner) = weak.upgrade() {
-                let _ = inner.events.send(HubEvent::Closed);
+                let code = code.filter(|_| !inner.closing.load(Ordering::Relaxed));
+                let _ = inner.events.send(HubEvent::Closed { code });
             }
         });
 
@@ -384,7 +392,7 @@ impl Hub {
                             v["err"].as_str().unwrap_or("whois").to_string(),
                         ))
                     }
-                    Ok(HubEvent::Closed) => return Err(Error::Closed),
+                    Ok(HubEvent::Closed { .. }) => return Err(Error::Closed),
                     Err(broadcast::error::RecvError::Closed) => return Err(Error::Closed),
                     _ => {}
                 }
@@ -403,6 +411,7 @@ impl Hub {
 
     /// Closes the connection.
     pub fn close(&self) {
+        self.inner.closing.store(true, Ordering::Relaxed);
         let _ = self.inner.out.send(Ws::Close(None));
     }
 }

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use uplink_core::{ChatEvent, Hub, Keys, Space, SpaceChat};
+use uplink_core::{ChatEvent, Hub, HubEvent, Keys, Roster, Space, SpaceChat};
 
 fn hub_url() -> Option<String> {
     std::env::var("UPLINK_TEST_HUB").ok()
@@ -113,4 +113,67 @@ async fn next_message_quick(
     })
     .await
     .unwrap_or(false)
+}
+
+#[tokio::test]
+async fn a_held_roster_is_believed_where_the_owner_signed_it_and_a_close_says_its_code() {
+    let Some(url) = hub_url() else { return };
+    let owner = Keys::generate();
+    let space = Space::create("Held roster", Some(&owner));
+    let guest = Keys::generate();
+    // Signed by the owner and kept from before, but no longer among the room's newest packets (here: never said).
+    let mut next = Roster::first(&space.owner, space.kind).next();
+    next.banned.insert(guest.id());
+    let held = next.signed_by(&owner);
+
+    let b = Hub::connect(&url, Keys::generate(), "sdk-test")
+        .await
+        .unwrap();
+    let chat_b = SpaceChat::open_with_roster(&b, space.clone(), "Guest", Some(held.clone()))
+        .await
+        .unwrap();
+    assert_eq!(chat_b.roster().version, held.version);
+    assert!(chat_b.roster().banned.contains(&guest.id()));
+    // One the owner didn't sign is not believed.
+    let mut forged = held.clone();
+    forged.sig = None;
+    let c = Hub::connect(&url, Keys::generate(), "sdk-test")
+        .await
+        .unwrap();
+    let chat_c = SpaceChat::open_with_roster(&c, space.clone(), "Guest", Some(forged))
+        .await
+        .unwrap();
+    assert_eq!(chat_c.roster().version, 0);
+
+    // The same name and device again takes the first one's place: it is told 4409. Closing one's own says no code.
+    let closed = |hub: &Hub| {
+        let mut rx = hub.events();
+        async move {
+            tokio::time::timeout(Duration::from_secs(10), async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(HubEvent::Closed { code }) => return Some(code),
+                        Ok(_) => {}
+                        Err(_) => return None,
+                    }
+                }
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+    };
+    let d1 = Hub::connect(&url, guest.clone(), "same device")
+        .await
+        .unwrap();
+    let replaced = closed(&d1);
+    let d2 = Hub::connect(&url, guest.clone(), "same device")
+        .await
+        .unwrap();
+    assert_eq!(replaced.await, Some(Some(4409)));
+    let mine = closed(&d2);
+    d2.close();
+    assert_eq!(mine.await, Some(None));
+    b.close();
+    c.close();
 }

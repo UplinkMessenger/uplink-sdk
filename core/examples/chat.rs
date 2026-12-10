@@ -48,7 +48,7 @@ async fn main() -> Result<(), uplink_core::Error> {
         while let Ok(e) = rx.recv().await {
             match e {
                 ChatEvent::Message(m) => print(&m),
-                ChatEvent::Closed => break,
+                ChatEvent::Closed { .. } => break,
                 _ => {}
             }
         }
