@@ -15,6 +15,7 @@ bytes it cannot read.
 | `go/` | `github.com/UplinkMessenger/uplink-sdk/go`: Go, written natively on the standard library's cryptography. |
 | `dart/` | `uplink_sdk`: Dart and Flutter (the web too), written natively on the cryptography the app itself uses. |
 | `cli/` | `uplink`: a command line to make a space, write in it, moderate it and keep it, from a terminal or a server. |
+| `web/` | `@satellite-im/uplink-chat`: a space's chat on any web page with one tag, `<uplink-chat>`, and a dashboard for its owner. |
 | `vectors/` | Test vectors every library must reproduce byte for byte: keys, names, signatures, a space's room, token and key, sealed packets. |
 
 The guide and reference, with every example in each language, are at
@@ -90,6 +91,20 @@ uplink keep                      # run on a server: hands latecomers the history
 
 The relay is the one the link names, or `--hub` / `UPLINK_HUB`.
 
+## On a web page
+
+`web/` puts a space's chat on any site with two lines, in Uplink's look, light or dark, and every colour open to the
+page's CSS:
+
+```html
+<script src="https://satellite.im/sdk/uplink-chat.js" defer></script>
+<uplink-chat space="https://satellite.im/join/#…"></uplink-chat>
+```
+
+Each visitor gets a key of their own in their browser and picks a name. Its dashboard (`web/dist/admin/`, or
+[satellite.im/sdk/admin](https://satellite.im/sdk/admin/)) makes the space and, with the owner's key, sets who may
+write, gives roles, bans, writes as the team and deletes messages. See [`web/README.md`](web/README.md).
+
 ## Testing
 
 - `cargo test`, `cd js && npm test`, `cd go && go test ./...` and `cd dart && dart test`: each library against
@@ -99,6 +114,8 @@ The relay is the one the link names, or `--hub` / `UPLINK_HUB`.
   live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript, Go and Dart each hear the
   Rust core
   (`cargo build --example chat` first).
+- `cd web && npm test`, and with `UPLINK_TEST_HUB` and Chrome, `npm run test:browser`: the dashboard makes a space and
+  two visitors talk, reply, edit and delete while the owner sets who writes, bans and posts.
 - The docs' examples: `node sdk/check.mjs <this checkout>` in
   [uplink-docs](https://github.com/UplinkMessenger/uplink-docs) builds every example the docs show against these
   libraries. Run it after changing a public name.

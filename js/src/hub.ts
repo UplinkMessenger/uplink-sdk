@@ -44,8 +44,11 @@ export type HubEvent =
   | { type: 'dir'; json: Record<string, unknown> }
   /** Any other text frame. */
   | { type: 'text'; json: Record<string, unknown> }
-  /** The connection closed. */
-  | { type: 'closed' };
+  /**
+   * The connection closed: `code` is the WebSocket's close code where it said one (4409: a newer connection took its
+   * place, from the same name and device, or any where the name has too many), null where this side closed it.
+   */
+  | { type: 'closed'; code: number | null };
 
 /** What the hub said of itself in its hello. */
 export interface HubInfo {
@@ -237,7 +240,7 @@ export class Hub {
 
     ws.onmessage = (e: MessageEvent) => hub.#read(e.data);
     ws.onerror = () => {};
-    ws.onclose = () => hub.#gone();
+    ws.onclose = (e: CloseEvent) => hub.#gone(typeof e?.code === 'number' ? e.code : null);
     // Whatever came after the answer and before the reader, in order.
     for (const t of texts) hub.#readText(t);
     for (const e of early) hub.#read(e.data);
@@ -355,16 +358,16 @@ export class Hub {
     try {
       this.#ws.close();
     } finally {
-      this.#gone();
+      this.#gone(null);
     }
   }
 
-  #gone(): void {
+  #gone(code: number | null): void {
     if (this.#closed) return;
     this.#closed = true;
     for (const [room, done] of this.#joins) done({ room, ok: false, err: 'the connection closed' });
     this.#joins.clear();
-    this.#events.emit({ type: 'closed' });
+    this.#events.emit({ type: 'closed', code });
   }
 
   #read(data: unknown): void {

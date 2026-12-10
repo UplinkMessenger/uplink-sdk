@@ -1,0 +1,91 @@
+# uplink-chat
+
+A space's chat on any web page with one tag, and a dashboard for whoever owns the space. It is the JavaScript library
+in `../js` with a face: messages are sealed in the visitor's browser and opened in the other visitors' browsers; the
+relay carries them and can't read them.
+
+```html
+<script src="https://satellite.im/sdk/uplink-chat.js" defer></script>
+<uplink-chat space="https://satellite.im/join/#…"></uplink-chat>
+```
+
+Each visitor's browser makes a key the first time and keeps it in this site's storage, so they come back as the same
+person. They pick a name before they first write. People in the Uplink app who have the link are in the same chat.
+
+The link is in the page, so anyone who can read the page can read the chat. That is what a site's chat is for; for
+anything private, use a space whose link you don't publish.
+
+## Attributes
+
+| Attribute | |
+| --- | --- |
+| `space` | The space's link. Required. |
+| `name` | A name to write under, for a page that knows who its visitor is. Leaves out the step where they pick one. |
+| `hub` | A relay's hub (`wss://…/hub`), where it isn't the one the link names or Uplink's own. |
+| `mode` | `chat` (the default), or `live`: one line a message, as beside a stream. |
+| `theme` | `auto` (the default: as the visitor's system), `dark` or `light`. |
+| `header` | `off` leaves out the bar with the space's name, who is here and "Open in Uplink". |
+
+Give the element a height (`uplink-chat { height: 520px }`); it fills it.
+
+## In script
+
+```js
+const chat = document.querySelector('uplink-chat');
+chat.addEventListener('uplink-ready', (e) => console.log('in as', e.detail.id));
+chat.addEventListener('uplink-message', (e) => console.log(e.detail.message.name, e.detail.message.text));
+chat.addEventListener('uplink-error', (e) => console.warn(e.detail.error));
+
+// Your own accounts: hand in the key the visitor should write as (a Keys or 64 hex digits) before or after `space`.
+chat.keys = UplinkChat.Keys.fromHex(keyFromYourServer);
+
+await chat.send('hello');   // writes as the visitor
+chat.chat;                  // the library's SpaceChat, for everything else it can do
+chat.reconnect();
+```
+
+With a bundler, `import '@satellite-im/uplink-chat'` defines the element and exports `UplinkChat` and `Keys`.
+
+## Look
+
+Uplink's own look, light or dark. Every colour, the corners and the font can be set on the element:
+
+```css
+uplink-chat {
+  --uplink-bg: #fff; --uplink-panel: #f5f5f2; --uplink-panel-2: #ecece8; --uplink-mist: rgba(5,5,7,.05);
+  --uplink-ink: #050507; --uplink-ink-2: rgba(5,5,7,.74); --uplink-ink-3: rgba(5,5,7,.52);
+  --uplink-line: rgba(5,5,7,.13); --uplink-line-2: rgba(5,5,7,.24);
+  --uplink-accent: #050507; --uplink-on-accent: #fff; --uplink-danger: #c8372c;
+  --uplink-radius: 10px; --uplink-radius-sm: 6px; --uplink-font: system-ui, sans-serif;
+}
+```
+
+Role colours set in the space show on names, and owners, admins and moderators carry a tag.
+
+## The dashboard
+
+`dist/admin/` is a static page: host it anywhere, or use [satellite.im/sdk/admin](https://satellite.im/sdk/admin/).
+It makes a space (and the key that owns it), gives the two lines for a site, and with the owner's or an admin's key:
+
+- who may write: everyone, or only people given a role (newcomers read along);
+- people here, with a role, or who wrote lately: give roles, remove, ban, and mute in calls for a space with calls;
+- the banned, to unban;
+- writing as the team;
+- the newest messages, to delete for everyone.
+
+The key is held in the tab's memory while it is open and is never sent anywhere: the page has no server. Keep the
+owner's key somewhere safe. Nobody can get it back, and whoever has it owns the space.
+
+## Building and testing
+
+```sh
+npm install
+npm run build        # dist/uplink-chat.js (script tag), dist/uplink-chat.mjs (bundlers), dist/admin/
+npm run check        # types
+npm test             # the parts without a browser
+UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm run test:browser
+```
+
+The browser test serves this folder, drives the dashboard and two visitors in Chrome (set `CHROME` where it isn't in
+the usual place) against a relay of your own, and skips without one. `demo/index.html?space=<link>&hub=<hub>` shows two
+chats side by side for trying things by hand.

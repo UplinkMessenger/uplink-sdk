@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>uplink-chat demo</title>
+<style>
+  body { margin: 0; padding: 24px; font: 15px/1.5 system-ui, sans-serif; background: #e9e9e4; color: #111; display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  body.dark { background: #1b1b1f; color: #eee; }
+  h2 { margin: 0 0 8px; font-size: 14px; }
+  uplink-chat { height: 520px; }
+</style>
+<script src="../dist/uplink-chat.js" defer></script>
+</head>
+<body>
+<!-- Open with ?space=<link>&hub=ws://127.0.0.1:8787/hub (both optional but space) -->
+<section><h2>mode="chat"</h2><uplink-chat id="a"></uplink-chat></section>
+<section><h2>mode="live" theme="light"</h2><uplink-chat id="b" mode="live" theme="light"></uplink-chat></section>
+<script>
+  const q = new URLSearchParams(location.search);
+  if (q.get('bg') === 'dark') document.body.classList.add('dark');
+  for (const c of document.querySelectorAll('uplink-chat')) {
+    if (q.get('hub')) c.setAttribute('hub', q.get('hub'));
+    if (q.get('name')) c.setAttribute('name', q.get('name'));
+    if (q.get('one') && c.id === 'b') c.closest('section').remove();
+  }
+  // The second is someone else: a key of its own, so the two talk to each other.
+  addEventListener('DOMContentLoaded', () => {
+    const b = document.getElementById('b');
+    if (b) b.keys = window.UplinkChat.Keys.generate();
+    for (const c of document.querySelectorAll('uplink-chat')) if (q.get('space')) c.setAttribute('space', q.get('space'));
+  });
+</script>
+</body>
+</html>

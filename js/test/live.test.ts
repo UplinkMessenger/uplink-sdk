@@ -2,7 +2,7 @@
 // A relay of your own for it: `dart run bin/relay.dart --port 8787` in github.com/UplinkMessenger/uplink-relay.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type ChatEvent, Hub, Keys, Space, SpaceChat } from '../src/index.ts';
+import { type ChatEvent, Hub, Keys, Roster, Space, SpaceChat } from '../src/index.ts';
 
 const url = process.env.UPLINK_TEST_HUB;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -49,4 +49,41 @@ test('two installs talk in a space; a latecomer catches up; a ban holds', { skip
   assert.equal(await heardBanned, false, 'nobody hears a banned install');
 
   for (const h of [a, b, c]) h.close();
+});
+
+test('a roster held from before is believed where the owner signed it; a close says its code', { skip: !url, timeout: 30_000 }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Held roster', owner);
+  const guest = Keys.generate();
+  // Signed by the owner and kept by a page, say, but no longer among the room's newest packets (here: never said).
+  const next = Roster.first(space.owner, space.kind).next();
+  next.banned.add(guest.id);
+  const held = next.signedBy(owner);
+  const hubs: Hub[] = [];
+  const hub = async (keys: Keys, device = 'sdk-test') => {
+    const h = await Hub.connect(url!, keys, device);
+    hubs.push(h);
+    return h;
+  };
+  try {
+    const chatB = await SpaceChat.open(await hub(Keys.generate()), space, 'Guest', { roster: held });
+    assert.equal(chatB.roster.version, held.version);
+    assert.ok(chatB.roster.banned.has(guest.id));
+    // One the owner didn't sign is not believed.
+    const forged = held.clone();
+    forged.sig = null;
+    const chatC = await SpaceChat.open(await hub(Keys.generate()), space, 'Guest', { roster: forged });
+    assert.equal(chatC.roster.version, 0);
+
+    // The same name and device again takes the first one's place: it is told 4409. Closing one's own says no code.
+    const d1 = await hub(guest, 'same device');
+    const replaced = new Promise<number | null>((ok) => d1.on((e) => void (e.type === 'closed' && ok(e.code))));
+    const d2 = await hub(guest, 'same device');
+    assert.equal(await replaced, 4409);
+    const mine = new Promise<number | null>((ok) => d2.on((e) => void (e.type === 'closed' && ok(e.code))));
+    d2.close();
+    assert.equal(await mine, null);
+  } finally {
+    for (const h of hubs) h.close();
+  }
 });

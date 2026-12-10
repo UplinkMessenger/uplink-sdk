@@ -1,0 +1,162 @@
+// The chat and the dashboard in a real browser, against a relay of your own:
+//   UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm run test:browser
+// It needs Chrome or Chromium (CHROME=<path> where it isn't in the usual place) and skips without one or without a hub.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname, join, normalize } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const HUB = process.env.UPLINK_TEST_HUB;
+const CHROME = [
+  process.env.CHROME,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].find((p) => p && existsSync(p));
+const skip = !HUB ? 'UPLINK_TEST_HUB is not set' : !CHROME ? 'no Chrome found (set CHROME)' : false;
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
+let server;
+let base;
+let browser;
+
+before(async () => {
+  if (skip) return;
+  server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    try {
+      const body = await readFile(join(root, path));
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
+      res.end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  base = `http://127.0.0.1:${server.address().port}`;
+  const { chromium } = await import('playwright-core');
+  browser = await chromium.launch({ executablePath: CHROME, headless: true });
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+const settle = (page, ms = 1200) => page.waitForTimeout(ms);
+
+/** A visitor: a page of their own (so a key of their own) with one chat on it, named `name`. */
+async function visitor(link, name) {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => assert.fail(`${name}: ${e.message}`));
+  await page.goto(`${base}/demo/index.html?one=1&hub=${encodeURIComponent(HUB)}&space=${encodeURIComponent(link)}`);
+  const chat = page.locator('#a');
+  await chat.locator('input[type=text]').fill(name);
+  await chat.locator('input[type=text]').press('Enter');
+  await chat.locator('textarea').waitFor();
+  return { page, chat, id: await page.evaluate(() => document.getElementById('a').chat.hub.id) };
+}
+
+async function say(v, text) {
+  await v.chat.locator('textarea').fill(text);
+  await v.chat.locator('textarea').press('Enter');
+}
+
+const listText = async (v) => (await v.chat.locator('.list').innerText()).replace(/\s+/g, ' ');
+
+test('the dashboard makes a space; visitors talk, reply, edit and delete; the owner sets who writes, bans and posts', { skip, timeout: 90_000 }, async () => {
+  const dash = await (await browser.newContext()).newPage();
+  dash.on('pageerror', (e) => assert.fail(`dashboard: ${e.message}`));
+  await dash.goto(`${base}/dist/admin/index.html`);
+  await dash.fill('#new-name', 'Browser test');
+  await dash.click('#make');
+  const link = await dash.textContent('#made-link');
+  assert.match((await dash.textContent('#made-key')) ?? '', /^[0-9a-f]{64}$/);
+  await dash.fill('#hub', HUB);
+  await dash.click('#made-open');
+  await dash.waitForSelector('#space:not([hidden])');
+  assert.equal(await dash.textContent('#s-role'), 'Owner');
+  assert.match((await dash.textContent('#e-code')) ?? '', /<uplink-chat space="https:\/\/satellite\.im\/join\/#/);
+
+  const ada = await visitor(link, 'Ada');
+  assert.match(await listText(ada), /No messages yet/);
+  await say(ada, 'hello, see https://example.com/a.');
+  const bo = await visitor(link, 'Bo');
+  await settle(bo.page);
+  assert.match(await listText(bo), /Ada .*hello, see https:\/\/example\.com\/a\./);
+  assert.equal(await bo.chat.locator('.text a').first().getAttribute('href'), 'https://example.com/a');
+
+  // Bo replies; Ada sees the quote and Bo typing.
+  const row = bo.chat.locator('.row:has-text("hello, see")');
+  await row.hover();
+  await row.locator('button[data-act=reply]').click();
+  assert.match(await bo.chat.locator('.context').innerText(), /Replying to Ada/);
+  await say(bo, 'hi Ada');
+  await bo.chat.locator('textarea').pressSequentially('more', { delay: 20 });
+  await settle(ada.page, 800);
+  assert.match(await ada.chat.locator('.row:has-text("hi Ada") .quote').innerText(), /Ada\s*hello, see/);
+  assert.match(await ada.chat.locator('.typing').innerText(), /Bo is typing/);
+  await bo.chat.locator('textarea').fill('');
+
+  // Ada edits her last with the up arrow, then deletes it; Bo sees both.
+  await ada.chat.locator('textarea').click();
+  await ada.chat.locator('textarea').press('ArrowUp');
+  assert.equal(await ada.chat.locator('textarea').inputValue(), 'hello, see https://example.com/a.');
+  await ada.chat.locator('textarea').fill('hello again');
+  await ada.chat.locator('textarea').press('Enter');
+  await settle(bo.page);
+  assert.match(await listText(bo), /hello again\s*\(edited\)/);
+  const mine = ada.chat.locator('.row.mine:has-text("hello again")');
+  await mine.hover();
+  await mine.locator('button[data-act=delete]').click();
+  await mine.locator('button[data-act=delete]').click();
+  await settle(bo.page);
+  assert.doesNotMatch(await listText(bo), /hello again/);
+  assert.match(await bo.chat.locator('.quote').innerText(), /no longer here/);
+
+  // The dashboard sees both; only people given a role write now.
+  assert.match(await dash.locator('#p-rows').innerText(), new RegExp(`${bo.id}`));
+  await dash.check('input[name="w"][value="some"]');
+  await settle(ada.page);
+  assert.match(await ada.chat.locator('.notice').innerText(), /Only some people write here/);
+  await dash.locator(`#p-rows tr:has-text("${ada.id}") select`).selectOption('member');
+  await settle(ada.page);
+  assert.equal(await ada.chat.locator('textarea').count(), 1);
+  assert.match(await bo.chat.locator('.notice').innerText(), /Only some people write here/);
+
+  // The team writes, tagged as the owner.
+  await dash.fill('#post', 'Welcome. Be kind.');
+  await dash.click('#post-go');
+  await settle(ada.page);
+  assert.match(await listText(ada), /Team Owner .*Welcome\. Be kind\./);
+
+  // A ban stops Bo writing; after an unban and a reload, with everyone writing again, Bo writes.
+  const brow = dash.locator(`#p-rows tr:has-text("${bo.id}")`);
+  await brow.locator('button:has-text("Ban")').click();
+  await brow.locator('button:has-text("Ban?")').click();
+  await settle(bo.page, 1500);
+  assert.match(await bo.chat.locator('.notice').innerText(), /can't write/);
+  assert.match(await dash.locator('#b-list').innerText(), new RegExp(bo.id));
+  await dash.locator('#b-list button:has-text("Unban")').click();
+  await dash.check('input[name="w"][value="all"]');
+  await settle(dash, 1000);
+  await bo.page.reload();
+  await bo.chat.locator('textarea').waitFor();
+  await say(bo, 'back again');
+  await settle(ada.page);
+  assert.match(await listText(ada), /back again/);
+
+  // A dropped connection comes back by itself.
+  await ada.page.evaluate(() => document.getElementById('a').chat.hub.close());
+  await settle(ada.page, 3000);
+  await say(bo, 'still there?');
+  await settle(ada.page);
+  assert.match(await listText(ada), /still there\?/);
+});

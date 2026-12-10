@@ -1,0 +1,31 @@
+{
+  "name": "@satellite-im/uplink-chat",
+  "version": "0.1.0",
+  "description": "A space's chat on any web page in one tag, <uplink-chat>, and a dashboard for its owner: Uplink, sealed end to end.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "dist/uplink-chat.mjs",
+  "exports": {
+    ".": "./dist/uplink-chat.mjs"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/UplinkMessenger/uplink-sdk",
+    "directory": "web"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc -p . --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:browser": "node build.mjs && node --test test/browser.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0",
+    "playwright-core": "^1.49.0"
+  }
+}

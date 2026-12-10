@@ -104,8 +104,8 @@ export type ChatEvent =
   | { type: 'roster'; roster: Roster }
   /** This install was put out of the space. */
   | { type: 'removed'; banned: boolean }
-  /** The relay connection closed. */
-  | { type: 'closed' };
+  /** The relay connection closed (`code` as the hub's {@link HubEvent} said it). */
+  | { type: 'closed'; code: number | null };
 
 const order = (a: Message, b: Message) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -133,9 +133,15 @@ export class SpaceChat {
     this.#off = hub.on((e) => this.#hubSaid(e));
   }
 
-  /** Joins `space`'s chat on `hub`, as `name`, and asks for what was missed. */
-  static async open(hub: Hub, space: Space, name: string): Promise<SpaceChat> {
+  /**
+   * Joins `space`'s chat on `hub`, as `name`, and asks for what was missed. `options.roster` is a roster held from
+   * before (kept from a `roster` event, say), believed where it is signed for the space's owner: the hub keeps only a
+   * room's newest packets, so a roster said long ago may no longer be among them.
+   */
+  static async open(hub: Hub, space: Space, name: string, options: { roster?: Roster | null } = {}): Promise<SpaceChat> {
     const chat = new SpaceChat(hub, space, name);
+    const held = options.roster;
+    if (held && held.version > chat.#roster.version && held.trustedFor(space.owner)) chat.#roster = held.clone();
     try {
       await hub.join(chat.room, space.chatToken);
     } catch (err) {
@@ -203,7 +209,7 @@ export class SpaceChat {
         if (e.room === this.room) this.#greet(e.id, false);
         break;
       case 'closed':
-        this.#events.emit({ type: 'closed' });
+        this.#events.emit({ type: 'closed', code: e.code });
         this.#off();
         break;
     }
