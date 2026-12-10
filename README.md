@@ -99,6 +99,9 @@ The relay is the one the link names, or `--hub` / `UPLINK_HUB`.
   live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript, Go and Dart each hear the
   Rust core
   (`cargo build --example chat` first).
+- The docs' examples: `node sdk/check.mjs <this checkout>` in
+  [uplink-docs](https://github.com/UplinkMessenger/uplink-docs) builds every example the docs show against these
+  libraries. Run it after changing a public name.
 
 ## Roadmap
 
@@ -106,11 +109,13 @@ The relay is the one the link names, or `--hub` / `UPLINK_HUB`.
 - [x] **Test vectors** shared by every language, checked against the app's own
 - [x] **Headless libraries:** Rust, JavaScript/TypeScript, Go and Dart, each held to the vectors and to the Rust core on
   a live relay
-- [ ] **Global chat:** create a space for a platform, owned by the platform's key, with signed roles for moderators
+- [x] **Global chat:** create a space for a platform, owned by the platform's key, with signed roles for moderators
+  ([the guide](https://satellite.im/docs/sdk/global-chat/), and `uplink new` / `uplink keep` from the command line)
 - [ ] **Embed a circle's spaces** through one platform-agnostic API
 - [ ] **UI kits** for Flutter, React Native, iOS and Android that match the app's look and behaviour
 - [ ] **Drop-in modules:** live chat, global chat and more, with a web dashboard for admins
-- [ ] **API documentation** for every feature, with a picker for the language of the examples
+- [x] **API documentation** for every feature, with a picker for the language of the examples
+  ([satellite.im/docs/sdk](https://satellite.im/docs/sdk/); grows with each feature below)
 - [ ] **All of the app's major features** reachable through the APIs
 
 ## Licence
