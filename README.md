@@ -130,7 +130,10 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
   ([the guide](https://satellite.im/docs/sdk/global-chat/), and `uplink new` / `uplink keep` from the command line)
 - [ ] **Embed a circle's spaces** through one platform-agnostic API
 - [ ] **UI kits** for Flutter, React Native, iOS and Android that match the app's look and behaviour
-- [ ] **Drop-in modules:** live chat, global chat and more, with a web dashboard for admins
+- [x] **Drop-in modules:** live chat, global chat and more, with a web dashboard for admins (`<uplink-chat>` in
+  [`web/`](web/), at [satellite.im/sdk/uplink-chat.js](https://satellite.im/sdk/uplink-chat.js) and
+  [satellite.im/sdk/admin](https://satellite.im/sdk/admin/);
+  [the guide](https://satellite.im/docs/sdk/web/))
 - [x] **API documentation** for every feature, with a picker for the language of the examples
   ([satellite.im/docs/sdk](https://satellite.im/docs/sdk/); grows with each feature below)
 - [ ] **All of the app's major features** reachable through the APIs
