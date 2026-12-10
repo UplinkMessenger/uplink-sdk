@@ -118,6 +118,24 @@ header { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 
 .acts button:hover { background: var(--mist); color: var(--ink); }
 .acts button.danger:hover, .acts button.sure { color: var(--danger); }
 
+/* A thread: the way into one under its message, and the bar over it while it is open. */
+.thread-link { display: inline-flex; align-items: center; gap: 5px; margin: 5px 0 2px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-2); font-size: 12px; }
+.thread-link:hover { color: var(--ink); border-color: var(--line-2); }
+.threadbar { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 8px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 12px; color: var(--ink-2); min-width: 0; }
+.threadbar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.back { display: inline-flex; align-items: center; gap: 4px; background: none; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px 8px 2px 6px; font-size: 12px; color: var(--ink); }
+.back:hover { border-color: var(--line-2); }
+.divider { margin-top: 12px; }
+
+/* Feed: each post a card of its own, its comments a click away. */
+:host([mode="feed"]) .list { padding: 6px 10px 4px; }
+:host([mode="feed"]) .day { margin: 12px 4px 8px; }
+:host([mode="feed"]) .row.post { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+:host([mode="feed"]) .row.post:hover, :host([mode="feed"]) .row.post.picked { background: var(--panel); border-color: var(--line-2); }
+:host([mode="feed"]) .row.post .who { margin-bottom: 2px; }
+:host([mode="feed"]) .row.post .acts { top: 6px; right: 8px; }
+:host([mode="feed"]) .row:not(.post) { padding: 1px 4px; border-radius: var(--radius-sm); }
+
 /* Live: one line a message, as under a stream. */
 :host([mode="live"]) .row { padding: 3px 12px; margin: 0; }
 :host([mode="live"]) .row .name { font-size: 13px; margin-right: 6px; display: inline; }

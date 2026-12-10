@@ -8,8 +8,10 @@
  *
  * Attributes: `space` (the space's link), `name` (who the visitor is, where the page knows; otherwise they are asked
  * before they first write), `hub` (a relay's hub, where not the one the link names), `theme` (`auto`, `dark`,
- * `light`), `mode` (`chat`, or `live` for one line a message, as beside a stream), `header` (`off` to leave out the
- * top). Each visitor gets a key of their own, kept in this site's storage, so a ban holds on them and their messages
+ * `light`), `mode` (`chat`; `live` for one line a message, as beside a stream; `feed` for posts, each with its
+ * comments a click away), `header` (`off` to leave out the top). A message's thread opens under it in every mode but
+ * `live`; in a feed a post's thread is its comments, and a role with the `comment` permission (not `chat`) writes
+ * there and nowhere else: leaders post, everyone comments. Each visitor gets a key of their own, kept in this site's storage, so a ban holds on them and their messages
  * stay theirs to edit; a page that knows its users can hand one in through the `keys` property instead.
  *
  * Events: `uplink-ready` (`detail: { id, space }`), `uplink-message` (`detail: { message }`), `uplink-error`
@@ -77,6 +79,10 @@ export class UplinkChat extends HTMLElement {
   #people = new Map<string, Person>();
   #shown = PAGE;
   #replyTo: string | null = null;
+  /** The message whose thread is open over the list (a feed's post, with its comments); null for the list. */
+  #thread: string | null = null;
+  /** The message to bring into view once the list is drawn: the one whose thread was just shut. */
+  #reveal: string | null = null;
   #editing: string | null = null;
   #renaming = false;
   #sentTyping = 0;
@@ -88,6 +94,8 @@ export class UplinkChat extends HTMLElement {
     here: HTMLElement;
     open: HTMLAnchorElement;
     status: HTMLElement;
+    bar: HTMLElement;
+    barText: HTMLElement;
     list: HTMLElement;
     typing: HTMLElement;
     pill: HTMLButtonElement;
@@ -107,6 +115,11 @@ export class UplinkChat extends HTMLElement {
     open.prepend(icon('open'));
     const status = el('div', { class: 'status', hidden: true });
     status.setAttribute('role', 'status');
+    const back = el('button', { class: 'back', textContent: 'Back' });
+    back.prepend(icon('back'));
+    back.addEventListener('click', () => this.#shut());
+    const barText = el('span');
+    const bar = el('div', { class: 'threadbar', hidden: true }, back, barText);
     const list = el('div', { class: 'list' });
     list.setAttribute('role', 'log');
     list.setAttribute('aria-live', 'polite');
@@ -119,7 +132,7 @@ export class UplinkChat extends HTMLElement {
     const pill = el('button', { class: 'pill', hidden: true });
     pill.addEventListener('click', () => this.#toBottom());
     const composer = el('div', { class: 'composer' });
-    this.#ui = { title, here, open, status, list, typing, pill, composer };
+    this.#ui = { title, here, open, status, bar, barText, list, typing, pill, composer };
     this.#root.append(
       style,
       el(
@@ -127,6 +140,7 @@ export class UplinkChat extends HTMLElement {
         { class: 'frame' },
         el('header', {}, el('div', { class: 'title' }, title, here), open),
         status,
+        bar,
         el('div', { class: 'body' }, list, pill),
         typing,
         composer,
@@ -167,8 +181,11 @@ export class UplinkChat extends HTMLElement {
     if (this.isConnected) this.#draw();
   }
 
-  /** Writes `text` as this visitor; `options.embeds` are cards under it (the page's own key, as a bot posts them). */
-  async send(text: string, options: { replyTo?: string; embeds?: EmbedInput[] } = {}): Promise<Message> {
+  /**
+   * Writes `text` as this visitor; `options.embeds` are cards under it (the page's own key, as a bot posts them), and
+   * `options.thread` puts it in the thread of the message with that id (a comment on a feed's post).
+   */
+  async send(text: string, options: { replyTo?: string; thread?: string; embeds?: EmbedInput[] } = {}): Promise<Message> {
     const chat = this.#chat;
     if (!chat) throw new Error('not connected yet');
     const m = await chat.send(text, options);
@@ -201,9 +218,11 @@ export class UplinkChat extends HTMLElement {
       if (n && this.#chat) this.#chat.rename(n);
       this.#drawComposer();
     } else if (name === 'mode') {
-      this.#rowEls.clear();
-      this.#ui.list.replaceChildren();
-      this.#draw(true);
+      this.#thread = null;
+      this.#replyTo = null;
+      this.#fresh();
+      this.#drawBar();
+      this.#drawComposer();
     }
   }
 
@@ -281,6 +300,8 @@ export class UplinkChat extends HTMLElement {
       this.#ui.list.replaceChildren();
       this.#roster = null;
       this.#shown = PAGE;
+      this.#thread = null;
+      this.#drawBar();
     }
     this.#space = space;
     this.#roster ??= this.#storedRoster(space);
@@ -333,12 +354,7 @@ export class UplinkChat extends HTMLElement {
         if (this.#store.edit(e.id, e.text)) this.#draw();
         break;
       case 'deleted':
-        if (this.#store.drop(e.id)) {
-          if (this.#replyTo === e.id) this.#replyTo = null;
-          if (this.#editing === e.id) this.#editing = null;
-          this.#draw();
-          this.#drawComposer();
-        }
+        if (this.#store.drop(e.id)) this.#dropped(e.id);
         break;
       case 'hello':
         this.#people.set(e.person.id, e.person);
@@ -377,8 +393,68 @@ export class UplinkChat extends HTMLElement {
   #took(m: Message): void {
     if (!this.#store.add(m)) return;
     const mine = m.from === this.#hub?.id;
-    if (!mine && !this.#atBottom()) this.#unseen++;
-    this.#draw(mine);
+    const here = this.#inView(m);
+    if (here && !mine && !this.#atBottom()) this.#unseen++;
+    this.#draw(here && mine);
+  }
+
+  /** A message gone: out of the composer's way, and its thread shut where it was open. */
+  #dropped(id: string): void {
+    if (this.#replyTo === id) this.#replyTo = null;
+    if (this.#editing === id) this.#editing = null;
+    if (this.#thread === id) this.#shut();
+    else this.#draw();
+    this.#drawComposer();
+  }
+
+  /** Whether `m` is in what the list shows now: the open thread, or the list. */
+  #inView(m: Message): boolean {
+    if (this.#thread) return m.id === this.#thread || m.thread === this.#thread;
+    return model.inMain(m, (id) => !!this.#store.get(id));
+  }
+
+  #feed(): boolean {
+    return this.getAttribute('mode') === 'feed';
+  }
+
+  /** Opens the thread under the message `id`: a feed's post's comments. */
+  #openThread(id: string): void {
+    if (!this.#store.get(id)) return;
+    this.#thread = id;
+    this.#replyTo = null;
+    this.#editing = null;
+    this.#fresh();
+    this.#drawBar();
+    this.#drawComposer(this.#can('comment'), '');
+  }
+
+  /** Back from a thread to the list, where the message it hangs from is brought into view. */
+  #shut(): void {
+    if (!this.#thread) return;
+    this.#reveal = this.#thread;
+    this.#thread = null;
+    this.#replyTo = null;
+    this.#editing = null;
+    this.#fresh(false);
+    this.#drawBar();
+    this.#drawComposer(false, '');
+  }
+
+  /** Draws the list again from nothing, as it changes what it shows. */
+  #fresh(toBottom = true): void {
+    this.#rowEls.clear();
+    this.#ui.list.replaceChildren();
+    this.#unseen = 0;
+    this.#ui.pill.hidden = true;
+    this.#draw(toBottom);
+  }
+
+  #drawBar(): void {
+    const root = this.#thread ? this.#store.get(this.#thread) : undefined;
+    this.#ui.bar.hidden = !root;
+    if (!root) return;
+    const who = model.shownName(root.name, root.from);
+    this.#ui.barText.textContent = this.#feed() ? `Comments on ${who}’s post` : `Thread on ${who}’s message`;
   }
 
   #setState(s: State): void {
@@ -395,7 +471,7 @@ export class UplinkChat extends HTMLElement {
     return this.#hub?.id ?? this.#keys?.id ?? '';
   }
 
-  #can(perm: 'chat' | 'manageMessages'): boolean {
+  #can(perm: 'chat' | 'comment' | 'manageMessages'): boolean {
     const r = this.#roster;
     return !r || r.can(this.#me(), perm);
   }
@@ -470,31 +546,47 @@ export class UplinkChat extends HTMLElement {
     const stick = force || this.#atBottom();
     const all = this.#store.list();
     const live = this.getAttribute('mode') === 'live';
-    const from = Math.max(0, all.length - this.#shown);
-    const rows = model.rows(all.slice(from));
+    const feed = this.#feed();
+    const root = this.#thread ? this.#store.get(this.#thread) : undefined;
+    if (this.#thread && !root) {
+      this.#thread = null;
+      this.#drawBar();
+      this.#drawComposer();
+    }
+    const threads = live ? new Map<string, model.ThreadInfo>() : model.threadsOf(all);
+    const shown = root ? [root, ...all.filter((m) => m.thread === root.id)] : all.filter((m) => live || this.#inView(m));
+    const from = root ? 0 : Math.max(0, shown.length - this.#shown);
+    const rows = model.rows(shown.slice(from), Date.now(), feed && !root);
     const want: HTMLElement[] = [];
     if (from > 0) {
-      const b = el('button', { class: 'earlier', textContent: 'Show earlier messages' });
+      const b = el('button', { class: 'earlier', textContent: feed ? 'Show earlier posts' : 'Show earlier messages' });
       b.dataset.act = 'earlier';
       want.push(b);
     }
     if (!rows.length && this.#state !== 'broken') {
-      want.push(el('div', { class: 'empty', textContent: this.#state === 'open' ? 'No messages yet. Say hello.' : '' }));
+      const nothing = feed ? 'No posts yet.' : 'No messages yet. Say hello.';
+      want.push(el('div', { class: 'empty', textContent: this.#state === 'open' ? nothing : '' }));
     }
     const seen = new Set<string>();
-    const v = `${this.#roster?.version ?? 0}|${this.#me()}|${live}`;
+    const v = `${this.#roster?.version ?? 0}|${this.#me()}|${live}|${feed}|${root?.id ?? ''}`;
     for (const row of rows) {
       const m = row.message;
       const quoted = m.replyTo ? this.#store.get(m.replyTo) : undefined;
-      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}`;
+      const count = threads.get(m.id)?.count ?? 0;
+      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}|${count}`;
       let e = this.#rowEls.get(m.id);
       if (!e || e.dataset.sig !== sig) {
-        e = this.#rowEl(row, live, quoted);
+        e = this.#rowEl(row, live, quoted, m === root ? null : count);
         e.dataset.sig = sig;
         this.#rowEls.set(m.id, e);
       }
       seen.add(m.id);
       want.push(e);
+      if (m === root) {
+        const n = shown.length - 1;
+        const label = n ? model.threadLabel(n, feed) : feed ? 'No comments yet' : 'No replies yet';
+        want.push(el('div', { class: 'day divider', textContent: label }));
+      }
     }
     for (const id of [...this.#rowEls.keys()]) if (!seen.has(id)) this.#rowEls.delete(id);
     // Put them in order, moving only what moved, so a selection or a pointer on a message stays.
@@ -510,22 +602,33 @@ export class UplinkChat extends HTMLElement {
       cursor.remove();
       cursor = next;
     }
-    if (stick) this.#toBottom();
+    const reveal = this.#reveal ? this.#rowEls.get(this.#reveal) : undefined;
+    this.#reveal = null;
+    if (reveal) reveal.scrollIntoView({ block: 'center' });
+    else if (stick) this.#toBottom();
     else if (this.#growUp) list.scrollTop = top + (list.scrollHeight - before);
     this.#growUp = false;
     if (this.#unseen > 0 && !stick) {
-      this.#ui.pill.replaceChildren(icon('down'), `${this.#unseen} new message${this.#unseen === 1 ? '' : 's'}`);
+      const what = root ? 'comment' : feed ? 'post' : 'message';
+      this.#ui.pill.replaceChildren(icon('down'), model.newLabel(this.#unseen, what));
       this.#ui.pill.hidden = false;
     }
   }
 
   #growUp = false;
 
-  #rowEl(row: model.Row, live: boolean, quoted: Message | undefined): HTMLElement {
+  /**
+   * A message's row. `count`: how many are in its thread, drawn as a way in under it; null for the message an open
+   * thread hangs from.
+   */
+  #rowEl(row: model.Row, live: boolean, quoted: Message | undefined, count: number | null): HTMLElement {
     const m = row.message;
     const me = this.#me();
     const r = this.#roster;
-    const e = el('div', { class: `row${row.head || live ? ' head' : ''}${m.from === me ? ' mine' : ''}` });
+    const feed = this.#feed();
+    const inThread = this.#thread != null;
+    const post = feed && (!inThread || count === null);
+    const e = el('div', { class: `row${row.head || live ? ' head' : ''}${m.from === me ? ' mine' : ''}${post ? ' post' : ''}` });
     e.dataset.id = m.id;
     if (row.day && !live) e.append(el('div', { class: 'day', textContent: row.day }));
     const name = el('span', { class: 'name', textContent: m.name ? model.shownName(m.name, m.from) : this.#shownName(m.from) });
@@ -554,6 +657,15 @@ export class UplinkChat extends HTMLElement {
     if (m.edited != null) text.append(el('span', { class: 'edited', textContent: '(edited)' }));
     if (text.childNodes.length) e.append(text);
     if (!live) m.embeds.forEach((x, i) => e.append(this.#embedEl(m, x, i)));
+    // The way into its thread: a feed's post's comments, always where one may comment; a chat message's, once it has one.
+    const mayComment = this.#can('comment');
+    if (!live && !inThread && count !== null && (count > 0 || (feed && mayComment))) {
+      const b = el('button', { class: 'thread-link', textContent: model.threadLabel(count, feed) });
+      b.prepend(icon('comment'));
+      b.dataset.act = 'thread';
+      b.dataset.id = m.id;
+      e.append(b);
+    }
     const acts = el('div', { class: 'acts' });
     const act = (what: string, label: string, ic: IconName, danger = false) => {
       const b = el('button', { class: danger ? 'danger' : '', title: label });
@@ -563,7 +675,10 @@ export class UplinkChat extends HTMLElement {
       b.append(icon(ic));
       acts.append(b);
     };
-    if (this.#can('chat')) act('reply', 'Reply', 'reply');
+    // A reply quotes what it answers: in the list where one may post (not a feed's, where talk goes under a post), and
+    // between comments in a thread.
+    if (inThread ? count !== null && mayComment : !feed && this.#can('chat')) act('reply', 'Reply', 'reply');
+    if (!live && !inThread && !feed && mayComment) act('thread', 'Reply in thread', 'comment');
     if (m.from === me) act('edit', 'Edit', 'edit');
     const mayDelete = m.from === me || (r && (r.isOwner(me) || (r.can(me, 'manageMessages') && r.outranks(me, m.from))));
     if (mayDelete) act('delete', 'Delete', 'trash', true);
@@ -651,6 +766,9 @@ export class UplinkChat extends HTMLElement {
       case 'embed':
         this.#embedClicked(id, Number(b.dataset.i), b.dataset.a == null ? null : Number(b.dataset.a));
         break;
+      case 'thread':
+        this.#openThread(id);
+        break;
       case 'reply':
         this.#replyTo = id;
         this.#editing = null;
@@ -671,7 +789,7 @@ export class UplinkChat extends HTMLElement {
         }
         try {
           this.#chat?.delete(id);
-          if (this.#store.drop(id)) this.#draw();
+          if (this.#store.drop(id)) this.#dropped(id);
         } catch (err) {
           this.#fail(err);
         }
@@ -713,7 +831,13 @@ export class UplinkChat extends HTMLElement {
     c.hidden = false;
     if (state === 'banned') return notice("You can't write in this chat.");
     if (state === 'removed') return notice('You were removed from this chat.', ['Come back', () => this.#start()]);
-    if (state === 'open' && !this.#can('chat')) return notice('Only some people write here. You can read along.');
+    const inThread = this.#thread != null;
+    const feed = this.#feed();
+    if (state === 'open' && !this.#can(inThread ? 'comment' : 'chat')) {
+      if (!inThread && this.#can('comment'))
+        return notice(feed ? 'Only some people post here. Open a post’s comments to join in.' : 'You can reply in threads here, not post.');
+      return notice('Only some people write here. You can read along.');
+    }
     const fixedName = !!model.cleanName(this.getAttribute('name') ?? '');
     if ((!this.#name() || this.#renaming) && !fixedName) return this.#drawNameStep();
 
@@ -727,8 +851,9 @@ export class UplinkChat extends HTMLElement {
       const what = this.#replyTo ? `Replying to ${m ? model.shownName(m.name, m.from) : '…'}: ${m ? model.snippet(model.summary(m), 60) : ''}` : 'Editing your message';
       c.append(el('div', { class: 'context' }, el('span', { textContent: what }), x));
     }
-    const ta = el('textarea', { rows: 1, value: keep, placeholder: state === 'open' ? 'Write a message' : 'Connecting…' });
-    ta.setAttribute('aria-label', 'Message');
+    const what = inThread ? (feed ? 'Write a comment' : 'Reply in thread') : feed ? 'Write a post' : 'Write a message';
+    const ta = el('textarea', { rows: 1, value: keep, placeholder: state === 'open' ? what : 'Connecting…' });
+    ta.setAttribute('aria-label', inThread ? (feed ? 'Comment' : 'Reply') : feed ? 'Post' : 'Message');
     ta.maxLength = 4000;
     const send = el('button', { class: 'send', textContent: this.#editing ? 'Save' : 'Send' });
     const ready = () => {
@@ -750,10 +875,13 @@ export class UplinkChat extends HTMLElement {
       } else if (e.key === 'Escape' && (this.#replyTo || this.#editing)) {
         e.preventDefault();
         this.#cancel();
+      } else if (e.key === 'Escape' && inThread && !ta.value) {
+        e.preventDefault();
+        this.#shut();
       } else if (e.key === 'ArrowUp' && !ta.value) {
         const all = this.#store.list();
         let mine: Message | undefined;
-        for (let i = all.length - 1; i >= 0 && !mine; i--) if (all[i]!.from === this.#me()) mine = all[i];
+        for (let i = all.length - 1; i >= 0 && !mine; i--) if (all[i]!.from === this.#me() && this.#inView(all[i]!)) mine = all[i];
         if (mine) {
           e.preventDefault();
           this.#editing = mine.id;
@@ -854,7 +982,10 @@ export class UplinkChat extends HTMLElement {
         this.#editing = null;
         this.#draw();
       } else {
-        const m = await chat.send(text, this.#replyTo ? { replyTo: this.#replyTo } : {});
+        const options: { replyTo?: string; thread?: string } = {};
+        if (this.#replyTo) options.replyTo = this.#replyTo;
+        if (this.#thread) options.thread = this.#thread;
+        const m = await chat.send(text, options);
         this.#replyTo = null;
         this.#took(m);
       }

@@ -418,16 +418,21 @@ impl SpaceChat {
             .iter()
             .filter_map(|e| Embed::from_json(&e.to_json()))
             .collect();
-        let (me, name, may) = {
+        let (me, name, may, comments) = {
             let s = self.state.lock().unwrap();
             (
                 s.me.clone(),
                 s.name.clone(),
-                s.roster.can(&s.me, Perm::Chat),
+                s.roster.can(&s.me, Perm::to_write(thread.is_some())),
+                s.roster.can(&s.me, Perm::Comment),
             )
         };
         if !may {
-            return Err(Error::NotAllowed("this space's roles don't let you write"));
+            return Err(Error::NotAllowed(if comments {
+                "this space's roles let you comment, not post"
+            } else {
+                "this space's roles don't let you write"
+            }));
         }
         let mut m = Message {
             id: hex::encode(crypto::random_bytes(8)),
@@ -686,7 +691,8 @@ impl SpaceChat {
             }
             "msg" => {
                 if let Some(msg) = Message::from_json(&m, from) {
-                    if roster.can(from, Perm::Chat) && self.state.lock().unwrap().add(msg.clone()) {
+                    let may = roster.can(from, Perm::to_write(msg.thread.is_some()));
+                    if may && self.state.lock().unwrap().add(msg.clone()) {
                         let _ = self.events.send(ChatEvent::Message(msg));
                     }
                 }

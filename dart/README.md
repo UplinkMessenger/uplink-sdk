@@ -54,7 +54,7 @@ final reply = await heard; // the first message after next(), or a HubException 
 | `Keys`, `seal`, `open`, `derive`, `conversationKey`, `verify` | P-256 keys and an install's name, AES-256-GCM sealing, HMAC-SHA256 key making, ECDSA (RFC 6979) |
 | `Space` | A space from its seed: link, rooms, tokens and key; `readOnlyRoom()` for a room only the owner and named admins post in |
 | `Hub` | Signing in to a relay's hub; rooms, packets to a room or a person, reactions, presence, the directory |
-| `Roster`, `Role`, `Perm` | A space's signed roles: who may write, moderate, remove and ban |
+| `Roster`, `Role`, `Perm` | A space's signed roles: who may write (or only comment, under posts), moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
 | `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`send(text, embeds: […])`): title, facts, buttons, a link and the app's own data |
 

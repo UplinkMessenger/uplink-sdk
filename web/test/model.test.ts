@@ -12,10 +12,14 @@ import {
   deviceLabel,
   embedSnippet,
   hubFor,
+  inMain,
   linkify,
+  newLabel,
   rows,
   shownName,
   snippet,
+  threadLabel,
+  threadsOf,
   typingLine,
 } from '../src/model.ts';
 
@@ -165,4 +169,32 @@ test('the embed snippet', () => {
     embedSnippet({ script: 's.js', link: 'L', mode: 'live', theme: 'light', height: '480px' }),
     '<script src="s.js" defer></script>\n<uplink-chat space="L" mode="live" theme="light" style="height: 480px"></uplink-chat>',
   );
+});
+
+test('a feed: every post its own row, with its writer', () => {
+  const t = Date.UTC(2026, 11, 10, 12);
+  const r = rows([msg('a', 'x', t), msg('b', 'x', t + 1000)], t, true);
+  assert.deepEqual(r.map((x) => x.head), [true, true]);
+  assert.deepEqual(rows([msg('a', 'x', t), msg('b', 'x', t + 1000)], t).map((x) => x.head), [true, false]);
+});
+
+test('threads: counted under the message they hang from, and kept out of the main list while it is held', () => {
+  const t = Date.UTC(2026, 11, 10, 12);
+  const post = msg('p', 'leader', t);
+  const c1 = msg('c1', 'a', t + 1, { thread: 'p' });
+  const c2 = msg('c2', 'b', t + 2, { thread: 'p' });
+  const lost = msg('c3', 'b', t + 3, { thread: 'gone' });
+  const all = [post, c1, c2, lost];
+  const threads = threadsOf(all);
+  assert.equal(threads.get('p')?.count, 2);
+  assert.equal(threads.get('p')?.last.id, 'c2');
+  const held = (id: string) => all.some((m) => m.id === id);
+  assert.deepEqual(all.filter((m) => inMain(m, held)).map((m) => m.id), ['p', 'c3']);
+  assert.equal(threadLabel(0, true), 'Comment');
+  assert.equal(threadLabel(1, true), '1 comment');
+  assert.equal(threadLabel(3, true), '3 comments');
+  assert.equal(threadLabel(1, false), '1 reply');
+  assert.equal(threadLabel(2, false), '2 replies');
+  assert.equal(newLabel(1, 'post'), '1 new post');
+  assert.equal(newLabel(4, 'comment'), '4 new comments');
 });

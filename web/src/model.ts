@@ -93,14 +93,23 @@ export interface Row {
 /** How long one writer's run lasts between messages. */
 export const RUN_MS = 5 * 60_000;
 
-/** The messages as rows: runs by one writer within {@link RUN_MS}, and a day's name over its first. */
-export function rows(messages: readonly Message[], now = Date.now()): Row[] {
+/**
+ * The messages as rows: runs by one writer within {@link RUN_MS}, and a day's name over its first. `apart`: each its own
+ * (a feed's posts), every one with its writer's name.
+ */
+export function rows(messages: readonly Message[], now = Date.now(), apart = false): Row[] {
   const out: Row[] = [];
   let prev: Message | null = null;
   for (const m of messages) {
     const newDay = !prev || dayKey(prev.at) !== dayKey(m.at);
     const head =
-      newDay || !prev || prev.from !== m.from || prev.name !== m.name || m.at - prev.at > RUN_MS || m.replyTo != null;
+      apart ||
+      newDay ||
+      !prev ||
+      prev.from !== m.from ||
+      prev.name !== m.name ||
+      m.at - prev.at > RUN_MS ||
+      m.replyTo != null;
     out.push({ message: m, head, day: newDay ? dayLabel(m.at, now) : null });
     prev = m;
   }
@@ -240,4 +249,39 @@ export function hostOf(link: string | null): string {
   } catch {
     return '';
   }
+}
+
+/** A thread as the list shows it under its message: how many have written in it, and the latest. */
+export interface ThreadInfo {
+  count: number;
+  last: Message;
+}
+
+/** The threads in `messages` (oldest first), by the id of the message each hangs from. */
+export function threadsOf(messages: readonly Message[]): Map<string, ThreadInfo> {
+  const out = new Map<string, ThreadInfo>();
+  for (const m of messages) {
+    if (!m.thread) continue;
+    out.set(m.thread, { count: (out.get(m.thread)?.count ?? 0) + 1, last: m });
+  }
+  return out;
+}
+
+/**
+ * Whether `m` is drawn in the main list: it isn't in a thread, or it is in one whose message isn't held (from before
+ * the history reaches), so it isn't lost.
+ */
+export function inMain(m: Message, held: (id: string) => boolean): boolean {
+  return !m.thread || !held(m.thread);
+}
+
+/** What the button under a message says: a feed's post's comments, or a chat message's thread's replies. */
+export function threadLabel(count: number, feed: boolean): string {
+  if (feed) return count === 0 ? 'Comment' : `${count} comment${count === 1 ? '' : 's'}`;
+  return `${count} repl${count === 1 ? 'y' : 'ies'}`;
+}
+
+/** The pill over the list while new ones come in out of sight: messages, a feed's posts or a thread's comments. */
+export function newLabel(n: number, what: 'message' | 'post' | 'comment'): string {
+  return `${n} new ${what}${n === 1 ? '' : 's'}`;
 }

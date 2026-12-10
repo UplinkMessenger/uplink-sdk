@@ -288,3 +288,57 @@ func TestEmbedCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestVectorComment(t *testing.T) {
+	b, err := os.ReadFile("../vectors/core.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := ParseJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := all.(Obj).Get("comment").(Obj)
+	r := RosterFromJSON(c.Get("json"))
+	if r == nil {
+		t.Fatal("not read")
+	}
+	signed, _ := c.Str("signed")
+	if got := string(r.SignedBytes()); got != signed {
+		t.Errorf("signed bytes:\n%s\n%s", got, signed)
+	}
+	if owner, _ := c.Str("owner"); !r.TrustedFor(owner) {
+		t.Error("not believed")
+	}
+	if got, want := string(JSON(r.JSON())), string(JSON(c.Get("json"))); got != want {
+		t.Errorf("written back:\n%s\n%s", got, want)
+	}
+	for _, x := range c.Get("can").([]any) {
+		x := x.(Obj)
+		id, _ := x.Str("id")
+		if got := r.Can(id, PermChat); got != (x.Get("chat") == true) {
+			t.Errorf("chat %s: %v", id, got)
+		}
+		if got := r.Can(id, PermComment); got != (x.Get("comment") == true) {
+			t.Errorf("comment %s: %v", id, got)
+		}
+	}
+	for i, x := range c.Get("messages").([]any) {
+		x := x.(Obj)
+		from, _ := x.Str("from")
+		m, ok := MessageFromJSON(x.Get("json").(Obj), from)
+		if !ok {
+			t.Fatalf("message %d not read", i)
+		}
+		if got := r.Can(from, PermToWrite(m.Thread != "")); got != (x.Get("taken") == true) {
+			t.Errorf("message %d from %s: taken %v", i, from, got)
+		}
+	}
+	for _, kind := range []SpaceKind{KindVoice, KindText, KindFiles} {
+		for _, role := range DefaultRoles(kind) {
+			if role.Perms[PermComment] {
+				t.Errorf("%s's %s names comment", kind, role.ID)
+			}
+		}
+	}
+}

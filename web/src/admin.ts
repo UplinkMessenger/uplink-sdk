@@ -14,6 +14,11 @@ import * as model from './model.ts';
 
 /** The role newcomers get where only people given a role may write: reads, can't write. */
 export const VIEWER = 'viewer';
+/** The role newcomers get where leaders post and everyone comments: writes under posts, in their threads, only. */
+export const COMMENTER = 'commenter';
+
+/** Who may write: everyone; everyone under posts, members and up anywhere; or only people given a role. */
+type Who = 'all' | 'comment' | 'some';
 const rosterStore = (room: string) => `uplink-admin:roster:${room}`;
 const SHOWN = 200;
 
@@ -202,9 +207,11 @@ function drawEmbed(): void {
 
 function drawWho(): void {
   const r = chat!.roster;
-  const some = r.newcomer !== Role.MEMBER && !r.roleById(r.newcomer)?.perms.has('chat');
+  const newcomers = r.roleById(r.newcomer);
+  const who: Who =
+    r.newcomer === Role.MEMBER || newcomers?.perms.has('chat') ? 'all' : newcomers?.perms.has('comment') ? 'comment' : 'some';
   for (const input of document.querySelectorAll<HTMLInputElement>('input[name="w"]')) {
-    input.checked = input.value === (some ? 'some' : 'all');
+    input.checked = input.value === who;
     input.disabled = !r.canManage(hub!.id);
   }
 }
@@ -334,17 +341,24 @@ function act(fn: () => void, errId: string): void {
 
 // ——— Changes ———
 
-function setWho(some: boolean): void {
+function setWho(who: Who): void {
   const c = chat;
   if (!c) return;
   act(() => {
     c.updateRoster((r) => {
-      if (some) {
+      if (who === 'some') {
         if (!r.roles.some((x) => x.id === VIEWER)) r.roles.push(new Role({ id: VIEWER, name: 'Viewer', rank: 5, perms: ['invite'] }));
         r.newcomer = VIEWER;
+      } else if (who === 'comment') {
+        if (!r.roles.some((x) => x.id === COMMENTER))
+          r.roles.push(new Role({ id: COMMENTER, name: 'Commenter', rank: 5, perms: ['invite', 'comment'] }));
+        r.newcomer = COMMENTER;
       } else r.newcomer = Role.MEMBER;
     });
-    say('w-note', some ? 'Saved: newcomers read along.' : 'Saved: everyone writes.');
+    say(
+      'w-note',
+      who === 'some' ? 'Saved: newcomers read along.' : who === 'comment' ? 'Saved: members post, newcomers comment.' : 'Saved: everyone writes.',
+    );
   }, 'w-note');
 }
 
@@ -413,7 +427,7 @@ $('new-name').addEventListener('keydown', (e) => e.key === 'Enter' && make());
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) b.addEventListener('click', () => void copy(b));
 $('e-mode').addEventListener('change', drawEmbed);
 $('e-theme').addEventListener('change', drawEmbed);
-for (const input of document.querySelectorAll<HTMLInputElement>('input[name="w"]')) input.addEventListener('change', () => setWho(input.value === 'some'));
+for (const input of document.querySelectorAll<HTMLInputElement>('input[name="w"]')) input.addEventListener('change', () => setWho(input.value as Who));
 $('p-give').addEventListener('click', () => byId((c, id) => c.setRole(id, $<HTMLSelectElement>('p-role').value)));
 $('p-ban').addEventListener('click', () => byId((c, id) => c.ban(id)));
 $('post-go').addEventListener('click', post);

@@ -515,9 +515,12 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 		}
 	}
 	c.mu.Lock()
-	may, name := c.roster.Can(c.me, PermChat), c.name
+	may, comments, name := c.roster.Can(c.me, PermToWrite(o.Thread != "")), c.roster.Can(c.me, PermComment), c.name
 	c.mu.Unlock()
 	if !may {
+		if comments {
+			return Message{}, ErrNotAllowed("this space's roles let you comment, not post")
+		}
 		return Message{}, ErrNotAllowed("this space's roles don't let you write")
 	}
 	m := &Message{ID: hex.EncodeToString(RandomBytes(8)), From: c.me, Name: name, Text: firstRunes(t, 4000),
@@ -785,7 +788,7 @@ func (c *SpaceChat) heard(from string, payload []byte) {
 			replies = append(replies, func() { c.greet(from, false) })
 		}
 	case "msg":
-		if msg, ok := MessageFromJSON(m, from); ok && roster.Can(from, PermChat) {
+		if msg, ok := MessageFromJSON(m, from); ok && roster.Can(from, PermToWrite(msg.Thread != "")) {
 			out = append(out, c.take(&msg)...)
 		}
 	case "hist":

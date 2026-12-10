@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   Keys, Roster, Space, conversationKey, derive, fromHex, open, sealWithNonce, signInMessage, stringify, toHex, utf8,
-  verify, embedsOf, embedJson, messageOf, messageJson, checkEmbed,
+  verify, embedsOf, embedJson, messageOf, messageJson, checkEmbed, permToWrite, Role,
 } from '../src/index.ts';
 
 const v = JSON.parse(readFileSync(new URL('../../vectors/core.json', import.meta.url), 'utf8'));
@@ -81,6 +81,24 @@ test('a signed roster: read, believed, and written back to the same bytes', () =
   const again = Roster.fromJson(v.roster.json)!;
   again.sig = null;
   assert.equal(again.signedBy(owner).sig, v.roster.json.s, 'RFC 6979: the same signature');
+});
+
+test('the comment permission: who writes where, and which messages are taken', () => {
+  const c = v.comment;
+  const r = Roster.fromJson(c.json)!;
+  assert.equal(new TextDecoder().decode(r.signedBytes()), c.signed);
+  assert.ok(r.trustedFor(c.owner));
+  assert.deepEqual(JSON.parse(stringify(r.toJson())), c.json);
+  for (const x of c.can) {
+    assert.equal(r.can(x.id, 'chat'), x.chat, `chat ${x.id}`);
+    assert.equal(r.can(x.id, 'comment'), x.comment, `comment ${x.id}`);
+  }
+  for (const m of c.messages) {
+    const msg = messageOf(m.json, m.from)!;
+    assert.equal(r.can(m.from, permToWrite(msg.thread != null)), m.taken, `${m.json.id} from ${m.from}`);
+  }
+  for (const kind of ['voice', 'text', 'files'] as const)
+    assert.ok(Role.defaultsFor(kind).every((x) => !x.perms.has('comment')), 'a new space’s roles don’t name it');
 });
 
 test('embeds: cards read as the core reads them', () => {

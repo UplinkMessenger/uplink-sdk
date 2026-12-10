@@ -22,11 +22,30 @@ anything private, use a space whose link you don't publish.
 | `space` | The space's link. Required. |
 | `name` | A name to write under, for a page that knows who its visitor is. Leaves out the step where they pick one. |
 | `hub` | A relay's hub (`wss://…/hub`), where it isn't the one the link names or Uplink's own. |
-| `mode` | `chat` (the default), or `live`: one line a message, as beside a stream. |
+| `mode` | `chat` (the default); `feed`: each message a post with its comments a click away; or `live`: one line a message, as beside a stream. |
 | `theme` | `auto` (the default: as the visitor's system), `dark` or `light`. |
 | `header` | `off` leaves out the bar with the space's name, who is here and "Open in Uplink". |
 
 Give the element a height (`uplink-chat { height: 520px }`); it fills it.
+
+## Threads and feeds
+
+A message's thread opens over the list, with a way back, in every mode but `live`. In `chat` it is "Reply in thread"
+under a message; in `feed` every message is a post and its thread is its comments.
+
+The space's roles say who writes where. Send messages (`chat`) writes anywhere; `comment` writes only in a thread,
+under someone else's post. So a feed where leaders post and everyone else comments is a roster whose newcomers have
+`comment` and whose leaders have a role with `chat` (Member and up). The dashboard sets this up as "Leaders post,
+everyone comments", and someone who may only comment sees "Open a post's comments to join in" in place of the box.
+
+```html
+<uplink-chat space="https://satellite.im/join/#…" mode="feed"></uplink-chat>
+<uplink-chat space="https://satellite.im/join/#…"></uplink-chat>   <!-- another space: the room anyone writes in -->
+```
+
+```js
+await chat.send('In with you.', { thread: post.id });   // a comment under a post
+```
 
 ## In script
 
@@ -95,7 +114,8 @@ Role colours set in the space show on names, and owners, admins and moderators c
 `dist/admin/` is a static page: host it anywhere, or use [satellite.im/sdk/admin](https://satellite.im/sdk/admin/).
 It makes a space (and the key that owns it), gives the two lines for a site, and with the owner's or an admin's key:
 
-- who may write: everyone, or only people given a role (newcomers read along);
+- who may write: everyone; leaders post and everyone comments (newcomers write only in a post's comments); or only
+  people given a role (newcomers read along);
 - people here, with a role, or who wrote lately: give roles, remove, ban, and mute in calls for a space with calls;
 - the banned, to unban;
 - writing as the team;
@@ -114,6 +134,6 @@ npm test             # the parts without a browser
 UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm run test:browser
 ```
 
-The browser test serves this folder, drives the dashboard, two visitors and a card's clicks in Chrome (set `CHROME` where it isn't in
+The browser test serves this folder, drives the dashboard, two visitors, a card's clicks and a feed's comments in Chrome (set `CHROME` where it isn't in
 the usual place) against a relay of your own, and skips without one. `demo/index.html?space=<link>&hub=<hub>` shows two
-chats side by side for trying things by hand.
+chats side by side for trying things by hand (`&mode=feed` lays the first out as a feed).

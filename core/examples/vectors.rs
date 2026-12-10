@@ -4,7 +4,7 @@
 use serde_json::json;
 use uplink_core::crypto::{self, Keys};
 use uplink_core::hub::sign_in_message;
-use uplink_core::{Embed, Message, Roster, Space, SpaceKind};
+use uplink_core::{Embed, Message, Perm, Role, Roster, Space, SpaceKind};
 
 fn main() {
     let a = Keys::from_hex(&"11".repeat(32)).unwrap();
@@ -25,6 +25,49 @@ fn main() {
     roster.banned.insert(b.id());
     roster.grant_admin(&a, &"ab".repeat(16));
     let roster = roster.signed_by(&a);
+
+    // A feed: newcomers comment under posts, members (the leaders) post. What each may write, and which messages every
+    // library takes from whom.
+    let mut feed = Roster::first(&a.public_hex(), SpaceKind::Text).next();
+    feed.roles.push(
+        Role::from_json(
+            &json!({"id": "commenter", "n": "Commenter", "p": ["invite", "comment"], "r": 5}),
+        )
+        .unwrap(),
+    );
+    feed.newcomer = "commenter".into();
+    let leader = "cd".repeat(16);
+    let reader = "ef".repeat(16);
+    feed.assigned.insert(leader.clone(), "member".into());
+    feed.banned.insert(b.id());
+    let feed = feed.signed_by(&a);
+    let post = |id: &str, th: Option<&str>| {
+        let mut m =
+            json!({"id": id, "x": "Long BTC at 97k", "at": 1765000000000u64, "n": "Leader"});
+        if let Some(t) = th {
+            m["th"] = t.into();
+        }
+        m
+    };
+    let feed_cases: Vec<_> = [
+        (&leader, post("1111111111111111", None)),
+        (&reader, post("2222222222222222", None)),
+        (&reader, post("3333333333333333", Some("1111111111111111"))),
+        (&leader, post("4444444444444444", Some("1111111111111111"))),
+        (&b.id(), post("5555555555555555", Some("1111111111111111"))),
+        (&a.id(), post("6666666666666666", None)),
+    ]
+    .into_iter()
+    .map(|(from, m)| {
+        let msg = Message::from_json(&m, from).unwrap();
+        let taken = feed.can(from, Perm::to_write(msg.thread.is_some()));
+        json!({"from": from, "json": m, "taken": taken})
+    })
+    .collect();
+    let feed_can: Vec<_> = [a.id(), leader.clone(), reader.clone(), b.id()]
+        .iter()
+        .map(|id| json!({"id": id, "chat": feed.can(id, Perm::Chat), "comment": feed.can(id, Perm::Comment)}))
+        .collect();
     let hub_nonce = [5u8; 32];
 
     // Cards as they may come, and as every library reads them (src/embed.rs has the rules).
@@ -116,6 +159,14 @@ fn main() {
         },
         "seal": {"key": hex::encode(key), "nonce": hex::encode(nonce), "clear": clear, "sealed": hex::encode(crypto::seal_with_nonce(&key, &nonce, clear.as_bytes()))},
         "roster": {"owner": a.public_hex(), "json": roster.to_json(), "signed": String::from_utf8(roster.signed_bytes()).unwrap()},
+        "comment": {
+            "about": "the comment permission: a role with it writes in a post's thread (th) and nowhere else; Send messages (chat) covers it. can: what each may do; messages: which a library takes from whom",
+            "owner": a.public_hex(),
+            "json": feed.to_json(),
+            "signed": String::from_utf8(feed.signed_bytes()).unwrap(),
+            "can": feed_can,
+            "messages": feed_cases,
+        },
         "embeds": {
             "about": "em as it may come, and the cards every library reads from it (as each writes them back); messages with cards as said, with the words (w) and the line for a reader without cards (x)",
             "cases": embed_cases,

@@ -87,6 +87,25 @@ void main() {
     expect(again.signedBy(keys[0]).sig, (r['json'] as Map)['s'], reason: 'RFC 6979: the same signature');
   });
 
+  test('the comment permission: who writes where, and which messages are taken', () {
+    final c = v['comment'] as Map<String, Object?>;
+    final roster = Roster.fromJson(c['json'])!;
+    expect(utf8.decode(roster.signedBytes()), c['signed']);
+    expect(roster.trustedFor(c['owner'] as String), isTrue);
+    expect(jsonDecode(jsonEncode(roster.toJson())), c['json']);
+    for (final x in (c['can'] as List).cast<Map<String, Object?>>()) {
+      expect(roster.can(x['id'] as String, Perm.chat), x['chat'], reason: 'chat ${x['id']}');
+      expect(roster.can(x['id'] as String, Perm.comment), x['comment'], reason: 'comment ${x['id']}');
+    }
+    for (final x in (c['messages'] as List).cast<Map<String, Object?>>()) {
+      final m = Message.fromJson(x['json'] as Map<String, Object?>, x['from'] as String)!;
+      expect(roster.can(m.from, Perm.toWrite(inThread: m.thread != null)), x['taken'], reason: '${m.id} from ${m.from}');
+    }
+    for (final kind in SpaceKind.values) {
+      expect(Role.defaultsFor(kind).every((r) => !r.perms.contains(Perm.comment)), isTrue, reason: "a new space's roles don't name it");
+    }
+  });
+
   test('embeds: cards read as the core reads them', () {
     final e = v['embeds'] as Map<String, Object?>;
     for (final c in e['cases'] as List) {

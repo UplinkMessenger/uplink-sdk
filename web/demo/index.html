@@ -13,7 +13,7 @@
 <script src="../dist/uplink-chat.js" defer></script>
 </head>
 <body>
-<!-- Open with ?space=<link>&hub=ws://127.0.0.1:8787/hub (both optional but space) -->
+<!-- Open with ?space=<link>&hub=ws://127.0.0.1:8787/hub (both optional but space); &mode=feed lays the first out as a feed -->
 <section><h2>mode="chat"</h2><uplink-chat id="a"></uplink-chat></section>
 <section><h2>mode="live" theme="light"</h2><uplink-chat id="b" mode="live" theme="light"></uplink-chat></section>
 <script>
@@ -23,6 +23,10 @@
     if (q.get('hub')) c.setAttribute('hub', q.get('hub'));
     if (q.get('name')) c.setAttribute('name', q.get('name'));
     if (q.get('one') && c.id === 'b') c.closest('section').remove();
+    if (q.get('mode') && c.id === 'a') {
+      c.setAttribute('mode', q.get('mode'));
+      c.closest('section').querySelector('h2').textContent = `mode="${q.get('mode')}"`;
+    }
   }
   // The second is someone else: a key of its own, so the two talk to each other.
   addEventListener('DOMContentLoaded', () => {

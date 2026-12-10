@@ -53,7 +53,7 @@ e, err := heard(ctx) // the first message after Expect, or ctx's error
 | `Keys`, `Seal`, `Open`, `Derive`, `ConversationKey`, `Verify` | P-256 keys and an install's name, AES-256-GCM sealing, HMAC-SHA256 key making, ECDSA (RFC 6979) |
 | `Space` | A space from its seed: link, rooms, tokens and key; `ReadOnlyRoom()` for a room only the owner and named admins post in |
 | `Hub` | Signing in to a relay's hub; rooms, packets to a room or a person, reactions, presence, the directory |
-| `Roster`, `Role` | A space's signed roles: who may write, moderate, remove and ban |
+| `Roster`, `Role` | A space's signed roles: who may write (or only comment, under posts), moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
 | `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`SendOptions.Embeds`): title, facts, buttons, a link and the app's own data |
 | `JSON`, `ParseJSON`, `Obj` | JSON as the app writes it (what is signed must match byte for byte), keeping the order of keys |

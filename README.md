@@ -102,6 +102,29 @@ uplink.SendOptions{Embeds: []uplink.Embed{…}})`; Dart: `chat.send('New positio
 page, `<uplink-chat>` fires `uplink-embed` when a card or one of its buttons is clicked; `preventDefault()` keeps the
 link from opening, so your own app opens the trade in place (see [`web/README.md`](web/README.md)).
 
+## A leader's feed
+
+A feed is a space where leaders post and everyone else comments under a post, in its thread. The `comment` permission
+is that: it writes in a thread, under a post, and nowhere else. Send messages (`chat`) covers it, so Member and up
+write anywhere. Give newcomers a role with `comment` only and make your leaders members:
+
+```ts
+chat.updateRoster((r) => {
+  r.roles.push(new Role({ id: 'commenter', name: 'Commenter', rank: 5, perms: ['invite', 'comment'] }));
+  r.newcomer = 'commenter';
+});
+chat.setRole(leaderId, 'member');
+
+await chat.send('In with you.', { thread: post.id });   // a commenter's comment under a post
+await chat.send('A post of my own');                    // refused: "this space's roles let you comment, not post"
+```
+
+Rust: `Role::new("commenter", "Commenter", 5, [Perm::Invite, Perm::Comment])` and `chat.send_with(text, None,
+Some(&post.id))`; Go: `uplink.PermComment` and `chat.SendWith(text, uplink.SendOptions{Thread: post.ID})`; Dart:
+`Perm.comment` and `chat.send(text, thread: post.id)`. Every reader holds the writer to it: a post from someone who
+may only comment is dropped. `<uplink-chat mode="feed">` lays a space out this way and its dashboard sets the roster up
+("Leaders post, everyone comments"); a second space, where newcomers write as members, is the room anyone talks in.
+
 ## From the command line
 
 `uplink` (in `cli/`, `cargo install --path cli`) makes a space and runs it without writing any code:
@@ -142,8 +165,8 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
   Rust core
   (`cargo build --example chat` first).
 - `cd web && npm test`, and with `UPLINK_TEST_HUB` and Chrome, `npm run test:browser`: the dashboard makes a space and
-  two visitors talk, reply, edit and delete while the owner sets who writes, bans and posts, and a card's clicks reach
-  the page.
+  two visitors talk, reply, edit and delete while the owner sets who writes, bans and posts, a card's clicks reach
+  the page, and in a feed a leader posts while a newcomer may only comment.
 - The docs' examples: `node sdk/check.mjs <this checkout>` in
   [uplink-docs](https://github.com/UplinkMessenger/uplink-docs) builds every example the docs show against these
   libraries. Run it after changing a public name.

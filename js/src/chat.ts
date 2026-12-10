@@ -12,7 +12,7 @@ import { type Embed, type EmbedInput, EMBEDS_MOST, checkEmbed, embedFallback, em
 import { Emitter } from './emitter.ts';
 import type { Hub, HubEvent } from './hub.ts';
 import { stringify } from './json.ts';
-import { type Perm, Role, Roster } from './roster.ts';
+import { type Perm, permToWrite, Role, Roster } from './roster.ts';
 import type { Space } from './space.ts';
 
 /** The most messages kept here and handed to someone catching up. */
@@ -276,7 +276,12 @@ export class SpaceChat {
     given.forEach(checkEmbed);
     // As every reader will read them: trimmed and cut.
     const embeds = given.map((e) => embedOf(embedJson(e))).filter((e): e is Embed => e !== null);
-    if (!this.#roster.can(this.#me, 'chat')) throw new Error("not allowed: this space's roles don't let you write");
+    if (!this.#roster.can(this.#me, permToWrite(options.thread != null)))
+      throw new Error(
+        this.#roster.can(this.#me, 'comment')
+          ? "not allowed: this space's roles let you comment, not post"
+          : "not allowed: this space's roles don't let you write",
+      );
     const m: Message = {
       id: toHex(randomBytes(8)),
       from: this.#me,
@@ -446,7 +451,7 @@ export class SpaceChat {
       }
       case 'msg': {
         const msg = messageOf(m, from);
-        if (msg && can('chat') && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+        if (msg && can(permToWrite(msg.thread != null)) && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
         break;
       }
       case 'hist':

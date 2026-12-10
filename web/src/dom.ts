@@ -7,6 +7,8 @@ export const ICONS = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  comment: '<path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.3-4.6A7.5 7.5 0 1 1 20 11.5z"/>',
+  back: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
 };
 
 export type IconName = keyof typeof ICONS;

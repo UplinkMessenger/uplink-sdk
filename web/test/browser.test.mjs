@@ -51,17 +51,23 @@ after(async () => {
 
 const settle = (page, ms = 1200) => page.waitForTimeout(ms);
 
-/** A visitor: a page of their own (so a key of their own) with one chat on it, named `name`. */
-async function visitor(link, name) {
+/** A visitor: a page of their own (so a key of their own) with one chat on it, laid out as `mode`, named `name` (or not yet). */
+async function visitor(link, name, { mode = 'chat', named = true } = {}) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   page.on('pageerror', (e) => assert.fail(`${name}: ${e.message}`));
-  await page.goto(`${base}/demo/index.html?one=1&hub=${encodeURIComponent(HUB)}&space=${encodeURIComponent(link)}`);
+  await page.goto(`${base}/demo/index.html?one=1&mode=${mode}&hub=${encodeURIComponent(HUB)}&space=${encodeURIComponent(link)}`);
   const chat = page.locator('#a');
+  if (named) await pickName(chat, name);
+  else await page.waitForFunction(() => document.getElementById('a').chat?.hub?.id);
+  return { page, chat, id: await page.evaluate(() => document.getElementById('a').chat.hub.id) };
+}
+
+/** Picks a name at the composer's first step. */
+async function pickName(chat, name) {
   await chat.locator('input[type=text]').fill(name);
   await chat.locator('input[type=text]').press('Enter');
   await chat.locator('textarea').waitFor();
-  return { page, chat, id: await page.evaluate(() => document.getElementById('a').chat.hub.id) };
 }
 
 async function say(v, text) {
@@ -229,4 +235,60 @@ test('cards: a message with cards shows them; a click says so and the page may o
   });
   await settle(ada.page, 400);
   assert.equal(await ada.chat.locator('.embed.own .mine-card').innerText(), 'long #42');
+});
+
+test('a feed: leaders post, everyone comments under a post, in its thread', { skip, timeout: 60_000 }, async () => {
+  const dash = await (await browser.newContext()).newPage();
+  dash.on('pageerror', (e) => assert.fail(`dashboard: ${e.message}`));
+  await dash.goto(`${base}/dist/admin/index.html`);
+  await dash.fill('#new-name', 'Feed test');
+  await dash.click('#make');
+  const link = await dash.textContent('#made-link');
+  await dash.fill('#hub', HUB);
+  await dash.click('#made-open');
+  await dash.waitForSelector('#space:not([hidden])');
+  await dash.selectOption('#e-mode', 'feed');
+  assert.match((await dash.textContent('#e-code')) ?? '', / mode="feed"/);
+
+  // Ada leads: she posts, then the owner makes her a member and lets newcomers comment only.
+  const ada = await visitor(link, 'Ada', { mode: 'feed' });
+  assert.equal(await ada.chat.locator('textarea').getAttribute('placeholder'), 'Write a post');
+  await say(ada, 'Long BTC into the close.');
+  await settle(dash);
+  await dash.locator(`#p-rows tr:has-text("${ada.id}") select`).selectOption('member');
+  await dash.check('input[name="w"][value="comment"]');
+  await settle(ada.page);
+  assert.match(await dash.locator('#w-note').innerText(), /newcomers comment/);
+
+  // Bo, new here, may not post, only comment: the post's comments are a click away, and he names himself there.
+  const bo = await visitor(link, 'Bo', { mode: 'feed', named: false });
+  await settle(bo.page);
+  assert.match(await bo.chat.locator('.notice').innerText(), /Only some people post here\. Open a post’s comments to join in\./);
+  await assert.rejects(
+    bo.page.evaluate(() => document.getElementById('a').send('a post of my own')),
+    /let you comment, not post/,
+  );
+  const post = bo.chat.locator('.row:has-text("Long BTC into the close.")');
+  await post.locator('button.thread-link').click();
+  assert.match(await bo.chat.locator('.threadbar').innerText(), /Comments on Ada’s post/);
+  await pickName(bo.chat, 'Bo');
+  assert.equal(await bo.chat.locator('textarea').getAttribute('placeholder'), 'Write a comment');
+  await say(bo, 'In with you. Where is the stop?');
+  await settle(ada.page);
+
+  // Ada sees a comment counted under her post, not in the feed itself, and answers it there.
+  assert.doesNotMatch(await listText(ada), /Where is the stop/);
+  const mine = ada.chat.locator('.row:has-text("Long BTC into the close.")');
+  assert.equal(await mine.locator('button.thread-link').innerText(), '1 comment');
+  await mine.locator('button.thread-link').click();
+  assert.match(await listText(ada), /Bo .*In with you\. Where is the stop\?/);
+  await say(ada, '63,100.');
+  await settle(bo.page);
+  assert.match(await listText(bo), /Ada .*63,100\./);
+
+  // Back in the feed, Bo still can't post, and the post counts both comments.
+  await bo.chat.locator('.threadbar .back').click();
+  assert.match(await bo.chat.locator('.notice').innerText(), /Open a post’s comments/);
+  assert.equal(await bo.chat.locator('.row:has-text("Long BTC into the close.") button.thread-link').innerText(), '2 comments');
+  assert.doesNotMatch(await listText(bo), /63,100/);
 });

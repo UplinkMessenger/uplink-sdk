@@ -20,7 +20,14 @@ enum Perm {
   ban,
   manageMessages,
   uploadFiles,
-  manageFiles;
+  manageFiles,
+
+  /// Writes under a post, in its thread, without starting one: a feed where leaders post and everyone comments. Send
+  /// messages ([chat]) covers it, so a role with chat need not name it; new permissions go at the end.
+  comment;
+
+  /// What writing takes: [comment] in a thread, [chat] anywhere else.
+  static Perm toWrite({required bool inThread}) => inThread ? comment : chat;
 
   /// The permission a word names, or null.
   static Perm? of(String s) {
@@ -31,7 +38,8 @@ enum Perm {
   }
 }
 
-Set<Perm> _permsOf(SpaceKind kind) => {
+/// The permissions a space of [kind] has.
+Set<Perm> permsOf(SpaceKind kind) => {
       for (final p in Perm.values)
         if (kind == SpaceKind.files || (p != Perm.uploadFiles && p != Perm.manageFiles)) p,
     };
@@ -74,7 +82,8 @@ class Role {
   static List<Role> defaultsFor(SpaceKind kind) {
     final files = kind == SpaceKind.files;
     return [
-      Role(id: admin, name: 'Admin', rank: 30, perms: _permsOf(kind)),
+      // Send messages covers comment, so the admins' role doesn't name it: a new space's roster reads as it did.
+      Role(id: admin, name: 'Admin', rank: 30, perms: permsOf(kind).difference({Perm.comment})),
       Role(
         id: moderator,
         name: 'Moderator',
@@ -229,8 +238,9 @@ class Roster {
     if (isOwner(id)) return true;
     if (banned.contains(id)) return false;
     if (p == Perm.speak && muted.contains(id)) return false;
-    if (!hasOwner) return Role.defaultsFor(SpaceKind.voice)[2].perms.contains(p);
-    return roleOf(id).perms.contains(p);
+    final perms = hasOwner ? roleOf(id).perms : Role.defaultsFor(SpaceKind.voice)[2].perms;
+    // Whoever may send messages may comment.
+    return perms.contains(p) || (p == Perm.comment && perms.contains(Perm.chat));
   }
 
   /// Whether [id] may change the roster.

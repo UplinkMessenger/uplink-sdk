@@ -341,7 +341,9 @@ class SpaceChat {
     }
     // As every reader will read them: trimmed and cut.
     final read = [for (final e in embeds) Embed.fromJson(jsonDecode(jsonEncode(e.toJson())))].whereType<Embed>().toList();
-    if (!_roster.can(_me, Perm.chat)) throw const NotAllowed("this space's roles don't let you write");
+    if (!_roster.can(_me, Perm.toWrite(inThread: thread != null))) {
+      throw NotAllowed(_roster.can(_me, Perm.comment) ? "this space's roles let you comment, not post" : "this space's roles don't let you write");
+    }
     final m = Message(
       id: toHex(randomBytes(8)),
       from: _me,
@@ -511,7 +513,7 @@ class SpaceChat {
         if (m['q'] == true) _greet(from);
       case 'msg':
         final msg = Message.fromJson(m, from);
-        if (msg != null && can(Perm.chat) && _add(msg)) _emit(MessageEvent(msg));
+        if (msg != null && can(Perm.toWrite(inThread: msg.thread != null)) && _add(msg)) _emit(MessageEvent(msg));
       case 'hist':
         final list = m['m'];
         for (final j in list is List ? list : const []) {

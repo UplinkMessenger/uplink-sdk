@@ -22,10 +22,13 @@ pub enum Perm {
     ManageMessages,
     UploadFiles,
     ManageFiles,
+    /// Writes under a post, in its thread, without starting one: a feed where leaders post and everyone comments.
+    /// Send messages ([Perm::Chat]) covers it, so a role with Chat need not name it; new permissions go at the end.
+    Comment,
 }
 
 impl Perm {
-    pub const ALL: [Perm; 10] = [
+    pub const ALL: [Perm; 11] = [
         Perm::Speak,
         Perm::Video,
         Perm::Chat,
@@ -36,6 +39,7 @@ impl Perm {
         Perm::ManageMessages,
         Perm::UploadFiles,
         Perm::ManageFiles,
+        Perm::Comment,
     ];
 
     /// Its word on the wire.
@@ -51,6 +55,7 @@ impl Perm {
             Perm::ManageMessages => "manageMessages",
             Perm::UploadFiles => "uploadFiles",
             Perm::ManageFiles => "manageFiles",
+            Perm::Comment => "comment",
         }
     }
 
@@ -58,13 +63,23 @@ impl Perm {
         Perm::ALL.into_iter().find(|p| p.wire() == s)
     }
 
-    fn of(kind: SpaceKind) -> BTreeSet<Perm> {
+    /// The permissions a space of `kind` has.
+    pub fn of(kind: SpaceKind) -> BTreeSet<Perm> {
         Perm::ALL
             .into_iter()
             .filter(|p| {
                 kind == SpaceKind::Files || !matches!(p, Perm::UploadFiles | Perm::ManageFiles)
             })
             .collect()
+    }
+
+    /// What writing `thread`'s way takes: Comment in a thread, Send messages anywhere else.
+    pub fn to_write(in_thread: bool) -> Perm {
+        if in_thread {
+            Perm::Comment
+        } else {
+            Perm::Chat
+        }
     }
 }
 
@@ -89,7 +104,8 @@ impl Role {
     pub const MODERATOR: &'static str = "moderator";
     pub const MEMBER: &'static str = "member";
 
-    fn new(id: &str, name: &str, rank: i64, perms: impl IntoIterator<Item = Perm>) -> Role {
+    /// A role of the space's own: `Role::new("commenter", "Commenter", 5, [Perm::Invite, Perm::Comment])`.
+    pub fn new(id: &str, name: &str, rank: i64, perms: impl IntoIterator<Item = Perm>) -> Role {
         Role {
             id: id.into(),
             name: name.into(),
@@ -119,8 +135,10 @@ impl Role {
             moderator.extend([UploadFiles, ManageFiles]);
             member.push(UploadFiles);
         }
+        // Send messages covers Comment, so the admins' role doesn't name it: a new space's roster reads as it did.
+        let admin = Perm::of(kind).into_iter().filter(|p| *p != Comment);
         vec![
-            Role::new(Role::ADMIN, "Admin", 30, Perm::of(kind)),
+            Role::new(Role::ADMIN, "Admin", 30, admin),
             Role::new(Role::MODERATOR, "Moderator", 20, moderator),
             Role::new(Role::MEMBER, "Member", 10, member),
         ]
@@ -299,10 +317,13 @@ impl Roster {
         if p == Perm::Speak && self.muted.contains(id) {
             return false;
         }
-        if !self.has_owner() {
-            return Role::defaults_for(SpaceKind::Voice)[2].perms.contains(&p);
-        }
-        self.role_of(id).perms.contains(&p)
+        let perms = if self.has_owner() {
+            self.role_of(id).perms
+        } else {
+            Role::defaults_for(SpaceKind::Voice)[2].perms.clone()
+        };
+        // Whoever may send messages may comment.
+        perms.contains(&p) || (p == Perm::Comment && perms.contains(&Perm::Chat))
     }
 
     /// Whether `id` may change the roster.
@@ -494,6 +515,38 @@ mod tests {
             .next()
             .signed_by(&stranger)
             .trusted_for(&owner.public_hex()));
+    }
+
+    #[test]
+    fn comment_is_writing_under_a_post() {
+        let owner = Keys::generate();
+        let mut n = Roster::first(&owner.public_hex(), SpaceKind::Text).next();
+        let commenter = Role::from_json(
+            &json!({"id": "commenter", "n": "Commenter", "p": ["comment", "invite"], "r": 5}),
+        )
+        .unwrap();
+        n.roles.push(commenter);
+        n.newcomer = "commenter".into();
+        let leader = "cd".repeat(16);
+        n.assigned.insert(leader.clone(), Role::MEMBER.into());
+        let s = n.signed_by(&owner);
+        let reader = "ef".repeat(16);
+        assert!(s.can(&reader, Perm::Comment) && !s.can(&reader, Perm::Chat));
+        assert!(s.can(&leader, Perm::Comment) && s.can(&leader, Perm::Chat));
+        assert!(s.can(&owner.id(), Perm::Comment));
+        // Written in the enum's order, Comment last: what a build before it keeps (as `extra`) and writes back.
+        let j = s.to_json();
+        assert_eq!(j["roles"][3]["p"], json!(["invite", "comment"]));
+        let back = Roster::from_json(&j).unwrap();
+        assert!(back.trusted_for(&owner.public_hex()));
+        // A new space's roles don't name it: Send messages covers it.
+        for kind in [SpaceKind::Voice, SpaceKind::Text, SpaceKind::Files] {
+            assert!(Role::defaults_for(kind)
+                .iter()
+                .all(|r| !r.perms.contains(&Perm::Comment)));
+        }
+        let none = Roster::first("", SpaceKind::Text);
+        assert!(none.can(&reader, Perm::Comment));
     }
 
     #[test]

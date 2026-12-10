@@ -26,15 +26,19 @@ const (
 	PermManageMessages Perm = "manageMessages"
 	PermUploadFiles    Perm = "uploadFiles"
 	PermManageFiles    Perm = "manageFiles"
+	// PermComment writes under a post, in its thread, without starting one: a feed where leaders post and everyone
+	// comments. Send messages (PermChat) covers it, so a role with chat need not name it; new permissions go at the end.
+	PermComment Perm = "comment"
 )
 
 // Perms are every permission, in the app's order: the order a role's list is written in.
 var Perms = []Perm{PermSpeak, PermVideo, PermChat, PermInvite, PermMuteOthers, PermRemoveMembers, PermBan,
-	PermManageMessages, PermUploadFiles, PermManageFiles}
+	PermManageMessages, PermUploadFiles, PermManageFiles, PermComment}
 
 func isPerm(s string) bool { return slices.Contains(Perms, Perm(s)) }
 
-func permsOf(kind SpaceKind) []Perm {
+// PermsOf answers the permissions a space of kind has.
+func PermsOf(kind SpaceKind) []Perm {
 	var out []Perm
 	for _, p := range Perms {
 		if kind == KindFiles || (p != PermUploadFiles && p != PermManageFiles) {
@@ -83,7 +87,8 @@ func DefaultRoles(kind SpaceKind) []Role {
 		member = append(member, PermUploadFiles)
 	}
 	return []Role{
-		newRole(RoleAdmin, "Admin", 30, permsOf(kind)...),
+		// Send messages covers comment, so the admins' role doesn't name it: a new space's roster reads as it did.
+		newRole(RoleAdmin, "Admin", 30, slices.DeleteFunc(PermsOf(kind), func(p Perm) bool { return p == PermComment })...),
 		newRole(RoleModerator, "Moderator", 20, moderator...),
 		newRole(RoleMember, "Member", 10, member...),
 	}
@@ -280,10 +285,20 @@ func (r *Roster) Can(id string, p Perm) bool {
 	if p == PermSpeak && r.Muted[id] {
 		return false
 	}
-	if !r.HasOwner() {
-		return DefaultRoles(KindVoice)[2].Perms[p]
+	perms := DefaultRoles(KindVoice)[2].Perms
+	if r.HasOwner() {
+		perms = r.RoleOf(id).Perms
 	}
-	return r.RoleOf(id).Perms[p]
+	// Whoever may send messages may comment.
+	return perms[p] || (p == PermComment && perms[PermChat])
+}
+
+// PermToWrite answers what writing takes: PermComment in a thread, PermChat anywhere else.
+func PermToWrite(inThread bool) Perm {
+	if inThread {
+		return PermComment
+	}
+	return PermChat
 }
 
 // CanManage answers whether id may change the roster.

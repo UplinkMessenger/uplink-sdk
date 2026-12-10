@@ -115,6 +115,165 @@
     },
     "signed": "ghost-hangout roster|{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
   },
+  "comment": {
+    "about": "the comment permission: a role with it writes in a post's thread (th) and nowhere else; Send messages (chat) covers it. can: what each may do; messages: which a library takes from whom",
+    "owner": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+    "json": {
+      "o": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+      "v": 1,
+      "roles": [
+        {
+          "id": "admin",
+          "n": "Admin",
+          "p": [
+            "speak",
+            "video",
+            "chat",
+            "invite",
+            "muteOthers",
+            "removeMembers",
+            "ban",
+            "manageMessages"
+          ],
+          "r": 30
+        },
+        {
+          "id": "moderator",
+          "n": "Moderator",
+          "p": [
+            "speak",
+            "video",
+            "chat",
+            "invite",
+            "muteOthers",
+            "removeMembers",
+            "manageMessages"
+          ],
+          "r": 20
+        },
+        {
+          "id": "member",
+          "n": "Member",
+          "p": [
+            "speak",
+            "video",
+            "chat",
+            "invite"
+          ],
+          "r": 10
+        },
+        {
+          "id": "commenter",
+          "n": "Commenter",
+          "p": [
+            "invite",
+            "comment"
+          ],
+          "r": 5
+        }
+      ],
+      "a": {
+        "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd": "member"
+      },
+      "g": {},
+      "b": [
+        "52f50667e2ca598ce63152e112e1de9a"
+      ],
+      "m": [],
+      "n": "commenter",
+      "by": "bc609618bfe80ad8dfcc8e15df6c07c0",
+      "k": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+      "s": "03dc7570bbfb532041c48fa74b870a9cd5aa875f7d92464e8231b5a42571ae4b39dd47c7ec2fe2ed1c868234b038fed2e2530faf330a79a361d4cff65267a0fa"
+    },
+    "signed": "ghost-hangout roster|{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10},{\"id\":\"commenter\",\"n\":\"Commenter\",\"p\":[\"invite\",\"comment\"],\"r\":5}],\"a\":{\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\":\"member\"},\"g\":{},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"commenter\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+    "can": [
+      {
+        "id": "bc609618bfe80ad8dfcc8e15df6c07c0",
+        "chat": true,
+        "comment": true
+      },
+      {
+        "id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "chat": true,
+        "comment": true
+      },
+      {
+        "id": "efefefefefefefefefefefefefefefef",
+        "chat": false,
+        "comment": true
+      },
+      {
+        "id": "52f50667e2ca598ce63152e112e1de9a",
+        "chat": false,
+        "comment": false
+      }
+    ],
+    "messages": [
+      {
+        "from": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "json": {
+          "id": "1111111111111111",
+          "x": "Long BTC at 97k",
+          "at": 1765000000000,
+          "n": "Leader"
+        },
+        "taken": true
+      },
+      {
+        "from": "efefefefefefefefefefefefefefefef",
+        "json": {
+          "id": "2222222222222222",
+          "x": "Long BTC at 97k",
+          "at": 1765000000000,
+          "n": "Leader"
+        },
+        "taken": false
+      },
+      {
+        "from": "efefefefefefefefefefefefefefefef",
+        "json": {
+          "id": "3333333333333333",
+          "x": "Long BTC at 97k",
+          "at": 1765000000000,
+          "n": "Leader",
+          "th": "1111111111111111"
+        },
+        "taken": true
+      },
+      {
+        "from": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "json": {
+          "id": "4444444444444444",
+          "x": "Long BTC at 97k",
+          "at": 1765000000000,
+          "n": "Leader",
+          "th": "1111111111111111"
+        },
+        "taken": true
+      },
+      {
+        "from": "52f50667e2ca598ce63152e112e1de9a",
+        "json": {
+          "id": "5555555555555555",
+          "x": "Long BTC at 97k",
+          "at": 1765000000000,
+          "n": "Leader",
+          "th": "1111111111111111"
+        },
+        "taken": false
+      },
+      {
+        "from": "bc609618bfe80ad8dfcc8e15df6c07c0",
+        "json": {
+          "id": "6666666666666666",
+          "x": "Long BTC at 97k",
+          "at": 1765000000000,
+          "n": "Leader"
+        },
+        "taken": true
+      }
+    ]
+  },
   "embeds": {
     "about": "em as it may come, and the cards every library reads from it (as each writes them back); messages with cards as said, with the words (w) and the line for a reader without cards (x)",
     "cases": [

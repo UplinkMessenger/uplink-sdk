@@ -19,6 +19,9 @@ export const PERMS = [
   'manageMessages',
   'uploadFiles',
   'manageFiles',
+  // Writes under a post, in its thread, without starting one: a feed where leaders post and everyone comments. Send
+  // messages (chat) covers it, so a role with chat need not name it; new permissions go at the end.
+  'comment',
 ] as const;
 
 export type Perm = (typeof PERMS)[number];
@@ -27,8 +30,14 @@ export function isPerm(s: string): s is Perm {
   return (PERMS as readonly string[]).includes(s);
 }
 
-function permsOf(kind: SpaceKind): Set<Perm> {
+/** The permissions a space of `kind` has. */
+export function permsOf(kind: SpaceKind): Set<Perm> {
   return new Set(PERMS.filter((p) => kind === 'files' || (p !== 'uploadFiles' && p !== 'manageFiles')));
+}
+
+/** What writing takes: comment in a thread, chat anywhere else. */
+export function permToWrite(inThread: boolean): Perm {
+  return inThread ? 'comment' : 'chat';
 }
 
 /** A role. */
@@ -77,7 +86,8 @@ export class Role {
       member.push('uploadFiles');
     }
     return [
-      new Role({ id: Role.ADMIN, name: 'Admin', rank: 30, perms: permsOf(kind) }),
+      // Send messages covers comment, so the admins' role doesn't name it: a new space's roster reads as it did.
+      new Role({ id: Role.ADMIN, name: 'Admin', rank: 30, perms: [...permsOf(kind)].filter((p) => p !== 'comment') }),
       new Role({ id: Role.MODERATOR, name: 'Moderator', rank: 20, perms: moderator }),
       new Role({ id: Role.MEMBER, name: 'Member', rank: 10, perms: member }),
     ];
@@ -234,8 +244,9 @@ export class Roster {
     if (this.isOwner(id)) return true;
     if (this.banned.has(id)) return false;
     if (p === 'speak' && this.muted.has(id)) return false;
-    if (!this.hasOwner) return Role.defaultsFor('voice')[2]!.perms.has(p);
-    return this.roleOf(id).perms.has(p);
+    const perms = this.hasOwner ? this.roleOf(id).perms : Role.defaultsFor('voice')[2]!.perms;
+    // Whoever may send messages may comment.
+    return perms.has(p) || (p === 'comment' && perms.has('chat'));
   }
 
   /** Whether `id` may change the roster. */
