@@ -1,0 +1,118 @@
+{
+  "about": "Uplink SDK test vectors: every library reproduces these. Keys are hex scalars; signatures are ECDSA P-256 over SHA-256, r||s; RFC 6979 makes them deterministic, but a library need only make signatures that verify and verify these.",
+  "keys": [
+    {
+      "scalar": "1111111111111111111111111111111111111111111111111111111111111111",
+      "public": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+      "id": "bc609618bfe80ad8dfcc8e15df6c07c0"
+    },
+    {
+      "scalar": "2222222222222222222222222222222222222222222222222222222222222222",
+      "public": "03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3",
+      "id": "52f50667e2ca598ce63152e112e1de9a"
+    }
+  ],
+  "conversation_key": "f6116d84090e242630d0a96cc2675c8dfff103199d7659a685e71a35c0d8b234",
+  "derive": [
+    {
+      "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+      "label": "voice room",
+      "out": "49309368c11dc9929a6b991839ca20782de4289968ba5cff9e38dd2455054ed6"
+    }
+  ],
+  "signature": {
+    "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+    "message": "67686f73742d73646b20766563746f72",
+    "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  "sign_in": {
+    "nonce": "0505050505050505050505050505050505050505050505050505050505050505",
+    "v1_message": "67686f73742d687562207631200505050505050505050505050505050505050505050505050505050505050505",
+    "v2_host": "satellite.im",
+    "v2_message": "67686f73742d687562207632200c736174656c6c6974652e696d0505050505050505050505050505050505050505050505050505050505050505"
+  },
+  "space": {
+    "seed": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+    "name": "Global chat",
+    "owner": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+    "kind": "text",
+    "link": "https://satellite.im/join/#3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c.R2xvYmFsIGNoYXQ.020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed.text",
+    "room": "49309368c11dc9929a6b991839ca2078",
+    "token": "ec931e28b131e5ec017565316f60192a492e361554ea80ba4b18af10600cc13e",
+    "key": "12c28c47ed7f41ed75c3f17cee7ccd6666c0176825456fd2eb67bd5e55c976c4",
+    "chat_room": "a4e2d501b9ad2cadee192643d1971343",
+    "chat_token": "5b6c12a5514026caa2e5d07bfbce2b001799e48a46e52e1d9f8a93c2a03b6ac2",
+    "read_only_room": "1af30e4383e372c524331411dc214770",
+    "read_only_base": "715ee7d7fffe0a6133e35f2f8c80c817"
+  },
+  "seal": {
+    "key": "12c28c47ed7f41ed75c3f17cee7ccd6666c0176825456fd2eb67bd5e55c976c4",
+    "nonce": "090909090909090909090909",
+    "clear": "{\"t\":\"msg\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\"}",
+    "sealed": "090909090909090909090909f53dc2aa9c71f9d337cd972fb9f3a57deec0e70f0d03358c608079a13b1701ac6d7b8094dc73f70752397620ebd616f4a514352bc4e9ff921767a587fe03d5f57828ddec70a374e864ebf37be2fd5a2dc07e9be7b0be860bb57d9504e3a1d702180255ed01341f774df69c2c099f29e9590e116d5d2143bbbca2229f6c"
+  },
+  "roster": {
+    "owner": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+    "json": {
+      "o": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+      "v": 1,
+      "roles": [
+        {
+          "id": "admin",
+          "n": "Admin",
+          "p": [
+            "speak",
+            "video",
+            "chat",
+            "invite",
+            "muteOthers",
+            "removeMembers",
+            "ban",
+            "manageMessages"
+          ],
+          "r": 30
+        },
+        {
+          "id": "moderator",
+          "n": "Moderator",
+          "p": [
+            "speak",
+            "video",
+            "chat",
+            "invite",
+            "muteOthers",
+            "removeMembers",
+            "manageMessages"
+          ],
+          "r": 20
+        },
+        {
+          "id": "member",
+          "n": "Member",
+          "p": [
+            "speak",
+            "video",
+            "chat",
+            "invite"
+          ],
+          "r": 10
+        }
+      ],
+      "a": {
+        "abababababababababababababababab": "admin"
+      },
+      "g": {
+        "abababababababababababababababab": "619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6"
+      },
+      "b": [
+        "52f50667e2ca598ce63152e112e1de9a"
+      ],
+      "m": [],
+      "n": "member",
+      "by": "bc609618bfe80ad8dfcc8e15df6c07c0",
+      "k": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+      "s": "407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c"
+    },
+    "signed": "ghost-hangout roster|{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
+  }
+}
