@@ -29,6 +29,16 @@ void main() {
     await chatB.send('hello back');
     expect(await heardB, isTrue);
 
+    // b takes a name: a is told, and b's messages carry it.
+    final told =
+        chatA.next((e) => e is HelloEvent && e.person.id == b.id && e.person.name == 'Guest Two' ? true : null);
+    chatB.rename(' Guest Two ');
+    expect(chatB.name, 'Guest Two');
+    expect(await told, isTrue);
+    final named = chatA.next((e) => e is MessageEvent && e.message.text == 'named now' ? e.message.name : null);
+    await chatB.send('named now');
+    expect(await named, 'Guest Two');
+
     // Someone who comes later is handed what the hub kept.
     final c = await Hub.connect(url, Keys.generate(), 'sdk-test');
     final chatC = await SpaceChat.open(c, space, 'Late');

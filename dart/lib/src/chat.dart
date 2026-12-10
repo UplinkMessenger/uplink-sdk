@@ -203,7 +203,7 @@ class SpaceChat {
   final Hub hub;
   final Space space;
   final String room;
-  final String _name;
+  String _name;
   Roster _roster;
 
   /// Oldest first, by when written and then id.
@@ -381,6 +381,15 @@ class SpaceChat {
   void mute(String id, {bool on = true}) {
     if (!_roster.can(_me, Perm.muteOthers) || !_roster.outranks(_me, id)) throw const NotAllowed("you can't mute them");
     updateRoster((r) => on ? r.muted.add(id) : r.muted.remove(id));
+  }
+
+  /// The name this install writes under.
+  String get name => _name;
+
+  /// Writes under [name] from now on, and tells everyone here.
+  void rename(String name) {
+    _name = name.trim();
+    _greet(null);
   }
 
   /// Says the roster held again, kept, so the hub keeps it among the room's newest packets for whoever joins later.

@@ -95,9 +95,11 @@ fn env(name: &str) -> Option<String> {
 
 impl Args {
     fn keys(&self) -> Result<Keys, String> {
-        let hex = self.key.clone().or_else(|| env("UPLINK_KEY")).ok_or(
-            "no key: set UPLINK_KEY (uplink new makes one) or pass --key".to_string(),
-        )?;
+        let hex = self
+            .key
+            .clone()
+            .or_else(|| env("UPLINK_KEY"))
+            .ok_or("no key: set UPLINK_KEY (uplink new makes one) or pass --key".to_string())?;
         Keys::from_hex(hex.trim()).map_err(|_| "UPLINK_KEY is not a key (64 hex digits)".into())
     }
 
@@ -233,10 +235,15 @@ fn new_space(a: &Args, name: &str) -> Result<(), String> {
     }
     if made {
         println!("# {name}: a space owned by a new key. Keep both lines, the key secret.");
-        println!("# UPLINK_KEY is the owner: whoever holds it decides who may write, moderate and ban.");
+        println!(
+            "# UPLINK_KEY is the owner: whoever holds it decides who may write, moderate and ban."
+        );
         println!("UPLINK_KEY={}", keys.scalar_hex());
     } else {
-        println!("# {name}: a space owned by the key you gave ({}).", keys.id());
+        println!(
+            "# {name}: a space owned by the key you gave ({}).",
+            keys.id()
+        );
     }
     println!("# UPLINK_SPACE is its link: anyone who opens it, in Uplink or a browser, can join.");
     println!("UPLINK_SPACE={}", space.link());
@@ -438,9 +445,11 @@ async fn keep(a: &Args) -> Result<(), String> {
                 let heard = tokio::time::timeout(Duration::from_secs(600), rx.recv()).await;
                 match heard {
                     Ok(Ok(ChatEvent::Closed)) => break,
-                    Ok(Ok(ChatEvent::Message(_) | ChatEvent::Edited { .. } | ChatEvent::Deleted { .. })) => {
-                        since += 1
-                    }
+                    Ok(Ok(
+                        ChatEvent::Message(_)
+                        | ChatEvent::Edited { .. }
+                        | ChatEvent::Deleted { .. },
+                    )) => since += 1,
                     Ok(Ok(ChatEvent::Roster(_))) => {
                         since = 0;
                         said_at = Instant::now();

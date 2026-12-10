@@ -328,6 +328,17 @@ impl SpaceChat {
         );
     }
 
+    /// The name this install writes under.
+    pub fn name(&self) -> String {
+        self.state.lock().unwrap().name.clone()
+    }
+
+    /// Writes under `name` from now on, and tells everyone here.
+    pub fn rename(&self, name: &str) {
+        self.state.lock().unwrap().name = name.trim().to_string();
+        self.greet(None, false);
+    }
+
     /// Writes `text` in the chat. Answers the message as sent.
     pub async fn send(&self, text: &str) -> Result<Message, Error> {
         self.send_with(text, None, None).await

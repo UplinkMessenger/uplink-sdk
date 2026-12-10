@@ -172,6 +172,17 @@ export class SpaceChat {
     return this.#roster.clone();
   }
 
+  /** The name this install writes under. */
+  get name(): string {
+    return this.#name;
+  }
+
+  /** Writes under `name` from now on, and tells everyone here. */
+  rename(name: string): void {
+    this.#name = name.trim();
+    this.#greet(null, false);
+  }
+
   get #me(): string {
     return this.hub.id;
   }

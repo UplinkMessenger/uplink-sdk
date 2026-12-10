@@ -99,6 +99,26 @@ func TestLiveTwoInstallsTalkALatecomerCatchesUpABanHolds(t *testing.T) {
 		t.Fatal("a didn't hear b:", err)
 	}
 
+	// b takes a name: a is told, and b's messages carry it.
+	told := chatA.Expect(func(e ChatEvent) bool {
+		x, ok := e.(HelloEvent)
+		return ok && x.Person.ID == b.ID() && x.Person.Name == "Guest Two"
+	})
+	chatB.Rename(" Guest Two ")
+	if chatB.Name() != "Guest Two" {
+		t.Fatalf("name %q", chatB.Name())
+	}
+	if _, err := told(within(5 * time.Second)); err != nil {
+		t.Fatal("a didn't hear the new name:", err)
+	}
+	named := chatA.Expect(func(e ChatEvent) bool { x, ok := e.(MessageEvent); return ok && x.Message.Name == "Guest Two" })
+	if _, err := chatB.Send("named now"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := named(within(5 * time.Second)); err != nil {
+		t.Fatal("a didn't hear the named message:", err)
+	}
+
 	// An edit, heard.
 	edited := chatA.Expect(func(e ChatEvent) bool { x, ok := e.(EditedEvent); return ok && x.ID == sent.ID })
 	if err := chatB.Edit(sent.ID, "hello back, edited"); err != nil {

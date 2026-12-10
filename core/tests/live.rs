@@ -51,6 +51,25 @@ async fn two_installs_talk_in_a_space() {
     chat_b.send("hello back").await.unwrap();
     assert!(next_message(&mut rx_a, "hello back").await, "a heard b");
 
+    // b takes a name: a is told, and b's messages carry it.
+    chat_b.rename(" Guest Two ");
+    assert_eq!(chat_b.name(), "Guest Two");
+    let b_id = b.id().to_string();
+    let told = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match rx_a.recv().await {
+                Ok(ChatEvent::Hello(p)) if p.id == b_id && p.name == "Guest Two" => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(told, "a heard the new name");
+    let m = chat_b.send("named now").await.unwrap();
+    assert_eq!(m.name, "Guest Two");
+
     // Someone who comes later is handed what the hub kept.
     let c = Hub::connect(&url, Keys::generate(), "sdk-test")
         .await

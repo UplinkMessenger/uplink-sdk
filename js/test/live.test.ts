@@ -24,6 +24,15 @@ test('two installs talk in a space; a latecomer catches up; a ban holds', { skip
   await chatB.send('hello back');
   assert.ok(await heardB, 'a heard b');
 
+  // b takes a name: a is told, and b's messages carry it.
+  const renamed = chatA.next((e) => (e.type === 'hello' && e.person.id === b.id && e.person.name === 'Guest Two' ? true : undefined));
+  chatB.rename(' Guest Two ');
+  assert.ok(await renamed, 'a heard the new name');
+  assert.equal(chatB.name, 'Guest Two');
+  const named = chatA.next((e) => (e.type === 'message' && e.message.text === 'named now' ? e.message.name : undefined));
+  await chatB.send('named now');
+  assert.equal(await named, 'Guest Two');
+
   // Someone who comes later is handed what the hub kept.
   const c = await Hub.connect(url!, Keys.generate(), 'sdk-test');
   const chatC = await SpaceChat.open(c, space, 'Late');

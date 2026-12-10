@@ -415,6 +415,21 @@ func (c *SpaceChat) say(what Obj, keep bool, to string) error {
 	return c.hub.SendRoom(c.room, sealed, keep)
 }
 
+// Name is the name this install writes under.
+func (c *SpaceChat) Name() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.name
+}
+
+// Rename writes under name from now on, and tells everyone here.
+func (c *SpaceChat) Rename(name string) {
+	c.mu.Lock()
+	c.name = strings.TrimSpace(name)
+	c.mu.Unlock()
+	c.greet("", false)
+}
+
 func (c *SpaceChat) greet(to string, ask bool) {
 	c.mu.Lock()
 	hi := Obj{{"t", "hi"}, {"n", c.name}, {"a", false}}
