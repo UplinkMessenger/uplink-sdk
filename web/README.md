@@ -46,6 +46,34 @@ chat.reconnect();
 
 With a bundler, `import '@satellite-im/uplink-chat'` defines the element and exports `UplinkChat` and `Keys`.
 
+## Cards
+
+Messages can carry cards (a title, facts, buttons, a colour, a link and your app's own data; see the libraries'
+`Embed`). The chat draws them, and a click on a card or one of its buttons fires `uplink-embed`. Where the page lets it
+be, the card's or button's `https://` link opens in a new tab; `preventDefault()` keeps it shut, so an app that has the
+chat inside it opens the thing itself:
+
+```js
+chat.addEventListener('uplink-embed', (e) => {
+  const { embed, action, link, message, index } = e.detail;   // action: the button, or null for the card itself
+  if (embed.kind === 'trade') {
+    e.preventDefault();
+    openTrade(embed.data.trade, action?.id);                  // your screen, in place
+  }
+});
+
+// Write one (as the visitor, or a bot with the library):
+await chat.send('New position', {
+  embeds: [{ kind: 'trade', title: 'Long BTC-PERP', fields: [{ name: 'Entry', value: '64,200' }],
+             actions: [{ label: 'Open trade', id: 'open' }], data: { trade: 42 } }],
+});
+
+// Draw your own: a Node in the card's place, or null to leave it to the chat. Clicks in it are yours.
+chat.renderEmbed = (embed, message, index) => (embed.kind === 'trade' ? myTradeCard(embed.data) : null);
+```
+
+Cards take the element's colours, with the card's own colour down its edge where it gives one.
+
 ## Look
 
 Uplink's own look, light or dark. Every colour, the corners and the font can be set on the element:
@@ -86,6 +114,6 @@ npm test             # the parts without a browser
 UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm run test:browser
 ```
 
-The browser test serves this folder, drives the dashboard and two visitors in Chrome (set `CHROME` where it isn't in
+The browser test serves this folder, drives the dashboard, two visitors and a card's clicks in Chrome (set `CHROME` where it isn't in
 the usual place) against a relay of your own, and skips without one. `demo/index.html?space=<link>&hub=<hub>` shows two
 chats side by side for trying things by hand.

@@ -15,9 +15,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use uplink_core::{ChatEvent, Error, Hub, Keys, Message, Space, SpaceChat, SpaceKind};
+use uplink_core::{
+    ChatEvent, Embed, EmbedAction, EmbedField, Error, Hub, Keys, Message, Space, SpaceChat,
+    SpaceKind,
+};
 
-const USAGE: &str = "uplink: make a space for your platform and run its chat
+const USAGE: &str = r##"uplink: make a space for your platform and run its chat
 
 Making one:
   uplink new <name> [--kind text|voice|files|open] [--relay <host>]
@@ -29,7 +32,11 @@ Making one:
 
 In it (as UPLINK_KEY, in UPLINK_SPACE):
   uplink tail [--for <s>]      The chat as JSON lines: what is held, then what comes.
-  uplink send <text> [--reply <id>] [--thread <id>]
+  uplink send <text> [--reply <id>] [--thread <id>] [--embed <json>]...
+      --embed adds a card under the words (up to 4; the text may then be ""), e.g.
+      '{"kind":"trade","title":"Long BTC","link":"https://…","color":"#22aa66",
+        "fields":[{"name":"Entry","value":"64,200"}],
+        "actions":[{"label":"Open trade","id":"open"}],"footer":"…","data":{"trade":42}}'
   uplink people                Who is there now.
   uplink roster                The roles, as the space's signed roster says them.
   uplink role <id> <role>      admin (the owner alone), moderator, member, or one of the space's own.
@@ -44,7 +51,7 @@ Options:
   --hub <url>      The relay's hub. Default: UPLINK_HUB, else the relay the link names,
                    else wss://satellite.im/hub.
   --name <name>    The name written under. Default: UPLINK_NAME, else the space's name.
-";
+"##;
 
 /// What the command line said.
 #[derive(Default)]
@@ -59,6 +66,7 @@ struct Args {
     secs: Option<u64>,
     reply: Option<String>,
     thread: Option<String>,
+    embeds: Vec<String>,
 }
 
 fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -74,6 +82,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--relay" => a.relay = Some(value("--relay")?),
             "--reply" => a.reply = Some(value("--reply")?),
             "--thread" => a.thread = Some(value("--thread")?),
+            "--embed" => a.embeds.push(value("--embed")?),
             "--for" => {
                 a.secs = Some(
                     value("--for")?
@@ -171,10 +180,15 @@ async fn run(a: Args) -> Result<(), String> {
         ["info", link] => info(&a.space(Some(&link.to_string()))?),
         ["tail"] => tail(&a).await,
         ["send", text] => {
+            let embeds = a
+                .embeds
+                .iter()
+                .map(|j| embed_arg(j))
+                .collect::<Result<Vec<_>, _>>()?;
             let chat = Open::new(&a).await?;
             let m = chat
                 .chat
-                .send_with(text, a.reply.as_deref(), a.thread.as_deref())
+                .send_full(text, &embeds, a.reply.as_deref(), a.thread.as_deref())
                 .await
                 .map_err(say)?;
             println!("{}", message_json(&m));
@@ -268,8 +282,84 @@ fn info(s: &Space) -> Result<(), String> {
 }
 
 fn message_json(m: &Message) -> serde_json::Value {
-    json!({"type": "message", "id": m.id, "from": m.from, "name": m.name, "text": m.text, "at": m.at,
-           "edited": m.edited, "replyTo": m.reply_to, "thread": m.thread})
+    let mut j = json!({"type": "message", "id": m.id, "from": m.from, "name": m.name, "text": m.text, "at": m.at,
+           "edited": m.edited, "replyTo": m.reply_to, "thread": m.thread});
+    if !m.embeds.is_empty() {
+        j["embeds"] = m.embeds.iter().map(embed_json).collect();
+    }
+    j
+}
+
+/// A card as `--embed` takes it and `tail` writes it: the long names, not the message's short ones.
+fn embed_json(e: &Embed) -> serde_json::Value {
+    json!({
+        "kind": e.kind, "title": e.title, "description": e.description, "link": e.link, "color": e.color,
+        "fields": e.fields.iter().map(|f| json!({"name": f.name, "value": f.value})).collect::<Vec<_>>(),
+        "actions": e.actions.iter().map(|a| json!({"label": a.label, "link": a.link, "id": a.id})).collect::<Vec<_>>(),
+        "footer": e.footer, "data": e.data,
+    })
+}
+
+/// `--embed`'s JSON as a card, checked as the library checks one before it is sent.
+fn embed_arg(s: &str) -> Result<Embed, String> {
+    let j: serde_json::Value =
+        serde_json::from_str(s).map_err(|e| format!("--embed is not JSON: {e}"))?;
+    let o = j.as_object().ok_or("--embed is a JSON object")?;
+    if let Some(k) = o.keys().find(|k| {
+        ![
+            "kind",
+            "title",
+            "description",
+            "link",
+            "color",
+            "fields",
+            "actions",
+            "footer",
+            "data",
+        ]
+        .contains(&k.as_str())
+    }) {
+        return Err(format!("--embed has no {k:?}"));
+    }
+    let text = |v: &serde_json::Value, k: &str| -> Result<Option<String>, String> {
+        match v.get(k) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(format!("--embed's {k} is a string")),
+        }
+    };
+    let mut e = Embed::new(&text(&j, "kind")?.unwrap_or_else(|| "card".into()));
+    e.title = text(&j, "title")?.unwrap_or_default();
+    e.description = text(&j, "description")?.unwrap_or_default();
+    e.footer = text(&j, "footer")?.unwrap_or_default();
+    e.link = text(&j, "link")?;
+    e.color = text(&j, "color")?;
+    for f in j
+        .get("fields")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+    {
+        e.fields.push(EmbedField {
+            name: text(f, "name")?.unwrap_or_default(),
+            value: text(f, "value")?.unwrap_or_default(),
+        });
+    }
+    for a in j
+        .get("actions")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+    {
+        e.actions.push(EmbedAction {
+            label: text(a, "label")?.unwrap_or_default(),
+            link: text(a, "link")?,
+            id: text(a, "id")?,
+        });
+    }
+    e.data = j.get("data").filter(|d| !d.is_null()).cloned();
+    e.check()?;
+    Ok(e)
 }
 
 fn event_json(e: &ChatEvent) -> Option<serde_json::Value> {

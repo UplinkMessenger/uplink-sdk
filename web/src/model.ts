@@ -226,3 +226,18 @@ export function embedSnippet(o: { script: string; link: string; mode?: string; t
 function attr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
+
+/** A message in a line: its words, or its first card's title where it has none. */
+export function summary(m: Message): string {
+  return m.text || m.embeds?.[0]?.title || m.embeds?.[0]?.kind || '';
+}
+
+/** The host a card's link opens, shown on the card so a reader sees where it goes; '' where none. */
+export function hostOf(link: string | null): string {
+  if (!link) return '';
+  try {
+    return new URL(link).host;
+  } catch {
+    return '';
+  }
+}

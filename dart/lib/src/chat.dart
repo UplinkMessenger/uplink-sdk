@@ -12,12 +12,16 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'crypto.dart';
+import 'embed.dart';
 import 'hub.dart';
 import 'roster.dart';
 import 'space.dart';
 
 /// The most messages kept here and handed to someone catching up.
 const keepMessages = 5000;
+
+/// The most bytes in a message as said, to go in one of the hub's packets (64 KB, sealed) and one lot of a history.
+const messageMost = 48000;
 const _answerMost = 1000;
 
 bool _isCount(Object? v) => v is int && v >= 0;
@@ -38,6 +42,7 @@ class Message {
     this.edited,
     this.replyTo,
     this.thread,
+    this.embeds = const [],
     Map<String, Object?>? raw,
   }) : raw = raw ?? {};
 
@@ -65,15 +70,20 @@ class Message {
   /// The thread it is in: the id of the message the thread hangs from.
   final String? thread;
 
+  /// Its cards ([Embed]): what an app built on Uplink put in it.
+  final List<Embed> embeds;
+
   /// Everything it said, for what this library doesn't read yet (files, stickers, polls…).
   Map<String, Object?> raw;
 
   /// The message as said in the room: who wrote it is not in it, since the hub says who sent it.
   Map<String, Object?> toJson() => {
         'id': id,
-        'x': text,
+        'x': embeds.isEmpty ? text : Embed.fallback(text, embeds),
         'at': at,
         'n': name,
+        if (embeds.isNotEmpty) 'w': text,
+        if (embeds.isNotEmpty) 'em': [for (final e in embeds) e.toJson()],
         if (edited != null) 'ed': edited,
         if (replyTo != null) 'rp': {'id': replyTo},
         if (thread != null) 'th': thread,
@@ -83,7 +93,8 @@ class Message {
   static Message? fromJson(Map<String, Object?> j, String from) {
     final id = j['id'], x = j['x'], at = j['at'];
     if (id is! String || x is! String || !_isCount(at)) return null;
-    final extras = j.containsKey('a') || j.containsKey('st') || j.containsKey('pl');
+    final embeds = Embed.listFromJson(j['em']);
+    final extras = j.containsKey('a') || j.containsKey('st') || j.containsKey('pl') || embeds.isNotEmpty;
     final w = j['w'];
     final text = (extras ? (w is String ? w : '') : x).trim();
     if (text.isEmpty && !extras) return null;
@@ -100,6 +111,7 @@ class Message {
       edited: _isCount(ed) ? ed as int : null,
       replyTo: rp is Map && rp['id'] is String ? rp['id'] as String : null,
       thread: th is String && th.isNotEmpty && th.length <= 64 && th != id ? th : null,
+      embeds: embeds,
       raw: j,
     );
   }
@@ -317,9 +329,18 @@ class SpaceChat {
   }
 
   /// Writes [text] in the chat. Answers the message as sent.
-  Future<Message> send(String text, {String? replyTo, String? thread}) async {
+  ///
+  /// [embeds] are cards under the words ([Embed]); with them [text] may be empty. A card a reader would leave off is
+  /// refused, as is a message too big for one of the hub's packets.
+  Future<Message> send(String text, {String? replyTo, String? thread, List<Embed> embeds = const []}) async {
     final t = text.trim();
-    if (t.isEmpty) throw ArgumentError('nothing to send');
+    if (t.isEmpty && embeds.isEmpty) throw ArgumentError('nothing to send');
+    if (embeds.length > Embed.most) throw ArgumentError('a message has ${Embed.most} embeds at most');
+    for (final e in embeds) {
+      e.check();
+    }
+    // As every reader will read them: trimmed and cut.
+    final read = [for (final e in embeds) Embed.fromJson(jsonDecode(jsonEncode(e.toJson())))].whereType<Embed>().toList();
     if (!_roster.can(_me, Perm.chat)) throw const NotAllowed("this space's roles don't let you write");
     final m = Message(
       id: toHex(randomBytes(8)),
@@ -329,8 +350,10 @@ class SpaceChat {
       at: DateTime.now().millisecondsSinceEpoch,
       replyTo: replyTo,
       thread: thread,
+      embeds: read,
     );
     m.raw = m.toJson();
+    if (utf8.encode(jsonEncode(m.raw)).length > messageMost) throw ArgumentError('too big: a message is $messageMost bytes at most');
     _say({'t': 'msg', ...m.toJson()}, keep: true);
     _add(m);
     return m;

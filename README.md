@@ -76,6 +76,32 @@ chat.events.listen((e) { if (e is MessageEvent) print('${e.message.name}: ${e.me
 await chat.send('Welcome!');
 ```
 
+## Cards in messages
+
+A message can carry up to four cards: a title, a line or two, facts, up to three buttons, an accent colour, an
+`https://` link, and data of your app's own (a JSON object, 2 KB at most) that your screens read to open the thing the
+card is about. The app and `<uplink-chat>` draw them; an older reader shows a line per card instead.
+
+```ts
+await chat.send('New position', {
+  embeds: [{
+    kind: 'trade',                                   // your word for what it is
+    title: 'Long BTC-PERP',
+    link: 'https://trade.example.com/t/42',          // what a tap opens where your app doesn't take it
+    color: '#22aa66',
+    fields: [{ name: 'Entry', value: '64,200' }, { name: 'Stop', value: '63,100' }],
+    actions: [{ label: 'Open trade', id: 'open' }, { label: 'Chart', link: 'https://trade.example.com/c/42' }],
+    data: { trade: 42 },                             // yours: sealed with the message, read back as sent
+  }],
+});
+```
+
+Rust: `chat.send_embeds("New position", &[Embed::new("trade").title("Long BTC-PERP").field("Entry", "64,200")
+.action("Open trade", None, Some("open")).data(json!({"trade": 42}))])`; Go: `chat.SendWith("New position",
+uplink.SendOptions{Embeds: []uplink.Embed{…}})`; Dart: `chat.send('New position', embeds: [Embed('trade', …)])`. On a
+page, `<uplink-chat>` fires `uplink-embed` when a card or one of its buttons is clicked; `preventDefault()` keeps the
+link from opening, so your own app opens the trade in place (see [`web/README.md`](web/README.md)).
+
 ## From the command line
 
 `uplink` (in `cli/`, `cargo install --path cli`) makes a space and runs it without writing any code:
@@ -84,6 +110,7 @@ await chat.send('Welcome!');
 uplink new "Acme Lobby"          # a key and a space it owns: keep the two lines it prints
 export UPLINK_KEY=… UPLINK_SPACE=…
 uplink send "Welcome!"
+uplink send "New position" --embed '{"kind":"trade","title":"Long BTC-PERP","data":{"trade":42}}'
 uplink tail                      # the chat as JSON lines: what is held, then what comes
 uplink role <id> moderator       # and ban, unban, remove, mute, unmute, delete <message id>
 uplink keep                      # run on a server: hands latecomers the history and the roster
@@ -115,7 +142,8 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
   Rust core
   (`cargo build --example chat` first).
 - `cd web && npm test`, and with `UPLINK_TEST_HUB` and Chrome, `npm run test:browser`: the dashboard makes a space and
-  two visitors talk, reply, edit and delete while the owner sets who writes, bans and posts.
+  two visitors talk, reply, edit and delete while the owner sets who writes, bans and posts, and a card's clicks reach
+  the page.
 - The docs' examples: `node sdk/check.mjs <this checkout>` in
   [uplink-docs](https://github.com/UplinkMessenger/uplink-docs) builds every example the docs show against these
   libraries. Run it after changing a public name.

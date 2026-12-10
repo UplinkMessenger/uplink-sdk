@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::crypto;
+use crate::embed::{self, Embed};
 use crate::hub::{Hub, HubEvent};
 use crate::roster::{Perm, Roster};
 use crate::space::Space;
@@ -21,6 +22,8 @@ use crate::Error;
 /// The most messages kept here and handed to someone catching up.
 pub const KEEP: usize = 5000;
 const ANSWER_MOST: usize = 1000;
+/// The most bytes in a message as said, to go in one of the hub's packets (64 KB, sealed) and one lot of a history.
+pub const MESSAGE_MOST: usize = 48_000;
 
 /// A message in a space's chat.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +44,8 @@ pub struct Message {
     pub reply_to: Option<String>,
     /// The thread it is in: the id of the message the thread hangs from.
     pub thread: Option<String>,
+    /// Its cards ([crate::embed]): what an app built on Uplink put in it.
+    pub embeds: Vec<Embed>,
     /// Everything it said, for what this crate doesn't read yet (files, stickers, polls…).
     pub raw: Value,
 }
@@ -49,6 +54,11 @@ impl Message {
     /// As said in the room: who wrote it is not in it, since the hub says who sent it.
     pub fn to_json(&self) -> Value {
         let mut m = json!({"id": self.id, "x": self.text, "at": self.at, "n": self.name});
+        if !self.embeds.is_empty() {
+            m["x"] = embed::fallback(&self.text, &self.embeds).into();
+            m["w"] = self.text.clone().into();
+            m["em"] = self.embeds.iter().map(Embed::to_json).collect();
+        }
         if let Some(e) = self.edited {
             m["ed"] = e.into();
         }
@@ -66,7 +76,11 @@ impl Message {
         let id = j["id"].as_str()?;
         let x = j["x"].as_str()?;
         let at = j["at"].as_u64()?;
-        let extras = j.get("a").is_some() || j.get("st").is_some() || j.get("pl").is_some();
+        let embeds = Embed::list_from_json(j.get("em"));
+        let extras = j.get("a").is_some()
+            || j.get("st").is_some()
+            || j.get("pl").is_some()
+            || !embeds.is_empty();
         let text = if extras {
             j["w"].as_str().unwrap_or("")
         } else {
@@ -90,6 +104,7 @@ impl Message {
             edited: j["ed"].as_u64(),
             reply_to: j["rp"]["id"].as_str().map(String::from),
             thread,
+            embeds,
             raw: j.clone(),
         })
     }
@@ -361,6 +376,12 @@ impl SpaceChat {
         self.send_with(text, None, None).await
     }
 
+    /// Writes `text` with cards ([Embed]) under it; `text` may be empty where there are cards. Refuses a card a reader
+    /// would leave off, and a message too big for one of the hub's packets.
+    pub async fn send_embeds(&self, text: &str, embeds: &[Embed]) -> Result<Message, Error> {
+        self.send_full(text, embeds, None, None).await
+    }
+
     /// Writes `text` as a reply to `reply_to`, or in the thread hanging from `thread`.
     pub async fn send_with(
         &self,
@@ -368,10 +389,35 @@ impl SpaceChat {
         reply_to: Option<&str>,
         thread: Option<&str>,
     ) -> Result<Message, Error> {
+        self.send_full(text, &[], reply_to, thread).await
+    }
+
+    /// Writes `text`, with cards, as a reply or in a thread: any of them.
+    pub async fn send_full(
+        &self,
+        text: &str,
+        embeds: &[Embed],
+        reply_to: Option<&str>,
+        thread: Option<&str>,
+    ) -> Result<Message, Error> {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && embeds.is_empty() {
             return Err(Error::Other("nothing to send".into()));
         }
+        if embeds.len() > embed::MOST {
+            return Err(Error::Other(format!(
+                "a message has {} embeds at most",
+                embed::MOST
+            )));
+        }
+        for e in embeds {
+            e.check().map_err(Error::Other)?;
+        }
+        // As every reader will read them: trimmed and cut.
+        let embeds: Vec<Embed> = embeds
+            .iter()
+            .filter_map(|e| Embed::from_json(&e.to_json()))
+            .collect();
         let (me, name, may) = {
             let s = self.state.lock().unwrap();
             (
@@ -392,9 +438,15 @@ impl SpaceChat {
             edited: None,
             reply_to: reply_to.map(String::from),
             thread: thread.map(String::from),
+            embeds,
             raw: Value::Null,
         };
         m.raw = m.to_json();
+        if serde_json::to_string(&m.raw).map(|s| s.len()).unwrap_or(0) > MESSAGE_MOST {
+            return Err(Error::Other(format!(
+                "too big: a message is {MESSAGE_MOST} bytes at most"
+            )));
+        }
         let mut said = json!({"t": "msg"});
         for (k, v) in m.to_json().as_object().unwrap() {
             said[k] = v.clone();

@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -52,6 +53,8 @@ type Message struct {
 	ReplyTo string
 	// Thread is the thread it is in, the id of the message the thread hangs from; "" where none.
 	Thread string
+	// Embeds are its cards ([Embed]): what an app built on Uplink put in it.
+	Embeds []Embed
 	// Raw is everything it said, for what this library doesn't read yet (files, stickers, polls…).
 	Raw Obj
 }
@@ -59,6 +62,14 @@ type Message struct {
 // JSON answers the message as said in the room: who wrote it is not in it, since the hub says who sent it.
 func (m Message) JSON() Obj {
 	j := Obj{{"id", m.ID}, {"x", m.Text}, {"at", m.At}, {"n", m.Name}}
+	if len(m.Embeds) > 0 {
+		j.Set("x", EmbedFallback(m.Text, m.Embeds))
+		em := make([]any, len(m.Embeds))
+		for i, e := range m.Embeds {
+			em[i] = e.JSON()
+		}
+		j = append(j, Field{"w", m.Text}, Field{"em", em})
+	}
 	if m.Edited != 0 {
 		j = append(j, Field{"ed", m.Edited})
 	}
@@ -79,7 +90,8 @@ func MessageFromJSON(j Obj, from string) (Message, bool) {
 	if !ok1 || !ok2 || !ok3 {
 		return Message{}, false
 	}
-	extras := j.Has("a") || j.Has("st") || j.Has("pl")
+	embeds := EmbedsFromJSON(j.Get("em"))
+	extras := j.Has("a") || j.Has("st") || j.Has("pl") || len(embeds) > 0
 	text := x
 	if extras {
 		text, _ = j.Str("w")
@@ -88,7 +100,7 @@ func MessageFromJSON(j Obj, from string) (Message, bool) {
 	if text == "" && !extras {
 		return Message{}, false
 	}
-	m := Message{ID: id, From: from, Text: firstRunes(text, 4000), At: at, Raw: j}
+	m := Message{ID: id, From: from, Text: firstRunes(text, 4000), At: at, Embeds: embeds, Raw: j}
 	if n, ok := j.Str("n"); ok {
 		m.Name = strings.TrimSpace(n)
 	}
@@ -141,7 +153,7 @@ func (m *Message) setText(text string, at uint64) {
 	if m.Raw == nil {
 		return
 	}
-	if m.Raw.Has("a") || m.Raw.Has("st") || m.Raw.Has("pl") {
+	if m.Raw.Has("a") || m.Raw.Has("st") || m.Raw.Has("pl") || len(m.Embeds) > 0 {
 		m.Raw.Set("w", text)
 	} else {
 		m.Raw.Set("x", text)
@@ -158,6 +170,7 @@ func mayDelete(r *Roster, by string, m *Message) bool {
 func (m *Message) copy() Message {
 	c := *m
 	c.Raw = slices.Clone(m.Raw)
+	c.Embeds = slices.Clone(m.Embeds)
 	return c
 }
 
@@ -473,6 +486,9 @@ type SendOptions struct {
 	ReplyTo string
 	// Thread is the id of the message whose thread it goes in.
 	Thread string
+	// Embeds are cards under the words ([Embed]); with them the words may be empty. A card a reader would leave off
+	// is refused, as is a message too big for one of the hub's packets.
+	Embeds []Embed
 }
 
 // Send writes text in the chat. Answers the message as sent.
@@ -481,8 +497,22 @@ func (c *SpaceChat) Send(text string) (Message, error) { return c.SendWith(text,
 // SendWith writes text as a reply, or in a thread. Answers the message as sent.
 func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 	t := strings.TrimSpace(text)
-	if t == "" {
+	if t == "" && len(o.Embeds) == 0 {
 		return Message{}, ErrNothingToSend
+	}
+	if len(o.Embeds) > EmbedsMost {
+		return Message{}, fmt.Errorf("a message has %d embeds at most", EmbedsMost)
+	}
+	var embeds []Embed
+	for _, e := range o.Embeds {
+		if err := e.Check(); err != nil {
+			return Message{}, err
+		}
+		// As every reader will read it: trimmed and cut.
+		read, _ := ParseJSON(JSON(e.JSON()))
+		if e, ok := EmbedFromJSON(read); ok {
+			embeds = append(embeds, e)
+		}
 	}
 	c.mu.Lock()
 	may, name := c.roster.Can(c.me, PermChat), c.name
@@ -491,8 +521,11 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 		return Message{}, ErrNotAllowed("this space's roles don't let you write")
 	}
 	m := &Message{ID: hex.EncodeToString(RandomBytes(8)), From: c.me, Name: name, Text: firstRunes(t, 4000),
-		At: nowMs(), ReplyTo: o.ReplyTo, Thread: o.Thread}
+		At: nowMs(), ReplyTo: o.ReplyTo, Thread: o.Thread, Embeds: embeds}
 	m.Raw = m.JSON()
+	if len(JSON(m.Raw)) > MessageMost {
+		return Message{}, fmt.Errorf("too big: a message is %d bytes at most", MessageMost)
+	}
 	said := append(Obj{{"t", "msg"}}, m.JSON()...)
 	if err := c.say(said, true, ""); err != nil {
 		return Message{}, err

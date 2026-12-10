@@ -94,6 +94,20 @@ header { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 
 .edited { font-size: 11px; color: var(--ink-3); margin-left: 4px; }
 .quote { display: flex; gap: 4px; align-items: baseline; max-width: 100%; margin: 2px 0 1px; padding: 0 0 0 8px; border: 0; border-left: 2px solid var(--line-2); background: none; color: var(--ink-2); font-size: 12px; text-align: left; overflow: hidden; }
 .quote b { font-weight: 600; white-space: nowrap; }
+.embed { --embed-accent: var(--line-2); max-width: min(100%, 420px); margin: 4px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--embed-accent); border-radius: var(--radius-sm); background: var(--panel); display: grid; gap: 6px; }
+.embed.own { padding: 0; border: 0; background: none; display: block; }
+.embed-head { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.embed-head b { font-weight: 600; overflow-wrap: anywhere; }
+.embed-head:hover b { text-decoration: underline; }
+.embed-host { color: var(--ink-3); font-size: 11px; }
+.embed-text { color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.embed-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 12px; margin: 0; }
+.embed-fields dt { color: var(--ink-3); font-size: 11px; }
+.embed-fields dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.embed-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.embed-actions button { padding: 5px 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.embed-actions button:first-child { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.embed-foot { color: var(--ink-3); font-size: 11px; }
 .quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* What can be done to a message, over its corner while it is pointed at or tapped. */

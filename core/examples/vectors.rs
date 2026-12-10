@@ -4,7 +4,7 @@
 use serde_json::json;
 use uplink_core::crypto::{self, Keys};
 use uplink_core::hub::sign_in_message;
-use uplink_core::{Roster, Space, SpaceKind};
+use uplink_core::{Embed, Message, Roster, Space, SpaceKind};
 
 fn main() {
     let a = Keys::from_hex(&"11".repeat(32)).unwrap();
@@ -26,6 +26,62 @@ fn main() {
     roster.grant_admin(&a, &"ab".repeat(16));
     let roster = roster.signed_by(&a);
     let hub_nonce = [5u8; 32];
+
+    // Cards as they may come, and as every library reads them (src/embed.rs has the rules).
+    let trade = json!({
+        "k": "trade", "ti": "BTC/USDT long", "ds": "Swing entry on the 4h retest", "u": "https://trade.example/t/123",
+        "c": "#16a34a", "fl": [{"n": "Entry", "v": "64,200"}, {"n": "Stop", "v": "63,100"}, {"n": "Target", "v": "66,000"}],
+        "ac": [{"l": "Open trade", "u": "https://trade.example/t/123/open", "id": "open"}, {"l": "Follow", "id": "follow:123"}],
+        "ft": "Pro signals", "d": {"trade": "123", "symbol": "BTCUSDT", "side": "long", "size": 0.25, "tags": ["swing", "4h"]}
+    });
+    let many_fields: Vec<_> = (0..10)
+        .map(|i| json!({"n": format!("F{i}"), "v": format!("{i}")}))
+        .collect();
+    let messy = json!({
+        "k": "Trade!", "ti": format!("  📈 {}  ", "✓".repeat(130)), "ds": "  words\nand more  ", "u": "http://trade.example/t/1",
+        "c": "#ABCDEF", "fl": [{"n": "Empty", "v": "  "}, {"v": "no name"}, {"n": 5, "v": "x"}, "not a field"],
+        "ac": [{"l": "No target"}, {"l": "Bad link", "u": "javascript:alert(1)", "id": "ok.id"}, {"l": "", "id": "x"},
+               {"l": "Bad id", "id": "has space"}, {"l": "Spaced link", "u": "https://a.example/b c"},
+               {"l": "One", "id": "1"}, {"l": "Two", "id": "2"}, {"l": "Three", "id": "3"}],
+        "ft": 7, "d": ["not", "an", "object"]
+    });
+    let cases = [
+        json!([trade.clone()]),
+        json!([messy]),
+        json!([{"k": "trade", "fl": many_fields, "c": "red", "d": {"big": "x".repeat(2100)}}]),
+        json!([{"k": "trade"}, {"k": "only-kind", "c": "#000000"}, "nope", 5, {"u": "https://only.example/link", "k": "UPPER"}]),
+        json!([
+            trade.clone(),
+            trade.clone(),
+            trade.clone(),
+            trade.clone(),
+            trade.clone(),
+            trade.clone()
+        ]),
+        json!({"not": "a list"}),
+    ];
+    let embed_cases: Vec<_> = cases
+        .iter()
+        .map(|em| json!({"em": em, "read": Embed::list_from_json(Some(em)).iter().map(Embed::to_json).collect::<Vec<_>>()}))
+        .collect();
+    let card = Embed::from_json(&trade).unwrap();
+    let with_card = Message {
+        id: "0123456789abcdef".into(),
+        from: b.id(),
+        name: "Signals".into(),
+        text: "New signal".into(),
+        at: 1765000000000,
+        edited: None,
+        reply_to: None,
+        thread: None,
+        embeds: vec![card.clone()],
+        raw: serde_json::Value::Null,
+    };
+    let card_only = Message {
+        text: String::new(),
+        embeds: vec![card.clone(), Embed::new("note").title("Second card")],
+        ..with_card.clone()
+    };
 
     let out = json!({
         "about": "Uplink SDK test vectors: every library reproduces these. Keys are hex scalars; signatures are ECDSA P-256 over SHA-256, r||s; RFC 6979 makes them deterministic, but a library need only make signatures that verify and verify these.",
@@ -60,6 +116,14 @@ fn main() {
         },
         "seal": {"key": hex::encode(key), "nonce": hex::encode(nonce), "clear": clear, "sealed": hex::encode(crypto::seal_with_nonce(&key, &nonce, clear.as_bytes()))},
         "roster": {"owner": a.public_hex(), "json": roster.to_json(), "signed": String::from_utf8(roster.signed_bytes()).unwrap()},
+        "embeds": {
+            "about": "em as it may come, and the cards every library reads from it (as each writes them back); messages with cards as said, with the words (w) and the line for a reader without cards (x)",
+            "cases": embed_cases,
+            "messages": [
+                {"json": with_card.to_json(), "text": with_card.text},
+                {"json": card_only.to_json(), "text": card_only.text},
+            ],
+        },
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
 }

@@ -17,12 +17,14 @@
 
 pub mod chat;
 pub mod crypto;
+pub mod embed;
 pub mod hub;
 pub mod roster;
 pub mod space;
 
 pub use chat::{ChatEvent, Message, SpaceChat};
 pub use crypto::Keys;
+pub use embed::{Embed, EmbedAction, EmbedField};
 pub use hub::{Hub, HubEvent};
 pub use roster::{Perm, Role, Roster};
 pub use space::{Space, SpaceKind};

@@ -13,10 +13,13 @@
  * stay theirs to edit; a page that knows its users can hand one in through the `keys` property instead.
  *
  * Events: `uplink-ready` (`detail: { id, space }`), `uplink-message` (`detail: { message }`), `uplink-error`
- * (`detail: { error }`).
+ * (`detail: { error }`), and `uplink-embed` (`detail: { message, embed, index, action, link }`) when a card in a message
+ * or one of its buttons is clicked: cancel it (`preventDefault()`) to open the thing in the page's own screens, from
+ * the card's `kind` and `data`; otherwise its `https://` link opens in a new tab. `renderEmbed` draws a page's own cards.
  */
 import type { ChatEvent, Message, Person } from '../../js/src/chat.ts';
 import { SpaceChat } from '../../js/src/chat.ts';
+import type { Embed, EmbedInput } from '../../js/src/embed.ts';
 import { Keys, randomBytes, toHex } from '../../js/src/crypto.ts';
 import { Hub } from '../../js/src/hub.ts';
 import { Roster } from '../../js/src/roster.ts';
@@ -38,6 +41,19 @@ type State = 'idle' | 'connecting' | 'open' | 'retrying' | 'replaced' | 'removed
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+/** What `uplink-embed` says: the message, which of its cards, the button clicked (null for the card itself) and the link. */
+export interface EmbedClick {
+  message: Message;
+  embed: Embed;
+  index: number;
+  action: Embed['actions'][number] | null;
+  /** What opens where the page doesn't cancel the event: the button's link, else the card's; null where neither. */
+  link: string | null;
+}
+
+/** Draws a card the page's own way; null or undefined leaves it to the chat. */
+export type EmbedRenderer = (embed: Embed, message: Message, index: number) => Node | null | undefined;
 
 export class UplinkChat extends HTMLElement {
   static observedAttributes = ['space', 'hub', 'name', 'mode'];
@@ -135,8 +151,24 @@ export class UplinkChat extends HTMLElement {
     if (this.isConnected) this.#start();
   }
 
-  /** Writes `text` as this visitor. */
-  async send(text: string, options: { replyTo?: string } = {}): Promise<Message> {
+  #renderEmbed: EmbedRenderer | null = null;
+
+  /**
+   * Draws cards the page's own way: called for each card in each message; a Node is shown in the card's place (clicks
+   * in it are the page's), null or undefined leaves it to the chat's own card.
+   */
+  get renderEmbed(): EmbedRenderer | null {
+    return this.#renderEmbed;
+  }
+
+  set renderEmbed(fn: EmbedRenderer | null) {
+    this.#renderEmbed = fn;
+    this.#rowEls.clear();
+    if (this.isConnected) this.#draw();
+  }
+
+  /** Writes `text` as this visitor; `options.embeds` are cards under it (the page's own key, as a bot posts them). */
+  async send(text: string, options: { replyTo?: string; embeds?: EmbedInput[] } = {}): Promise<Message> {
     const chat = this.#chat;
     if (!chat) throw new Error('not connected yet');
     const m = await chat.send(text, options);
@@ -454,7 +486,7 @@ export class UplinkChat extends HTMLElement {
     for (const row of rows) {
       const m = row.message;
       const quoted = m.replyTo ? this.#store.get(m.replyTo) : undefined;
-      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}`;
+      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}`;
       let e = this.#rowEls.get(m.id);
       if (!e || e.dataset.sig !== sig) {
         e = this.#rowEl(row, live, quoted);
@@ -510,17 +542,18 @@ export class UplinkChat extends HTMLElement {
       const q = el('button', { class: 'quote' });
       q.dataset.act = 'jump';
       q.dataset.to = m.replyTo;
-      if (quoted) q.append(el('b', { textContent: model.shownName(quoted.name, quoted.from) }), el('span', { textContent: model.snippet(quoted.text) }));
+      if (quoted) q.append(el('b', { textContent: model.shownName(quoted.name, quoted.from) }), el('span', { textContent: model.snippet(model.summary(quoted)) }));
       else q.append(el('span', { textContent: 'A message no longer here' }));
       e.append(q);
     }
     const text = el('div', { class: 'text' });
-    for (const p of model.linkify(m.text)) {
+    for (const p of model.linkify(live ? model.summary(m) : m.text)) {
       if (p.href) text.append(el('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer nofollow ugc', textContent: p.text }));
       else text.append(p.text);
     }
     if (m.edited != null) text.append(el('span', { class: 'edited', textContent: '(edited)' }));
-    e.append(text);
+    if (text.childNodes.length) e.append(text);
+    if (!live) m.embeds.forEach((x, i) => e.append(this.#embedEl(m, x, i)));
     const acts = el('div', { class: 'acts' });
     const act = (what: string, label: string, ic: IconName, danger = false) => {
       const b = el('button', { class: danger ? 'danger' : '', title: label });
@@ -536,6 +569,56 @@ export class UplinkChat extends HTMLElement {
     if (mayDelete) act('delete', 'Delete', 'trash', true);
     if (acts.childElementCount) e.append(acts);
     return e;
+  }
+
+  #embedEl(m: Message, x: Embed, i: number): HTMLElement {
+    const own = this.#renderEmbed?.(x, m, i);
+    if (own) return el('div', { class: 'embed own' }, own);
+    const card = el('div', { class: 'embed' });
+    card.dataset.kind = x.kind;
+    if (x.color) card.style.setProperty('--embed-accent', x.color);
+    const opens = (b: HTMLElement, a: number | null) => {
+      b.dataset.act = 'embed';
+      b.dataset.id = m.id;
+      b.dataset.i = String(i);
+      if (a != null) b.dataset.a = String(a);
+    };
+    const head = el('button', { class: 'embed-head' });
+    opens(head, null);
+    if (x.title) head.append(el('b', { textContent: x.title }));
+    const host = model.hostOf(x.link);
+    if (host) head.append(el('span', { class: 'embed-host', textContent: host }));
+    if (x.title || host) card.append(head);
+    if (x.description) card.append(el('div', { class: 'embed-text', textContent: x.description }));
+    if (x.fields.length) {
+      const facts = el('dl', { class: 'embed-fields' });
+      for (const f of x.fields) facts.append(el('div', {}, el('dt', { textContent: f.name }), el('dd', { textContent: f.value })));
+      card.append(facts);
+    }
+    if (x.actions.length) {
+      const row = el('div', { class: 'embed-actions' });
+      x.actions.forEach((a, k) => {
+        const b = el('button', { textContent: a.label });
+        if (a.link) b.title = a.link;
+        opens(b, k);
+        row.append(b);
+      });
+      card.append(row);
+    }
+    if (x.footer) card.append(el('div', { class: 'embed-foot', textContent: x.footer }));
+    return card;
+  }
+
+  /** Says a card was clicked; opens its link where the page doesn't take it. */
+  #embedClicked(id: string, i: number, a: number | null): void {
+    const message = this.#store.get(id);
+    const embed = message?.embeds[i];
+    if (!message || !embed) return;
+    const action = a == null ? null : (embed.actions[a] ?? null);
+    const link = action ? action.link : embed.link;
+    const detail: EmbedClick = { message, embed, index: i, action, link };
+    const go = this.dispatchEvent(new CustomEvent('uplink-embed', { detail, bubbles: true, composed: true, cancelable: true }));
+    if (go && link) window.open(link, '_blank', 'noopener,noreferrer');
   }
 
   #listClick(ev: Event): void {
@@ -565,6 +648,9 @@ export class UplinkChat extends HTMLElement {
         }
         break;
       }
+      case 'embed':
+        this.#embedClicked(id, Number(b.dataset.i), b.dataset.a == null ? null : Number(b.dataset.a));
+        break;
       case 'reply':
         this.#replyTo = id;
         this.#editing = null;
@@ -638,7 +724,7 @@ export class UplinkChat extends HTMLElement {
       x.setAttribute('aria-label', 'Cancel');
       x.append(icon('x'));
       x.addEventListener('click', () => this.#cancel());
-      const what = this.#replyTo ? `Replying to ${m ? model.shownName(m.name, m.from) : '…'}: ${m ? model.snippet(m.text, 60) : ''}` : 'Editing your message';
+      const what = this.#replyTo ? `Replying to ${m ? model.shownName(m.name, m.from) : '…'}: ${m ? model.snippet(model.summary(m), 60) : ''}` : 'Editing your message';
       c.append(el('div', { class: 'context' }, el('span', { textContent: what }), x));
     }
     const ta = el('textarea', { rows: 1, value: keep, placeholder: state === 'open' ? 'Write a message' : 'Connecting…' });

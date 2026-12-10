@@ -224,3 +224,67 @@ func TestVectorRoster(t *testing.T) {
 		t.Errorf("RFC 6979: not the same signature: %s", got)
 	}
 }
+
+func TestVectorEmbeds(t *testing.T) {
+	b, err := os.ReadFile("../vectors/core.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := ParseJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := all.(Obj).Get("embeds").(Obj)
+	asJSON := func(es []Embed) string {
+		l := make([]any, len(es))
+		for i, e := range es {
+			l[i] = e.JSON()
+		}
+		return string(JSON(l))
+	}
+	for i, c := range ev.Get("cases").([]any) {
+		c := c.(Obj)
+		if got, want := asJSON(EmbedsFromJSON(c.Get("em"))), string(JSON(c.Get("read"))); got != want {
+			t.Errorf("case %d:\n got %s\nwant %s", i, got, want)
+		}
+	}
+	for i, c := range ev.Get("messages").([]any) {
+		c := c.(Obj)
+		j := c.Get("json").(Obj)
+		m, ok := MessageFromJSON(j, "someone")
+		if !ok {
+			t.Fatalf("message %d not read", i)
+		}
+		if text, _ := c.Str("text"); m.Text != text {
+			t.Errorf("message %d: text %q, want %q", i, m.Text, text)
+		}
+		if got, want := asJSON(m.Embeds), string(JSON(j.Get("em"))); got != want {
+			t.Errorf("message %d embeds:\n got %s\nwant %s", i, got, want)
+		}
+		if got, want := string(JSON(m.JSON())), string(JSON(j)); got != want {
+			t.Errorf("message %d written:\n got %s\nwant %s", i, got, want)
+		}
+	}
+}
+
+func TestEmbedCheck(t *testing.T) {
+	ok := Embed{Kind: "trade", Title: "BTC long", Link: "https://x.example/t/1", Fields: []EmbedField{{"Entry", "1"}},
+		Actions: []EmbedAction{{Label: "Open", ID: "open"}}, Data: map[string]any{"trade": "1"}}
+	if err := ok.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Embed{
+		{Kind: "Trade", Title: "x"},
+		{Kind: "trade"},
+		{Kind: "trade", Title: "x", Link: "http://x.example"},
+		{Kind: "trade", Title: "x", Link: "tradeapp://t/1"},
+		{Kind: "trade", Title: "x", Color: "green"},
+		{Kind: "trade", Title: "x", Actions: []EmbedAction{{Label: "Open"}}},
+		{Kind: "trade", Title: "x", Data: []any{1}},
+		{Kind: "trade", Title: "x", Data: map[string]any{"a": strings.Repeat("x", EmbedDataMost)}},
+	} {
+		if bad.Check() == nil {
+			t.Errorf("%+v passed", bad)
+		}
+	}
+}

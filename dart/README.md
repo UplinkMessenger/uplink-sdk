@@ -56,6 +56,7 @@ final reply = await heard; // the first message after next(), or a HubException 
 | `Hub` | Signing in to a relay's hub; rooms, packets to a room or a person, reactions, presence, the directory |
 | `Roster`, `Role`, `Perm` | A space's signed roles: who may write, moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
+| `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`send(text, embeds: […])`): title, facts, buttons, a link and the app's own data |
 
 Events are Dart 3 sealed classes (`HubEvent`, `ChatEvent`), so a `switch` over them is checked for every case.
 

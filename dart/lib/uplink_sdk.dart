@@ -19,6 +19,7 @@ library;
 
 export 'src/chat.dart';
 export 'src/crypto.dart';
+export 'src/embed.dart';
 export 'src/hub.dart';
 export 'src/roster.dart';
 export 'src/space.dart';

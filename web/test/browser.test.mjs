@@ -160,3 +160,73 @@ test('the dashboard makes a space; visitors talk, reply, edit and delete; the ow
   await settle(ada.page);
   assert.match(await listText(ada), /still there\?/);
 });
+
+test('cards: a message with cards shows them; a click says so and the page may open the trade itself', { skip, timeout: 60_000 }, async () => {
+  const dash = await (await browser.newContext()).newPage();
+  dash.on('pageerror', (e) => assert.fail(`dashboard: ${e.message}`));
+  await dash.goto(`${base}/dist/admin/index.html`);
+  await dash.fill('#new-name', 'Cards test');
+  await dash.click('#make');
+  const link = await dash.textContent('#made-link');
+
+  const ada = await visitor(link, 'Ada');
+  const bo = await visitor(link, 'Bo');
+  await ada.page.evaluate(() =>
+    document.getElementById('a').send('New entry', {
+      embeds: [
+        {
+          kind: 'trade',
+          title: 'Long BTC-PERP',
+          description: 'Entry on the retest.',
+          link: 'https://trade.example.com/t/42',
+          color: '#22AA66',
+          fields: [
+            { name: 'Entry', value: '64,200' },
+            { name: 'Stop', value: '63,100' },
+          ],
+          actions: [{ label: 'Open trade', id: 'open' }, { label: 'Chart', link: 'https://trade.example.com/c/42' }],
+          footer: 'Leader · Ada',
+          data: { trade: 42, side: 'long' },
+        },
+      ],
+    }),
+  );
+  await settle(bo.page);
+  const card = bo.chat.locator('.embed[data-kind=trade]');
+  await card.waitFor();
+  assert.match((await card.innerText()).replace(/\s+/g, ' '), /Long BTC-PERP trade\.example\.com Entry on the retest\. Entry 64,200 Stop 63,100 Open trade Chart Leader · Ada/);
+
+  // The page takes "Open trade" itself: nothing opens, and it hears which trade.
+  await bo.page.evaluate(() => {
+    window.opened = [];
+    window.heard = [];
+    window.open = (u) => window.opened.push(u);
+    document.getElementById('a').addEventListener('uplink-embed', (e) => {
+      const { embed, action, link, index } = e.detail;
+      window.heard.push({ kind: embed.kind, trade: embed.data?.trade, action: action?.id ?? null, link, index });
+      if (embed.kind === 'trade' && action?.id === 'open') e.preventDefault();
+    });
+  });
+  await card.locator('.embed-actions button:has-text("Open trade")').click();
+  await card.locator('.embed-actions button:has-text("Chart")').click();
+  await card.locator('.embed-head').click();
+  assert.deepEqual(await bo.page.evaluate(() => window.heard), [
+    { kind: 'trade', trade: 42, action: 'open', link: null, index: 0 },
+    { kind: 'trade', trade: 42, action: null, link: 'https://trade.example.com/c/42', index: 0 },
+    { kind: 'trade', trade: 42, action: null, link: 'https://trade.example.com/t/42', index: 0 },
+  ]);
+  assert.deepEqual(await bo.page.evaluate(() => window.opened), ['https://trade.example.com/c/42', 'https://trade.example.com/t/42']);
+
+  // A page draws its own cards where it wants to.
+  await ada.page.evaluate(() => {
+    document.getElementById('a').renderEmbed = (x) => {
+      if (x.kind !== 'trade') return null;
+      const b = document.createElement('strong');
+      b.className = 'mine-card';
+      b.textContent = `${x.data.side} #${x.data.trade}`;
+      return b;
+    };
+  });
+  await settle(ada.page, 400);
+  assert.equal(await ada.chat.locator('.embed.own .mine-card').innerText(), 'long #42');
+});

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   Keys, Roster, Space, conversationKey, derive, fromHex, open, sealWithNonce, signInMessage, stringify, toHex, utf8,
-  verify,
+  verify, embedsOf, embedJson, messageOf, messageJson, checkEmbed,
 } from '../src/index.ts';
 
 const v = JSON.parse(readFileSync(new URL('../../vectors/core.json', import.meta.url), 'utf8'));
@@ -81,4 +81,32 @@ test('a signed roster: read, believed, and written back to the same bytes', () =
   const again = Roster.fromJson(v.roster.json)!;
   again.sig = null;
   assert.equal(again.signedBy(owner).sig, v.roster.json.s, 'RFC 6979: the same signature');
+});
+
+test('embeds: cards read as the core reads them', () => {
+  for (const c of v.embeds.cases) assert.deepEqual(embedsOf(c.em).map(embedJson), c.read);
+});
+
+test('embeds: messages with cards, read and written', () => {
+  for (const c of v.embeds.messages) {
+    const m = messageOf(c.json, 'someone')!;
+    assert.equal(m.text, c.text);
+    assert.deepEqual(m.embeds.map(embedJson), c.json.em);
+    assert.deepEqual(messageJson(m), c.json);
+  }
+});
+
+test('embeds: what a reader would leave off is refused', () => {
+  checkEmbed({ kind: 'trade', title: 'BTC long', link: 'https://x.example/t/1', fields: [{ name: 'Entry', value: '1' }], actions: [{ label: 'Open', id: 'open' }] });
+  for (const bad of [
+    { kind: 'Trade', title: 'x' },
+    { kind: 'trade' },
+    { kind: 'trade', title: 'x', link: 'http://x.example' },
+    { kind: 'trade', title: 'x', link: 'tradeapp://t/1' },
+    { kind: 'trade', title: 'x', color: 'green' },
+    { kind: 'trade', title: 'x', actions: [{ label: 'Open' }] },
+    { kind: 'trade', title: 'x', data: [1] as unknown as Record<string, unknown> },
+    { kind: 'trade', title: 'x', data: { a: 'x'.repeat(2048) } },
+  ])
+    assert.throws(() => checkEmbed(bad), JSON.stringify(bad));
 });

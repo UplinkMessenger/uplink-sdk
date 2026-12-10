@@ -8,6 +8,7 @@
  * answers (`hist`), so one copy comes back, not one from each.
  */
 import { open as openSealed, randomBytes, seal, toHex, utf8 } from './crypto.ts';
+import { type Embed, type EmbedInput, EMBEDS_MOST, checkEmbed, embedFallback, embedJson, embedOf, embedsOf } from './embed.ts';
 import { Emitter } from './emitter.ts';
 import type { Hub, HubEvent } from './hub.ts';
 import { stringify } from './json.ts';
@@ -17,6 +18,8 @@ import type { Space } from './space.ts';
 /** The most messages kept here and handed to someone catching up. */
 export const KEEP = 5000;
 const ANSWER_MOST = 1000;
+/** The most bytes in a message as said, to go in one of the hub's packets (64 KB, sealed) and one lot of a history. */
+export const MESSAGE_MOST = 48_000;
 
 type Json = Record<string, unknown>;
 
@@ -40,6 +43,8 @@ export interface Message {
   replyTo: string | null;
   /** The thread it is in: the id of the message the thread hangs from. */
   thread: string | null;
+  /** Its cards ({@link Embed}): what an app built on Uplink put in it. */
+  embeds: Embed[];
   /** Everything it said, for what this library doesn't read yet (files, stickers, polls…). */
   raw: Json;
 }
@@ -47,6 +52,11 @@ export interface Message {
 /** A message as said in the room: who wrote it is not in it, since the hub says who sent it. */
 export function messageJson(m: Message): Json {
   const j: Json = { id: m.id, x: m.text, at: m.at, n: m.name };
+  if (m.embeds?.length) {
+    j.x = embedFallback(m.text, m.embeds);
+    j.w = m.text;
+    j.em = m.embeds.map(embedJson);
+  }
   if (m.edited != null) j.ed = m.edited;
   if (m.replyTo != null) j.rp = { id: m.replyTo };
   if (m.thread != null) j.th = m.thread;
@@ -57,7 +67,8 @@ export function messageJson(m: Message): Json {
 export function messageOf(j: Json, from: string): Message | null {
   const { id, x, at } = j;
   if (typeof id !== 'string' || typeof x !== 'string' || !isCount(at)) return null;
-  const extras = 'a' in j || 'st' in j || 'pl' in j;
+  const embeds = embedsOf(j.em);
+  const extras = 'a' in j || 'st' in j || 'pl' in j || embeds.length > 0;
   const text = (extras ? (typeof j.w === 'string' ? j.w : '') : x).trim();
   if (!text && !extras) return null;
   const th = typeof j.th === 'string' && j.th && j.th.length <= 64 && j.th !== id ? j.th : null;
@@ -71,6 +82,7 @@ export function messageOf(j: Json, from: string): Message | null {
     edited: isCount(j.ed) ? j.ed : null,
     replyTo: rp,
     thread: th,
+    embeds,
     raw: j,
   };
 }
@@ -251,10 +263,19 @@ export class SpaceChat {
     }
   }
 
-  /** Writes `text` in the chat. Answers the message as sent. */
-  async send(text: string, options: { replyTo?: string; thread?: string } = {}): Promise<Message> {
+  /**
+   * Writes `text` in the chat. Answers the message as sent. `options.embeds` are cards under the words ({@link
+   * EmbedInput}); with them `text` may be empty. A card a reader would leave off is refused, as is a message too big for
+   * one of the hub's packets.
+   */
+  async send(text: string, options: { replyTo?: string; thread?: string; embeds?: EmbedInput[] } = {}): Promise<Message> {
     const t = text.trim();
-    if (!t) throw new Error('nothing to send');
+    const given = options.embeds ?? [];
+    if (!t && !given.length) throw new Error('nothing to send');
+    if (given.length > EMBEDS_MOST) throw new Error(`a message has ${EMBEDS_MOST} embeds at most`);
+    given.forEach(checkEmbed);
+    // As every reader will read them: trimmed and cut.
+    const embeds = given.map((e) => embedOf(embedJson(e))).filter((e): e is Embed => e !== null);
     if (!this.#roster.can(this.#me, 'chat')) throw new Error("not allowed: this space's roles don't let you write");
     const m: Message = {
       id: toHex(randomBytes(8)),
@@ -265,9 +286,11 @@ export class SpaceChat {
       edited: null,
       replyTo: options.replyTo ?? null,
       thread: options.thread ?? null,
+      embeds,
       raw: {},
     };
     m.raw = messageJson(m);
+    if (utf8(stringify(m.raw)).length > MESSAGE_MOST) throw new Error(`too big: a message is ${MESSAGE_MOST} bytes at most`);
     this.#say({ t: 'msg', ...messageJson(m) }, true, null);
     this.#add(m);
     return m;

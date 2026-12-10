@@ -86,4 +86,38 @@ void main() {
     final again = Roster.fromJson(r['json'])!..sig = null;
     expect(again.signedBy(keys[0]).sig, (r['json'] as Map)['s'], reason: 'RFC 6979: the same signature');
   });
+
+  test('embeds: cards read as the core reads them', () {
+    final e = v['embeds'] as Map<String, Object?>;
+    for (final c in e['cases'] as List) {
+      final read = [for (final x in Embed.listFromJson((c as Map)['em'])) x.toJson()];
+      expect(jsonEncode(read), jsonEncode(c['read']));
+    }
+  });
+
+  test('embeds: messages with cards, read and written', () {
+    final e = v['embeds'] as Map<String, Object?>;
+    for (final c in e['messages'] as List) {
+      final j = ((c as Map)['json'] as Map).cast<String, Object?>();
+      final m = Message.fromJson(j, 'someone')!;
+      expect(m.text, c['text']);
+      expect(jsonEncode([for (final x in m.embeds) x.toJson()]), jsonEncode(j['em']));
+      expect(jsonEncode(m.toJson()), jsonEncode(j));
+    }
+  });
+
+  test('embeds: what a reader would leave off is refused', () {
+    const Embed('trade', title: 'BTC long', link: 'https://x.example/t/1', fields: [EmbedField('Entry', '1')], actions: [EmbedAction('Open', id: 'open')]).check();
+    for (final bad in [
+      const Embed('Trade', title: 'x'),
+      const Embed('trade'),
+      const Embed('trade', title: 'x', link: 'http://x.example'),
+      const Embed('trade', title: 'x', link: 'tradeapp://t/1'),
+      const Embed('trade', title: 'x', color: 'green'),
+      const Embed('trade', title: 'x', actions: [EmbedAction('Open')]),
+      Embed('trade', title: 'x', data: {'a': 'x' * 2048}),
+    ]) {
+      expect(bad.check, throwsArgumentError);
+    }
+  });
 }
