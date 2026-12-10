@@ -1,6 +1,6 @@
 //! # uplink-core
 //!
-//! The Uplink protocol in Rust, held byte for byte to the app (github.com/Satellite-im/Uplink): an install's keys and
+//! The Uplink protocol in Rust, held byte for byte to the app (github.com/UplinkMessenger/Uplink): an install's keys and
 //! name, signing in to a relay's hub, rooms, a space's room, token and key made from its seed, and the space's chat,
 //! all sealed end to end. The relay carries bytes it cannot read.
 //!

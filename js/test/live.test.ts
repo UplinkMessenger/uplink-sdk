@@ -1,5 +1,5 @@
 // Against a real relay: `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm test`. Skipped without it.
-// A relay of your own for it: `dart run bin/relay.dart --port 8787` in github.com/Satellite-im/uplink-relay.
+// A relay of your own for it: `dart run bin/relay.dart --port 8787` in github.com/UplinkMessenger/uplink-relay.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type ChatEvent, Hub, Keys, Space, SpaceChat } from '../src/index.ts';

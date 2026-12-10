@@ -50,7 +50,7 @@ await chat.send('Welcome!');
 
 - `cargo test` and `cd js && npm test`: each library against `vectors/core.json`.
 - With a relay of your own (`dart run bin/relay.dart --port 8787` in
-  [uplink-relay](https://github.com/Satellite-im/uplink-relay)) and `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub`, the
+  [uplink-relay](https://github.com/UplinkMessenger/uplink-relay)) and `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub`, the
   live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript and Rust hear each other
   (`cargo build --example chat` first).
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "The Uplink protocol in Rust: identity, the relay's hub, spaces and their chat, sealed end to end."
-repository = "https://github.com/Satellite-im/uplink-sdk"
+repository = "https://github.com/UplinkMessenger/uplink-sdk"
 keywords = ["uplink", "chat", "e2ee", "messaging", "sdk"]
 
 [dependencies]
