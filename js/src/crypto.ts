@@ -24,6 +24,9 @@ export function toHex(b: Uint8Array): string {
 
 /** Hex as bytes; throws on anything that isn't an even run of hex digits. */
 export function fromHex(h: string): Uint8Array {
+  // Checked here first: some engines' own hex reader, which the library below hands the string to where there is one,
+  // takes a run of other letters for hex digits at some lengths (Node 25: 64 of U+0661 read as "aa…").
+  if (typeof h !== 'string' || h.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(h)) throw new Error('not hex');
   return hexToBytes(h);
 }
 
@@ -99,6 +102,8 @@ export class Keys {
 
   /** Plain ECDH: the 32-byte x of this pair's private half times `theirs` (33 bytes, compressed). */
   agree(theirs: Uint8Array): Uint8Array {
+    // Compressed and nothing else, as the Go and Dart libraries read it: one key has one spelling.
+    if (theirs.length !== 33) throw new Error('not a key');
     return p256.getSharedSecret(this.#secret, theirs, true).slice(1);
   }
 

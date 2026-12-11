@@ -1,0 +1,252 @@
+{
+ "about": "What every library must refuse. Written for the audit of 2026-12-11; the positive vectors are in core.json.",
+ "scalar": "1111111111111111111111111111111111111111111111111111111111111111",
+ "hex_scalar": [
+  {
+   "what": "plus",
+   "in": "+111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "minus",
+   "in": "-111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "space-first",
+   "in": " 111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "space-last",
+   "in": "111111111111111111111111111111111111111111111111111111111111111 "
+  },
+  {
+   "what": "0x",
+   "in": "0x11111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "newline-after",
+   "in": "1111111111111111111111111111111111111111111111111111111111111111\n"
+  },
+  {
+   "what": "odd",
+   "in": "111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "empty",
+   "in": ""
+  },
+  {
+   "what": "non-hex",
+   "in": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+  },
+  {
+   "what": "arabic-digits",
+   "in": "\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661"
+  },
+  {
+   "what": "fullwidth",
+   "in": "\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11"
+  }
+ ],
+ "scalar_bytes": [
+  {
+   "what": "zero",
+   "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "what": "n",
+   "hex": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+  },
+  {
+   "what": "n+1",
+   "hex": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632552"
+  },
+  {
+   "what": "ff",
+   "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  },
+  {
+   "what": "31-bytes",
+   "hex": "11111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "33-bytes",
+   "hex": "001111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+   "what": "empty",
+   "hex": ""
+  }
+ ],
+ "agree": [
+  {
+   "what": "off-curve-02",
+   "pub": "020000000000000000000000000000000000000000000000000000000000000001"
+  },
+  {
+   "what": "off-curve-03",
+   "pub": "030000000000000000000000000000000000000000000000000000000000000001"
+  },
+  {
+   "what": "prefix-04-33",
+   "pub": "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3"
+  },
+  {
+   "what": "prefix-00-33",
+   "pub": "00d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3"
+  },
+  {
+   "what": "infinity-1",
+   "pub": "00"
+  },
+  {
+   "what": "x-is-p",
+   "pub": "02ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+  },
+  {
+   "what": "uncompressed-65",
+   "pub": "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf350185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285"
+  },
+  {
+   "what": "hybrid-65",
+   "pub": "07d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf350185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285"
+  },
+  {
+   "what": "32-bytes",
+   "pub": "d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3"
+  },
+  {
+   "what": "34-bytes",
+   "pub": "03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf300"
+  },
+  {
+   "what": "empty",
+   "pub": ""
+  }
+ ],
+ "verify": [
+  {
+   "what": "r-zero",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "000000000000000000000000000000000000000000000000000000000000000032d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "s-zero",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "what": "r-is-n",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63255132d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "s-is-n",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121dffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+  },
+  {
+   "what": "r-plus-n",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "000000000000000000000000000000000000000000000000000000000000000032d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "63-bytes",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "65-bytes",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a00"
+  },
+  {
+   "what": "empty-sig",
+   "key": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": ""
+  },
+  {
+   "what": "key-uncompressed",
+   "key": "040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "key-off-curve",
+   "key": "020000000000000000000000000000000000000000000000000000000000000001",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "key-other",
+   "key": "03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  },
+  {
+   "what": "key-32",
+   "key": "0217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+   "msg": "67686f73742d73646b20766563746f72",
+   "sig": "fe41b98995f0bda09acb1aa9ded1e894cb55f6d5572212c540a572724b1b121d32d6cf028a9bb64fedcfa97de5515e477dbc090030ba6ab427e14d674bc0fd9a"
+  }
+ ],
+ "open": [
+  {
+   "what": "tag-bent",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8bf3c9191898a"
+  },
+  {
+   "what": "nonce-bent",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "060707070707070707070707056e532a4a36450e1bf886079562f8bf3c9191898b"
+  },
+  {
+   "what": "body-bent",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056f532a4a36450e1bf886079562f8bf3c9191898b"
+  },
+  {
+   "what": "cut-by-one",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8bf3c919189"
+  },
+  {
+   "what": "27-bytes",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8"
+  },
+  {
+   "what": "other-key",
+   "key": "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8bf3c9191898b"
+  },
+  {
+   "what": "key-16",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8bf3c9191898b"
+  },
+  {
+   "what": "key-31",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8bf3c9191898b"
+  },
+  {
+   "what": "key-33",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": "070707070707070707070707056e532a4a36450e1bf886079562f8bf3c9191898b"
+  },
+  {
+   "what": "empty",
+   "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+   "sealed": ""
+  }
+ ]
+}

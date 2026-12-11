@@ -40,6 +40,11 @@ impl Keys {
 
     /// The pair whose private half is these 32 bytes.
     pub fn from_scalar(scalar: &[u8]) -> Result<Self, Error> {
+        // All 32 bytes: a shorter run would be padded with zeros and read as another key, which the other libraries
+        // refuse.
+        if scalar.len() != 32 {
+            return Err(Error::BadKey);
+        }
         let secret = SecretKey::from_slice(scalar).map_err(|_| Error::BadKey)?;
         Ok(Self::from_secret(secret))
     }
@@ -92,6 +97,10 @@ impl Keys {
 
     /// Plain ECDH: the 32-byte x of this pair's private half times `theirs` (33 bytes, compressed).
     pub fn agree(&self, theirs: &[u8]) -> Result<[u8; 32], Error> {
+        // Compressed and nothing else, as the Go and Dart libraries read it: one key has one spelling.
+        if theirs.len() != 33 {
+            return Err(Error::BadKey);
+        }
         let theirs = PublicKey::from_sec1_bytes(theirs).map_err(|_| Error::BadKey)?;
         let shared =
             p256::ecdh::diffie_hellman(self.secret.to_nonzero_scalar(), theirs.as_affine());
