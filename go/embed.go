@@ -92,15 +92,16 @@ func textOf(j any, key string, most int) string {
 }
 
 // EmbedLink answers s where it may be a card's link: https:// and something after, short enough, no white
-// space, control or format characters, and no "@" in its host (https://bank.example@evil.example/ opens evil.example);
-// "" where not.
+// space, control or format characters, a host with no "@" in it (https://bank.example@evil.example/ opens
+// evil.example), and no backslash; "" where not. The host is there: a browser skips more slashes, so
+// https:///bank.example@evil.example/ opens evil.example too.
 func EmbedLink(s string) string {
 	t := strings.TrimSpace(s)
 	if len(t) <= 8 || !strings.EqualFold(t[:8], "https://") || utf8.RuneCountInString(t) > EmbedLinkMost {
 		return ""
 	}
 	for _, r := range t {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || IsFormat(r) {
+		if r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) || IsFormat(r) {
 			return ""
 		}
 	}
@@ -108,7 +109,7 @@ func EmbedLink(s string) string {
 	if i := strings.IndexAny(host, "/?#"); i >= 0 {
 		host = host[:i]
 	}
-	if strings.Contains(host, "@") {
+	if host == "" || strings.Contains(host, "@") {
 		return ""
 	}
 	return t

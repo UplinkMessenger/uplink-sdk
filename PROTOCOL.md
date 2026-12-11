@@ -41,7 +41,7 @@ no message makes the history it is handed on in unreadable. Anything else is not
 Every id a roster names (the keys of `a` and `g`, the entries of `b` and `m`) is 32 lowercase hex digits, every
 value in `a` and `g` a string; otherwise it is not a roster. `o` is empty or 66 lowercase hex digits.
 
-**Form 2** (written by every library from now on) names its space and its epoch. Its JSON has, after `n`:
+**Form 2** (written by every library in every space but one that has a signed form-1 roster, below) names its space and its epoch. Its JSON has, after `n`:
 `"rm"`: the space's chat room (32 hex), `"sv": 2`, `"e"`: the epoch, and where `e > 0`, `"es"`: the owner's
 signature (128 hex) over `ghost-hangout epoch v2|<owner hex>|<room>|<e>`.
 
@@ -115,11 +115,14 @@ At most 1,000 people are held as present; a hello from one more is not held.
 ## Cards
 
 A card's link (and a button's) is `https://` and more, 1,024 characters at most, with no white space, control or
-format characters, and no `@` before the first `/`, `?` or `#` after `https://`.
+format characters and no `\`. What stands between `https://` and the next `/`, `?` or `#` (the host) is not empty and
+has no `@`: a browser skips more slashes, so `https:///bank.example@evil.example/` would open evil.example.
 
 ## Signing in
 
 - A library signs in with the host bound in (v2) and refuses a hub that offers only v1, unless asked to allow it.
 - The host is lower case, with its port where it is not the scheme's own (`ws` 80, `wss` 443); one longer than 255
-  bytes is refused. The hub's number is at least 16 bytes.
+  bytes is refused. An IPv6 address keeps its brackets and is best given in its shortest form, and a name that
+isn't ASCII is best given in its `xn--` form, since the libraries differ in turning one into the other and the hub knows
+its names by their letters. The hub's number is at least 16 bytes.
 - `ws://` is taken only for a host on this machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`), unless asked.

@@ -90,7 +90,8 @@ fn text_of(j: &Value, key: &str, most: usize) -> String {
 }
 
 /// `s` where it may be a card's link: `https://` and something after, short enough, no white space, control or format
-/// characters, and no `@` in its host (`https://bank.example@evil.example/` opens evil.example).
+/// characters, a host with no `@` in it (`https://bank.example@evil.example/` opens evil.example), and no `\`. The host
+/// is there: a browser skips more slashes, so `https:///bank.example@evil.example/` opens evil.example too.
 pub fn link_of(s: &str) -> Option<String> {
     let s = s.trim();
     let ok = s.len() > 8
@@ -99,11 +100,11 @@ pub fn link_of(s: &str) -> Option<String> {
         && s.chars().count() <= LINK_MOST
         && !s
             .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || crate::text::is_format(c))
-        && !s[8..]
+            .any(|c| c == '\\' || c.is_whitespace() || c.is_control() || crate::text::is_format(c))
+        && s[8..]
             .split(['/', '?', '#'])
             .next()
-            .is_some_and(|host| host.contains('@'));
+            .is_some_and(|host| !host.is_empty() && !host.contains('@'));
     ok.then(|| s.to_string())
 }
 

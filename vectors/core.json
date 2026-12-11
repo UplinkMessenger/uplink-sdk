@@ -1527,6 +1527,26 @@
         "ok": false
       },
       {
+        "link": "https:///bank.example@evil.example/",
+        "ok": false
+      },
+      {
+        "link": "https://\\/bank.example@evil.example/",
+        "ok": false
+      },
+      {
+        "link": "https://bank.example\\@evil.example/",
+        "ok": false
+      },
+      {
+        "link": "https://?x",
+        "ok": false
+      },
+      {
+        "link": "https://trade.example",
+        "ok": true
+      },
+      {
         "link": "https://trade.example/‮gpj.exe",
         "ok": false
       },
