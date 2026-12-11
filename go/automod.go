@@ -14,6 +14,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -60,6 +61,11 @@ const (
 	AutomodCustom     AutomodCategory = "custom"
 )
 
+// AutomodKinds are the kinds an owner may set one by one ([AutomodRules.Kinds]), in their order on the wire; a space's
+// own words are set by its own lists.
+var AutomodKinds = [...]AutomodCategory{AutomodSlur, AutomodHate, AutomodThreat, AutomodSelfHarm, AutomodHarassment,
+	AutomodSexual, AutomodProfanity, AutomodSpam}
+
 // AutomodAI is what a local model reviewing held messages may do: nothing, say what it thinks, or let through and
 // take away.
 type AutomodAI string
@@ -81,6 +87,9 @@ type AutomodRules struct {
 	Names bool
 	// AI is what a local model reviewing held messages may do.
 	AI AutomodAI
+	// Kinds is what becomes of each kind of message ([AutomodKinds]) where the owner chose otherwise than the level
+	// does: nil where none is set. Set one with [AutomodRules.WithKind].
+	Kinds map[AutomodCategory]AutomodAction
 }
 
 // AutomodReason is one thing found. Match is the word found with its middle letters hidden, or the phrase as written.
@@ -131,6 +140,25 @@ func validLevel(s string) bool {
 	return false
 }
 
+func validAction(s string) bool {
+	switch AutomodAction(s) {
+	case AutomodAllow, AutomodHold, AutomodBlock:
+		return true
+	}
+	return false
+}
+
+// actionRank orders the actions by how hard they are: block beats hold beats allow.
+func actionRank(a AutomodAction) int {
+	switch a {
+	case AutomodHold:
+		return 1
+	case AutomodBlock:
+		return 2
+	}
+	return 0
+}
+
 func validAI(s string) bool {
 	switch AutomodAI(s) {
 	case AutomodAIOff, AutomodAISuggest, AutomodAIAct:
@@ -139,29 +167,66 @@ func validAI(s string) bool {
 	return false
 }
 
-// JSON answers the rules on the wire: {l, b, h, n, ai}.
+// JSON answers the rules on the wire: {l, b, h, n, ai}, in that order, then cat (each kind set, in [AutomodKinds]'
+// order) where any is.
 func (r AutomodRules) JSON() Obj {
-	return Obj{{"l", string(r.Level)}, {"b", slices.Clone(r.Block)}, {"h", slices.Clone(r.Hold)}, {"n", r.Names},
+	o := Obj{{"l", string(r.Level)}, {"b", slices.Clone(r.Block)}, {"h", slices.Clone(r.Hold)}, {"n", r.Names},
 		{"ai", string(r.AI)}}
+	var cat Obj
+	for _, k := range AutomodKinds {
+		if a, ok := r.Kinds[k]; ok && validAction(string(a)) {
+			cat = append(cat, Field{string(k), string(a)})
+		}
+	}
+	if len(cat) > 0 {
+		o = append(o, Field{"cat", cat})
+	}
+	return o
 }
 
-// clone answers a copy that shares no slice with r.
-func (r AutomodRules) clone() AutomodRules {
-	r.Block, r.Hold = slices.Clone(r.Block), slices.Clone(r.Hold)
+// WithKind answers these rules with kind ([AutomodKinds]) set to action, or back to the level's way where action is
+// "". r is left as it was.
+func (r AutomodRules) WithKind(kind AutomodCategory, action AutomodAction) AutomodRules {
+	r = r.clone()
+	switch {
+	case action == "":
+		delete(r.Kinds, kind)
+		if len(r.Kinds) == 0 {
+			r.Kinds = nil
+		}
+	case slices.Contains(AutomodKinds[:], kind):
+		if r.Kinds == nil {
+			r.Kinds = map[AutomodCategory]AutomodAction{}
+		}
+		r.Kinds[kind] = action
+	}
 	return r
+}
+
+// clone answers a copy that shares no slice or map with r.
+func (r AutomodRules) clone() AutomodRules {
+	r.Block, r.Hold, r.Kinds = slices.Clone(r.Block), slices.Clone(r.Hold), maps.Clone(r.Kinds)
+	return r
+}
+
+// getter answers how to read a key of a JSON object (an [Obj] or a map[string]any); every key reads nil where j is
+// neither.
+func getter(j any) (func(string) any, bool) {
+	switch o := j.(type) {
+	case Obj:
+		return o.Get, true
+	case map[string]any:
+		return func(k string) any { return o[k] }, true
+	}
+	return func(string) any { return nil }, false
 }
 
 // AutomodRulesFromJSON reads rules from the wire (an [Obj] as [ParseJSON] reads it, or a map[string]any); what is
 // missing or not understood is the default's. Words are trimmed, those left empty dropped, each cut to
-// [AutomodWordLength] code points, and the first [AutomodWordsMost] kept.
+// [AutomodWordLength] code points, and the first [AutomodWordsMost] kept. Of cat, only the kinds in [AutomodKinds] set
+// to an action are kept.
 func AutomodRulesFromJSON(j any) AutomodRules {
-	get := func(string) any { return nil }
-	switch o := j.(type) {
-	case Obj:
-		get = o.Get
-	case map[string]any:
-		get = func(k string) any { return o[k] }
-	}
+	get, _ := getter(j)
 	words := func(v any) []string {
 		var list []any
 		switch x := v.(type) {
@@ -199,6 +264,16 @@ func AutomodRulesFromJSON(j any) AutomodRules {
 	}
 	if ai, ok := get("ai").(string); ok && validAI(ai) {
 		r.AI = AutomodAI(ai)
+	}
+	if cat, ok := getter(get("cat")); ok {
+		for _, k := range AutomodKinds {
+			if a, ok := cat(string(k)).(string); ok && validAction(a) {
+				if r.Kinds == nil {
+					r.Kinds = map[AutomodCategory]AutomodAction{}
+				}
+				r.Kinds[k] = AutomodAction(a)
+			}
+		}
 	}
 	return r
 }
@@ -845,11 +920,22 @@ func AutomodCheck(text string, rules AutomodRules) AutomodVerdict {
 	if !ok {
 		lv = l.levels[AutomodStandard]
 	}
+	// Each thing found is weighed by its kind's own setting where the owner chose one, else by the level; the message
+	// goes the hardest way any of them does.
 	action := AutomodAllow
-	if severity >= lv.block {
-		action = AutomodBlock
-	} else if severity >= lv.hold {
-		action = AutomodHold
+	for _, x := range reasons {
+		a, set := rules.Kinds[x.Category]
+		if !set || !validAction(string(a)) {
+			a = AutomodAllow
+			if x.Severity >= lv.block {
+				a = AutomodBlock
+			} else if x.Severity >= lv.hold {
+				a = AutomodHold
+			}
+		}
+		if actionRank(a) > actionRank(action) {
+			action = a
+		}
 	}
 	return AutomodVerdict{Action: action, Severity: severity, Reasons: reasons}
 }
@@ -879,7 +965,7 @@ func AutomodCheckName(name string, rules AutomodRules) AutomodNameVerdict {
 	}
 	for i := range l.terms {
 		t := &l.terms[i]
-		if t.n == "" || t.set {
+		if t.n == "" || t.set || rules.Kinds[t.c] == AutomodAllow {
 			continue
 		}
 		if hit(t.flat, t.flatLen, t.n, t.sx) {

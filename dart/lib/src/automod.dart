@@ -26,6 +26,10 @@ enum AutomodAi { off, suggest, act }
 /// A space's own lists hold this many words each, of up to this many characters (code points).
 const automodWordsMost = 200, automodWordLength = 64;
 
+/// The kinds an owner may set one by one ([AutomodRules.kinds]), in their order on the wire; a space's own words are
+/// set by its own lists.
+const automodKinds = ['slur', 'hate', 'threat', 'selfharm', 'harassment', 'sexual', 'profanity', 'spam'];
+
 /// A space's automod as its owner or an admin set it.
 class AutomodRules {
   /// On unless an owner says otherwise: the standard level, names looked at, a local model only suggesting.
@@ -35,6 +39,7 @@ class AutomodRules {
     this.hold = const [],
     this.names = true,
     this.ai = AutomodAi.suggest,
+    this.kinds = const {},
   });
 
   static const defaults = AutomodRules();
@@ -49,8 +54,18 @@ class AutomodRules {
   final bool names;
   final AutomodAi ai;
 
-  /// On the wire: `{l, b, h, n, ai}`, in that order.
-  Map<String, Object> toJson() => {'l': level.name, 'b': [...block], 'h': [...hold], 'n': names, 'ai': ai.name};
+  /// What becomes of each kind of message ([automodKinds]), where the owner chose otherwise than the level does.
+  final Map<String, AutomodAction> kinds;
+
+  /// On the wire: `{l, b, h, n, ai}`, in that order, then `cat` (each kind set, in [automodKinds]' order) where any is.
+  Map<String, Object> toJson() => {
+        'l': level.name,
+        'b': [...block],
+        'h': [...hold],
+        'n': names,
+        'ai': ai.name,
+        if (automodKinds.any(kinds.containsKey)) 'cat': {for (final k in automodKinds) if (kinds[k] != null) k: kinds[k]!.name},
+      };
 
   /// Rules from the wire; what is missing or not understood is the default's. Words are trimmed, cut to
   /// [automodWordLength] code points, and the first [automodWordsMost] kept.
@@ -60,24 +75,35 @@ class AutomodRules {
           for (final w in v is List ? v : const [])
             if (w is String && _trim(w).isNotEmpty) String.fromCharCodes(_trim(w).runes.take(automodWordLength)),
         ].take(automodWordsMost).toList(growable: false);
-    final l = o['l'], n = o['n'], ai = o['ai'];
+    final l = o['l'], n = o['n'], ai = o['ai'], cat = o['cat'];
+    final kinds = <String, AutomodAction>{
+      if (cat is Map)
+        for (final k in automodKinds)
+          if (cat[k] is String && AutomodAction.values.asNameMap()[cat[k]] != null) k: AutomodAction.values.asNameMap()[cat[k]]!,
+    };
     return AutomodRules(
       level: (l is String ? AutomodLevel.values.asNameMap()[l] : null) ?? defaults.level,
       block: words(o['b']),
       hold: words(o['h']),
       names: n is bool ? n : defaults.names,
       ai: (ai is String ? AutomodAi.values.asNameMap()[ai] : null) ?? defaults.ai,
+      kinds: Map.unmodifiable(kinds),
     );
   }
 
-  AutomodRules copyWith({AutomodLevel? level, List<String>? block, List<String>? hold, bool? names, AutomodAi? ai}) =>
+  AutomodRules copyWith({AutomodLevel? level, List<String>? block, List<String>? hold, bool? names, AutomodAi? ai, Map<String, AutomodAction>? kinds}) =>
       AutomodRules(
         level: level ?? this.level,
         block: block ?? this.block,
         hold: hold ?? this.hold,
         names: names ?? this.names,
         ai: ai ?? this.ai,
+        kinds: kinds ?? this.kinds,
       );
+
+  /// These rules with [kind] set to [action], or back to the level's way where [action] is null.
+  AutomodRules withKind(String kind, AutomodAction? action) =>
+      copyWith(kinds: {for (final k in automodKinds) if (k == kind ? action != null : kinds[k] != null) k: k == kind ? action! : kinds[k]!});
 
   @override
   bool operator ==(Object other) =>
@@ -86,10 +112,11 @@ class AutomodRules {
       _sameList(other.block, block) &&
       _sameList(other.hold, hold) &&
       other.names == names &&
-      other.ai == ai;
+      other.ai == ai &&
+      automodKinds.every((k) => other.kinds[k] == kinds[k]);
 
   @override
-  int get hashCode => Object.hash(level, Object.hashAll(block), Object.hashAll(hold), names, ai);
+  int get hashCode => Object.hash(level, Object.hashAll(block), Object.hashAll(hold), names, ai, Object.hashAll([for (final k in automodKinds) kinds[k]]));
 
   @override
   String toString() => 'AutomodRules(${jsonEncode(toJson())})';
@@ -569,12 +596,19 @@ AutomodVerdict automodCheck(String text, [AutomodRules rules = AutomodRules.defa
     reasons[j + 1] = x;
   }
   final severity = reasons.isEmpty ? 0 : reasons.first.severity;
+  // Each thing found is weighed by its kind's own setting where the owner chose one, else by the level; the message
+  // goes the hardest way any of them does.
   final lv = _lex.levels[rules.level]!;
-  final action = severity >= lv.block
-      ? AutomodAction.block
-      : severity >= lv.hold
-          ? AutomodAction.hold
-          : AutomodAction.allow;
+  var action = AutomodAction.allow;
+  for (final x in reasons) {
+    final a = rules.kinds[x.category] ??
+        (x.severity >= lv.block
+            ? AutomodAction.block
+            : x.severity >= lv.hold
+                ? AutomodAction.hold
+                : AutomodAction.allow);
+    if (a.index > action.index) action = a;
+  }
   return AutomodVerdict(action, severity, List.unmodifiable(reasons));
 }
 
@@ -592,7 +626,7 @@ AutomodNameVerdict automodCheckName(String name, [AutomodRules rules = AutomodRu
   }
 
   for (final t in _lex.terms) {
-    if (t.n == null || t.t.contains('{')) continue;
+    if (t.n == null || t.t.contains('{') || rules.kinds[t.c] == AutomodAction.allow) continue;
     if (hit(t.t, t.n, t.suffixes)) return AutomodNameVerdict(false, t.c, _hidden(t.t.split(' ').join()));
   }
   for (final w in rules.block) {

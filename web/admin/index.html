@@ -95,6 +95,9 @@
   .check { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 4px; font-size: 14px; color: var(--ink); cursor: pointer; }
   .check small { display: block; color: var(--ink-3); font-size: 12px; }
   textarea.short { min-height: 56px; }
+  .sub { margin: 14px 0 6px; font-size: 13px; color: var(--ink-3); }
+  .kinds { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; font-size: 14px; }
+  .kinds select { width: auto; padding: 4px 6px; font-size: 13px; }
   .msg .why { grid-column: 2; color: var(--ink-3); font-size: 12px; }
   .msg .acts { grid-row: 1 / span 3; grid-column: 3; display: flex; gap: 6px; align-self: start; }
   .radio { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 14px; color: var(--ink); cursor: pointer; }
@@ -187,6 +190,8 @@
           <option value="off">Off: nothing looked at</option>
         </select>
         <label class="check"><input id="a-names" type="checkbox"> <span>Hide unfit names<small>A name with a slur or hate in it is shown as “Member” and a few letters of its id.</small></span></label>
+        <p class="sub">By kind: let through, hold or block a kind of message whatever the level does.</p>
+        <div id="a-kinds" class="kinds"></div>
         <label for="a-block">Blocked here too, one a line</label>
         <textarea id="a-block" class="short" placeholder="A word or phrase of your own" maxlength="13000"></textarea>
         <label for="a-hold">Held here too, one a line</label>

@@ -1,5 +1,5 @@
 {
-  "about": "What every Uplink library's automod must answer (automod/README.md). For a message: its action, the worst severity, and the categories found (sorted, each once). For a name: whether it is shown, and if not the category. `rules` is the space's, on the wire ({l, b, h, n, ai}); where it is missing, the default's.",
+  "about": "What every Uplink library's automod must answer (automod/README.md). For a message: its action, the worst severity, and the categories found (sorted, each once). For a name: whether it is shown, and if not the category. `rules` is the space's, on the wire ({l, b, h, n, ai, cat}); where it is missing, the default's. `cat` sets what becomes of a kind of message whatever the level says (Off still lets everything through), and a kind set to allow is not looked for in names.",
   "messages": [
     {
       "text": "hello there",
@@ -629,6 +629,134 @@
       "categories": [
         "hate"
       ]
+    },
+    {
+      "text": "this is fucking great",
+      "rules": {
+        "l": "standard",
+        "cat": {
+          "profanity": "block"
+        }
+      },
+      "action": "block",
+      "severity": 2,
+      "categories": [
+        "profanity"
+      ]
+    },
+    {
+      "text": "this is fucking great",
+      "rules": {
+        "l": "relaxed",
+        "cat": {
+          "profanity": "hold"
+        }
+      },
+      "action": "hold",
+      "severity": 2,
+      "categories": [
+        "profanity"
+      ]
+    },
+    {
+      "text": "you are a stupid bitch",
+      "rules": {
+        "l": "standard",
+        "cat": {
+          "harassment": "allow"
+        }
+      },
+      "action": "allow",
+      "severity": 3,
+      "categories": [
+        "harassment"
+      ]
+    },
+    {
+      "text": "n1gg3r",
+      "rules": {
+        "l": "standard",
+        "cat": {
+          "slur": "hold"
+        }
+      },
+      "action": "hold",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n1gg3r",
+      "rules": {
+        "l": "off",
+        "cat": {
+          "slur": "block"
+        }
+      },
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "fuck you idiot",
+      "rules": {
+        "l": "strict",
+        "cat": {
+          "profanity": "allow"
+        }
+      },
+      "action": "hold",
+      "severity": 2,
+      "categories": [
+        "harassment",
+        "profanity"
+      ]
+    },
+    {
+      "text": "go die in a fire",
+      "rules": {
+        "l": "standard",
+        "cat": {
+          "threat": "block"
+        }
+      },
+      "action": "block",
+      "severity": 3,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "buy now https://a.io https://b.io https://c.io https://d.io",
+      "rules": {
+        "l": "standard",
+        "cat": {
+          "spam": "block"
+        }
+      },
+      "action": "block",
+      "severity": 2,
+      "categories": [
+        "spam"
+      ]
+    },
+    {
+      "text": "mixtape",
+      "rules": {
+        "l": "standard",
+        "b": [
+          "mixtape"
+        ],
+        "cat": {
+          "profanity": "allow"
+        }
+      },
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "custom"
+      ]
     }
   ],
   "names": [
@@ -766,6 +894,31 @@
     {
       "name": "skillthemall",
       "ok": true
+    },
+    {
+      "name": "fuckface",
+      "rules": {
+        "cat": {
+          "profanity": "allow"
+        }
+      },
+      "ok": true
+    },
+    {
+      "name": "fuckface",
+      "rules": {},
+      "ok": false,
+      "category": "profanity"
+    },
+    {
+      "name": "n1gg3r_king",
+      "rules": {
+        "cat": {
+          "profanity": "allow"
+        }
+      },
+      "ok": false,
+      "category": "slur"
     }
   ],
   "signed": {
@@ -802,6 +955,29 @@
         "s": "c9e796a018ddba2325e1ac4527ab554705f742fc8e1a4cd8a6abfb9a2ab74432e33970bc6149165e00c48c4e7e20acb6f4e52e4cdeff1e80630b6b7d005742e7"
       },
       "bytes": "ghost-hangout automod ok|{\"c\":\"space-chat-room-for-vectors\",\"m\":\"0123456789abcdef\",\"e\":1765400000000,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
+    },
+    "kinds": {
+      "packet": {
+        "r": {
+          "l": "relaxed",
+          "b": [],
+          "h": [
+            "pump coin"
+          ],
+          "n": true,
+          "ai": "suggest",
+          "cat": {
+            "threat": "block",
+            "harassment": "allow",
+            "profanity": "hold"
+          }
+        },
+        "v": 4,
+        "by": "bc609618bfe80ad8dfcc8e15df6c07c0",
+        "k": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+        "s": "e357884d0d2647a3e5dc43bc533c21157b10538c1fcb21bdacc2e72cbefe7e54f46c2234604e18cfbeace1253a3e080c4ce3955b7e068cf4789a3a079bc337e6"
+      },
+      "bytes": "ghost-hangout automod|{\"c\":\"space-chat-room-for-vectors\",\"r\":{\"l\":\"relaxed\",\"b\":[],\"h\":[\"pump coin\"],\"n\":true,\"ai\":\"suggest\",\"cat\":{\"threat\":\"block\",\"harassment\":\"allow\",\"profanity\":\"hold\"}},\"v\":4,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
     }
   }
 }

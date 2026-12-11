@@ -88,5 +88,24 @@ void main() {
     expect(ok.signedIn('another-room'), isFalse);
     expect(jsonDecode(jsonEncode(ok.toJson())), approval['packet']);
     expect(AutomodApproval.sign(room, ok.id, ok.edited, keys).toJson(), ok.toJson());
+
+    final kinds = s['kinds'] as Map<String, Object?>;
+    final k = SpaceAutomod.fromJson(kinds['packet'])!;
+    expect(utf8.decode(SpaceAutomod.signedBytes(room, k.rules, k.version, k.by, k.byKey)), kinds['bytes']);
+    expect(k.trustedFor(room, roster), isTrue);
+    expect(k.rules.kinds, {'threat': AutomodAction.block, 'harassment': AutomodAction.allow, 'profanity': AutomodAction.hold});
+    expect(jsonDecode(jsonEncode(k.toJson())), kinds['packet']);
+    expect(SpaceAutomod.sign(room, k.rules, k.version, keys).toJson(), k.toJson());
+  });
+
+  test('a kind set on its own: only the kinds, only the actions; none set is none sent', () {
+    final r = AutomodRules.fromJson({
+      'cat': {'slur': 'hold', 'custom': 'block', 'spam': 'loud'},
+    });
+    expect(r.kinds, {'slur': AutomodAction.hold});
+    expect(AutomodRules.defaults.toJson().containsKey('cat'), isFalse);
+    expect(AutomodRules.fromJson(r.toJson()), r);
+    expect(r.withKind('profanity', AutomodAction.block).withKind('slur', null).kinds, {'profanity': AutomodAction.block});
+    expect(jsonEncode(r.withKind('threat', AutomodAction.block).toJson()), endsWith('"cat":{"slur":"hold","threat":"block"}}'));
   });
 }

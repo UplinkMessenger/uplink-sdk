@@ -7,7 +7,8 @@ import type { ChatEvent, Message } from '../../js/src/chat.ts';
 import { SpaceChat } from '../../js/src/chat.ts';
 import { Keys } from '../../js/src/crypto.ts';
 import { Hub } from '../../js/src/hub.ts';
-import type { AutomodCategory, AutomodLevel, AutomodRules } from '../../js/src/automod.ts';
+import type { AutomodAction, AutomodCategory, AutomodLevel, AutomodRules } from '../../js/src/automod.ts';
+import { AUTOMOD_KINDS } from '../../js/src/automod.ts';
 import { Role, Roster } from '../../js/src/roster.ts';
 import { Space } from '../../js/src/space.ts';
 import { el, storage } from './dom.ts';
@@ -199,6 +200,30 @@ function drawAutomod(): void {
   const names = $<HTMLInputElement>('a-names');
   names.checked = a.names;
   names.disabled = !may;
+  const kinds = $('a-kinds');
+  if (!kinds.childElementCount) {
+    for (const k of AUTOMOD_KINDS) {
+      const pick = el('select', { id: `a-kind-${k}`, ariaLabel: CATEGORY[k] }) as HTMLSelectElement;
+      for (const [value, label] of [['', 'As the level says'], ['allow', 'Let through'], ['hold', 'Held'], ['block', 'Blocked']]) {
+        pick.append(el('option', { value, textContent: label }));
+      }
+      pick.addEventListener('change', () => {
+        const to = pick.value as AutomodAction | '';
+        setAutomod((r) => {
+          const next = { ...r.kinds };
+          if (to) next[k] = to;
+          else delete next[k];
+          return { ...r, kinds: next };
+        }, `Saved: ${CATEGORY[k].toLowerCase()} ${to ? { allow: 'let through', hold: 'held', block: 'blocked' }[to] : 'as the level says'}.`);
+      });
+      kinds.append(el('label', { htmlFor: pick.id, textContent: CATEGORY[k] }), pick);
+    }
+  }
+  for (const k of AUTOMOD_KINDS) {
+    const pick = $<HTMLSelectElement>(`a-kind-${k}`);
+    pick.value = a.kinds?.[k] ?? '';
+    pick.disabled = !may || a.level === 'off';
+  }
   for (const [id, words] of [['a-block', a.block], ['a-hold', a.hold]] as const) {
     const box = $<HTMLTextAreaElement>(id);
     box.disabled = !may;

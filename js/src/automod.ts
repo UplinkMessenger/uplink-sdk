@@ -29,7 +29,12 @@ export interface AutomodRules {
   /** Whether names are looked at too: one that isn't fit is shown as "Member" and a few letters of the id. */
   names: boolean;
   ai: AutomodAi;
+  /** What becomes of each kind of message, where the owner chose otherwise than the level does; [AUTOMOD_KINDS] only. */
+  kinds?: Partial<Record<AutomodCategory, AutomodAction>>;
 }
+
+/** The kinds an owner may set one by one; a space's own words are set by its own lists. */
+export const AUTOMOD_KINDS: readonly AutomodCategory[] = ['slur', 'hate', 'threat', 'selfharm', 'harassment', 'sexual', 'profanity', 'spam'];
 
 /** One thing found. `match` is the word found with its middle letters hidden, or the phrase as written. */
 export interface AutomodReason {
@@ -62,10 +67,18 @@ export const AUTOMOD_WORD_LENGTH = 64;
 
 const LEVELS: AutomodLevel[] = ['off', 'relaxed', 'standard', 'strict'];
 const AIS: AutomodAi[] = ['off', 'suggest', 'act'];
+const ACTIONS: AutomodAction[] = ['allow', 'hold', 'block'];
 
-/** `rules` on the wire: `{l, b, h, n, ai}`. */
-export function automodRulesJson(rules: AutomodRules): { l: string; b: string[]; h: string[]; n: boolean; ai: string } {
-  return { l: rules.level, b: [...rules.block], h: [...rules.hold], n: rules.names, ai: rules.ai };
+/** `rules` on the wire: `{l, b, h, n, ai}`, then `cat` (each kind set, in [AUTOMOD_KINDS]' order) where any is set. */
+export function automodRulesJson(rules: AutomodRules): { l: string; b: string[]; h: string[]; n: boolean; ai: string; cat?: Record<string, string> } {
+  const j: { l: string; b: string[]; h: string[]; n: boolean; ai: string; cat?: Record<string, string> } = { l: rules.level, b: [...rules.block], h: [...rules.hold], n: rules.names, ai: rules.ai };
+  const cat: Record<string, string> = {};
+  for (const k of AUTOMOD_KINDS) {
+    const a = rules.kinds?.[k];
+    if (a && ACTIONS.includes(a)) cat[k] = a;
+  }
+  if (Object.keys(cat).length > 0) j.cat = cat;
+  return j;
 }
 
 /** Rules from the wire; what is missing or not understood is the default's. */
@@ -76,12 +89,18 @@ export function automodRulesOf(j: unknown): AutomodRules {
       .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
       .map((w) => [...w.trim()].slice(0, AUTOMOD_WORD_LENGTH).join(''))
       .slice(0, AUTOMOD_WORDS_MOST);
+  const cat = (o.cat && typeof o.cat === 'object' && !Array.isArray(o.cat) ? o.cat : {}) as Record<string, unknown>;
+  const kinds: Partial<Record<AutomodCategory, AutomodAction>> = {};
+  for (const k of AUTOMOD_KINDS) {
+    if (Object.hasOwn(cat, k) && ACTIONS.includes(cat[k] as AutomodAction)) kinds[k] = cat[k] as AutomodAction;
+  }
   return {
     level: LEVELS.includes(o.l as AutomodLevel) ? (o.l as AutomodLevel) : AUTOMOD_DEFAULT.level,
     block: words(o.b),
     hold: words(o.h),
     names: typeof o.n === 'boolean' ? o.n : AUTOMOD_DEFAULT.names,
     ai: AIS.includes(o.ai as AutomodAi) ? (o.ai as AutomodAi) : AUTOMOD_DEFAULT.ai,
+    ...(Object.keys(kinds).length > 0 ? { kinds } : {}),
   };
 }
 
@@ -339,8 +358,14 @@ export function automodCheck(text: string, rules: AutomodRules = AUTOMOD_DEFAULT
   }
   reasons.sort((a, b) => b.severity - a.severity);
   const severity = reasons[0]?.severity ?? 0;
+  // Each thing found is weighed by its kind's own setting where the owner chose one, else by the level; the
+  // message goes the hardest way any of them does.
   const lv = LEXICON.levels[rules.level];
-  const action: AutomodAction = severity >= lv.block ? 'block' : severity >= lv.hold ? 'hold' : 'allow';
+  let action: AutomodAction = 'allow';
+  for (const x of reasons) {
+    const a = rules.kinds?.[x.category] ?? (x.severity >= lv.block ? 'block' : x.severity >= lv.hold ? 'hold' : 'allow');
+    if (ACTIONS.indexOf(a) > ACTIONS.indexOf(action)) action = a;
+  }
   return { action, severity, reasons };
 }
 
@@ -357,7 +382,7 @@ export function automodCheckName(name: string, rules: AutomodRules = AUTOMOD_DEF
     return r.tokens.some((tok) => isWord(tok, flat, sx)) || isWord(whole, flat, sx);
   };
   for (const t of TERMS) {
-    if (!t.n || t.t.includes('{')) continue;
+    if (!t.n || t.t.includes('{') || rules.kinds?.[t.c as AutomodCategory] === 'allow') continue;
     if (hit(t.t, t.n, suffixesOf(t))) return { ok: false, category: t.c as AutomodCategory, match: hidden(t.t.split(' ').join('')) };
   }
   for (const w of rules.block) {

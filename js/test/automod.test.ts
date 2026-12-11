@@ -53,6 +53,19 @@ test('the signed rules and approval, byte for byte', () => {
   assert.equal(new TextDecoder().decode(AutomodApproval.signedBytes(s.room, ok.id, ok.edited, ok.by, ok.byKey)), s.approval.bytes);
   assert.ok(ok.signedIn(s.room) && !ok.signedIn('another-room'));
   assert.deepEqual(ok.toJson(), s.approval.packet);
+  const k = SpaceAutomod.fromJson(s.kinds.packet)!;
+  assert.equal(new TextDecoder().decode(SpaceAutomod.signedBytes(s.room, k.rules, k.version, k.by, k.byKey)), s.kinds.bytes);
+  assert.ok(k.trustedFor(s.room, roster));
+  assert.deepEqual(k.rules.kinds, { threat: 'block', harassment: 'allow', profanity: 'hold' });
+  assert.deepEqual(k.toJson(), s.kinds.packet);
+});
+
+test('a kind set on its own: only the kinds, only the actions; none set is none sent', () => {
+  const r = automodRulesOf({ cat: { slur: 'hold', custom: 'block', spam: 'loud', toString: 'block' } });
+  assert.deepEqual(r.kinds, { slur: 'hold' });
+  assert.equal('cat' in automodRulesJson(AUTOMOD_DEFAULT), false);
+  assert.equal('cat' in automodRulesJson({ ...AUTOMOD_DEFAULT, kinds: {} }), false);
+  assert.deepEqual(automodRulesOf(automodRulesJson(r)), r);
 });
 
 test('every copy of the lexicon is the lexicon', () => {

@@ -25,6 +25,10 @@ Each finding has a severity from 1 to 4. A space's level says what is held and w
 
 The space's owner, and whoever may manage messages, are never held or blocked, and their messages are never looked at.
 
+**By kind.** An owner may also set any of the kinds `slur`, `hate`, `threat`, `selfharm`, `harassment`, `sexual`,
+`profanity` and `spam` to `allow`, `hold` or `block`, whatever the level does with it: a family circle blocks swearing,
+a debate club lets insults through. A kind not set goes as the level says. `off` is still off.
+
 ## Reading a text
 
 1. **Characters**, one code point at a time:
@@ -74,7 +78,10 @@ fit `nigger`).
   of its own is read as a text is: one word matches as a word; several, as a phrase of exactly those words.
 - **Aimed at someone**: where the text holds a mention or one of the `you` words, each `harassment` finding below 3 weighs
   one more (never more than 3; one of 4 stays 4).
-- The severity is the worst finding's; the level says what becomes of it.
+- The severity is the worst finding's. What becomes of the text is the hardest of what becomes of each finding: its
+  kind's own setting where the owner set one, else the level's, by that finding's severity (block beats hold beats
+  allow).
+- In names, a kind set to `allow` is not looked for.
 
 ## Names
 
@@ -93,9 +100,10 @@ and the first four letters of the person's id.
 The rules and the approvals are signed and kept beside the roster, as a space's description is; an older build passes
 over them.
 
-- **Rules**: `{t: "automod", a: {r: {l, b, h, n, ai}, v, by, k, s}}`, kept. `l` the level, `b` and `h` the space's own
+- **Rules**: `{t: "automod", a: {r: {l, b, h, n, ai, cat}, v, by, k, s}}`, kept. `l` the level, `b` and `h` the space's own
   blocked and held words (200 at most, 64 characters each), `n` whether names are looked at, `ai` what a local model
-  reviewing held messages may do (`off`, `suggest`, `act`). Signed over `ghost-hangout automod|` and the JSON
+  reviewing held messages may do (`off`, `suggest`, `act`), `cat` each kind set (`{"threat": "block"}`): written only
+  where one is, after `ai`, its kinds in the order above; a reader keeps only those kinds and actions. Signed over `ghost-hangout automod|` and the JSON
   `{c: <the chat room>, r, v, by, k}`, in that order, by the owner or an admin; `r` as a reader reads it back (words
   trimmed as JavaScript's `trim` does, cut to 64 code points, the first 200 kept), so sign it so. The newest version
   wins; at the same version, the signature that sorts last. Rules signed rightly by someone the roster doesn't yet

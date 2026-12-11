@@ -14,7 +14,7 @@
 //! - [AutomodApproval]: a moderator letting one held message through, signed, so anyone catching a newcomer up can pass
 //!   it on (the hub keeps only a room's newest packets).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -56,8 +56,9 @@ impl AutomodLevel {
     }
 }
 
-/// What becomes of a message: shown, held for a moderator, or not shown at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What becomes of a message: shown, held for a moderator, or not shown at all. Ordered by how hard: block beats hold
+/// beats allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AutomodAction {
     Allow,
     Hold,
@@ -65,12 +66,22 @@ pub enum AutomodAction {
 }
 
 impl AutomodAction {
+    pub const ALL: [AutomodAction; 3] = [
+        AutomodAction::Allow,
+        AutomodAction::Hold,
+        AutomodAction::Block,
+    ];
+
     pub fn wire(self) -> &'static str {
         match self {
             AutomodAction::Allow => "allow",
             AutomodAction::Hold => "hold",
             AutomodAction::Block => "block",
         }
+    }
+
+    pub fn named(s: &str) -> Option<AutomodAction> {
+        AutomodAction::ALL.into_iter().find(|a| a.wire() == s)
     }
 }
 
@@ -103,6 +114,19 @@ impl AutomodAi {
 pub const WORDS_MOST: usize = 200;
 pub const WORD_LENGTH: usize = 64;
 
+/// The kinds an owner may set one by one ([AutomodRules::kinds]), in their order on the wire; a space's own words are
+/// set by its own lists.
+pub const KINDS: [&str; 8] = [
+    "slur",
+    "hate",
+    "threat",
+    "selfharm",
+    "harassment",
+    "sexual",
+    "profanity",
+    "spam",
+];
+
 /// A space's automod as its owner or an admin set it. On unless an owner says otherwise ([AutomodRules::default]):
 /// the standard level, names looked at, a local model only suggesting.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +139,8 @@ pub struct AutomodRules {
     /// Whether names are looked at too: one that isn't fit is shown as "Member" and a few letters of the id.
     pub names: bool,
     pub ai: AutomodAi,
+    /// What becomes of each kind of message ([KINDS]) where the owner chose otherwise than the level does.
+    pub kinds: BTreeMap<String, AutomodAction>,
 }
 
 impl AutomodRules {
@@ -125,21 +151,45 @@ impl AutomodRules {
         hold: Vec::new(),
         names: true,
         ai: AutomodAi::Suggest,
+        kinds: BTreeMap::new(),
     };
 
-    /// On the wire: `{l, b, h, n, ai}`, in that order.
+    /// On the wire: `{l, b, h, n, ai}`, in that order, then `cat` (each kind set, in [KINDS]' order) where any is.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut j = json!({
             "l": self.level.wire(),
             "b": self.block,
             "h": self.hold,
             "n": self.names,
             "ai": self.ai.wire(),
-        })
+        });
+        let cat: Map<String, Value> = KINDS
+            .iter()
+            .filter_map(|k| self.kinds.get(*k).map(|a| (k.to_string(), a.wire().into())))
+            .collect();
+        if !cat.is_empty() {
+            j["cat"] = Value::Object(cat);
+        }
+        j
+    }
+
+    /// These rules with `kind` ([KINDS]) set to `action`, or back to the level's way where `action` is `None`.
+    pub fn with_kind(mut self, kind: &str, action: Option<AutomodAction>) -> AutomodRules {
+        match action {
+            Some(a) if KINDS.contains(&kind) => {
+                self.kinds.insert(kind.into(), a);
+            }
+            Some(_) => {}
+            None => {
+                self.kinds.remove(kind);
+            }
+        }
+        self
     }
 
     /// From the wire; what is missing or not understood is the default's. The space's own words are trimmed, empty
-    /// ones left out, each cut to [WORD_LENGTH] characters, and only the first [WORDS_MOST] kept.
+    /// ones left out, each cut to [WORD_LENGTH] characters, and only the first [WORDS_MOST] kept. Of `cat`, only the
+    /// kinds in [KINDS] set to an action are kept.
     pub fn from_json(j: &Value) -> AutomodRules {
         let empty = Map::new();
         let o = j.as_object().unwrap_or(&empty);
@@ -172,6 +222,19 @@ impl AutomodRules {
                 .and_then(Value::as_str)
                 .and_then(AutomodAi::named)
                 .unwrap_or(AutomodRules::DEFAULT.ai),
+            kinds: o
+                .get("cat")
+                .and_then(Value::as_object)
+                .map(|cat| {
+                    KINDS
+                        .iter()
+                        .filter_map(|k| {
+                            let a = cat.get(*k)?.as_str().and_then(AutomodAction::named)?;
+                            Some((k.to_string(), a))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }
@@ -723,15 +786,25 @@ pub fn check(text: &str, rules: &AutomodRules) -> Verdict {
     // Stable: findings of the same weight stay in the order found.
     reasons.sort_by(|a, b| b.severity.cmp(&a.severity));
     let severity = reasons.first().map_or(0, |r| r.severity);
+    // Each thing found is weighed by its kind's own setting where the owner chose one, else by the level; the message
+    // goes the hardest way any of them does.
     let cut = &lex.levels[rules.level.wire()];
-    let s = severity as i64;
-    let action = if s >= cut.block {
-        AutomodAction::Block
-    } else if s >= cut.hold {
-        AutomodAction::Hold
-    } else {
-        AutomodAction::Allow
-    };
+    let action = reasons
+        .iter()
+        .map(|x| {
+            rules.kinds.get(&x.category).copied().unwrap_or_else(|| {
+                let s = x.severity as i64;
+                if s >= cut.block {
+                    AutomodAction::Block
+                } else if s >= cut.hold {
+                    AutomodAction::Hold
+                } else {
+                    AutomodAction::Allow
+                }
+            })
+        })
+        .max()
+        .unwrap_or(AutomodAction::Allow);
     Verdict {
         action,
         severity,
@@ -766,7 +839,7 @@ pub fn check_name(name: &str, rules: &AutomodRules) -> NameVerdict {
         let Some(how) = t.n.as_deref().filter(|n| !n.is_empty()) else {
             continue;
         };
-        if t.t.contains('{') {
+        if t.t.contains('{') || rules.kinds.get(&t.c) == Some(&AutomodAction::Allow) {
             continue;
         }
         if hit(&t.t, how, &t.suffixes) {
@@ -1075,6 +1148,7 @@ mod tests {
                 hold: vec!["c".into()],
                 names: false,
                 ai: AutomodAi::Act,
+                kinds: BTreeMap::new(),
             }
         );
         assert_eq!(AutomodRules::from_json(&r.to_json()), r);
@@ -1152,6 +1226,64 @@ mod tests {
         assert!(ok.signed_in(room) && !ok.signed_in("another-room"));
         assert_eq!(ok.to_json(), s["approval"]["packet"]);
         assert!(ok.counts_for("0123456789abcdef0123456789abcdef", &roster));
+
+        let k = SpaceAutomod::from_json(&s["kinds"]["packet"]).unwrap();
+        let bytes = SpaceAutomod::signed_bytes(room, &k.rules, k.version, &k.by, &k.by_key);
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            s["kinds"]["bytes"].as_str().unwrap()
+        );
+        assert!(k.trusted_for(room, &roster));
+        let want: BTreeMap<String, AutomodAction> = [
+            ("threat", AutomodAction::Block),
+            ("harassment", AutomodAction::Allow),
+            ("profanity", AutomodAction::Hold),
+        ]
+        .into_iter()
+        .map(|(k, a)| (k.to_string(), a))
+        .collect();
+        assert_eq!(k.rules.kinds, want);
+        assert_eq!(k.to_json(), s["kinds"]["packet"]);
+        assert_eq!(
+            SpaceAutomod::sign(room, k.rules.clone(), k.version, &keys).to_json(),
+            k.to_json()
+        );
+    }
+
+    #[test]
+    fn a_kind_set_on_its_own_only_the_kinds_only_the_actions_none_set_is_none_sent() {
+        let r = AutomodRules::from_json(
+            &json!({"cat": {"slur": "hold", "custom": "block", "spam": "loud", "toString": "block", "hate": 1}}),
+        );
+        assert_eq!(
+            r.kinds,
+            BTreeMap::from([("slur".to_string(), AutomodAction::Hold)])
+        );
+        assert_eq!(
+            AutomodRules::from_json(&json!({"cat": ["slur"]})),
+            AutomodRules::default()
+        );
+        assert!(AutomodRules::default().to_json().get("cat").is_none());
+        let custom = AutomodRules {
+            kinds: BTreeMap::from([("custom".to_string(), AutomodAction::Block)]),
+            ..AutomodRules::default()
+        };
+        assert!(custom.to_json().get("cat").is_none());
+        assert_eq!(AutomodRules::from_json(&r.to_json()), r);
+        assert_eq!(
+            r.clone()
+                .with_kind("profanity", Some(AutomodAction::Block))
+                .with_kind("slur", None)
+                .with_kind("custom", Some(AutomodAction::Block))
+                .kinds,
+            BTreeMap::from([("profanity".to_string(), AutomodAction::Block)])
+        );
+        assert!(r
+            .clone()
+            .with_kind("threat", Some(AutomodAction::Block))
+            .to_json()
+            .to_string()
+            .ends_with(r#""cat":{"slur":"hold","threat":"block"}}"#));
     }
 
     #[test]

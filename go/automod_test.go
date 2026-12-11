@@ -129,6 +129,71 @@ func TestVectorAutomodSigned(t *testing.T) {
 	if !ok.CountsFor("someone", roster) {
 		t.Error("the owner's approval doesn't count")
 	}
+
+	kinds := s.Get("kinds").(Obj)
+	k2 := SpaceAutomodFromJSON(kinds.Get("packet"))
+	if k2 == nil {
+		t.Fatal("rules with kinds not read")
+	}
+	if want, _ := kinds.Str("bytes"); string(k2.SignedBytes(room)) != want {
+		t.Errorf("kinds' signed bytes:\n got %s\nwant %s", k2.SignedBytes(room), want)
+	}
+	if !k2.TrustedFor(room, roster) {
+		t.Error("rules with kinds not trusted in their room")
+	}
+	wantKinds := map[AutomodCategory]AutomodAction{AutomodThreat: AutomodBlock, AutomodHarassment: AutomodAllow,
+		AutomodProfanity: AutomodHold}
+	if !reflect.DeepEqual(k2.Rules.Kinds, wantKinds) {
+		t.Errorf("kinds read %v", k2.Rules.Kinds)
+	}
+	if got, want := string(JSON(k2.JSON())), string(JSON(kinds.Get("packet"))); got != want {
+		t.Errorf("rules with kinds written back:\n got %s\nwant %s", got, want)
+	}
+	if again := SignSpaceAutomod(room, k2.Rules, k2.Version, keys); again.Sig != k2.Sig {
+		t.Errorf("RFC 6979: the rules with kinds signed again differ: %s", again.Sig)
+	}
+}
+
+func TestAutomodAKindSetOnItsOwn(t *testing.T) {
+	// Only the kinds, only the actions.
+	r := AutomodRulesFromJSON(Obj{{"cat", Obj{{"slur", "hold"}, {"custom", "block"}, {"spam", "loud"},
+		{"toString", "block"}, {"hate", int64(1)}}}})
+	if want := map[AutomodCategory]AutomodAction{AutomodSlur: AutomodHold}; !reflect.DeepEqual(r.Kinds, want) {
+		t.Errorf("kinds read %v", r.Kinds)
+	}
+	if m := AutomodRulesFromJSON(map[string]any{"cat": map[string]any{"threat": "block", "nope": "hold"}}).Kinds; !reflect.DeepEqual(m, map[AutomodCategory]AutomodAction{AutomodThreat: AutomodBlock}) {
+		t.Errorf("kinds read from a map %v", m)
+	}
+	if got := AutomodRulesFromJSON(Obj{{"cat", []any{"slur"}}}); !reflect.DeepEqual(got, AutomodDefault()) {
+		t.Errorf("cat not an object: %+v", got)
+	}
+	// None set is none sent.
+	def := AutomodDefault()
+	if def.JSON().Has("cat") {
+		t.Error("cat sent with no kinds set")
+	}
+	def.Kinds = map[AutomodCategory]AutomodAction{AutomodCustom: AutomodBlock, AutomodSpam: "loud"}
+	if def.JSON().Has("cat") {
+		t.Error("cat sent with no kind rightly set")
+	}
+	// Round trip, in the kinds' order, and set one by one.
+	if back := AutomodRulesFromJSON(r.JSON()); !reflect.DeepEqual(back, r) {
+		t.Errorf("round trip %+v", back)
+	}
+	if got := r.WithKind(AutomodProfanity, AutomodBlock).WithKind(AutomodSlur, "").Kinds; !reflect.DeepEqual(got,
+		map[AutomodCategory]AutomodAction{AutomodProfanity: AutomodBlock}) {
+		t.Errorf("WithKind %v", got)
+	}
+	if r.Kinds[AutomodProfanity] != "" || r.WithKind(AutomodCustom, AutomodBlock).Kinds[AutomodCustom] != "" {
+		t.Errorf("WithKind changed what it was given, or set a kind that isn't one: %v", r.Kinds)
+	}
+	if got := string(JSON(r.WithKind(AutomodThreat, AutomodBlock).JSON())); !strings.HasSuffix(got,
+		`"cat":{"slur":"hold","threat":"block"}}`) {
+		t.Errorf("written %s", got)
+	}
+	if r.WithKind(AutomodSlur, "").Kinds != nil {
+		t.Error("no kind set is not nil")
+	}
 }
 
 func TestAutomodRulesOnTheWire(t *testing.T) {
