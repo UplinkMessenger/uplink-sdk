@@ -72,8 +72,8 @@ fit `nigger`).
   that many times, spam, 2.
 - The space's own words: each of its `hold` words found counts as `custom`, 3; each `block` word, `custom`, 4. A word
   of its own is read as a text is: one word matches as a word; several, as a phrase of exactly those words.
-- **Aimed at someone**: where the text holds a mention or one of the `you` words, each `harassment` finding weighs one
-  more, up to 3.
+- **Aimed at someone**: where the text holds a mention or one of the `you` words, each `harassment` finding below 3 weighs
+  one more (never more than 3; one of 4 stays 4).
 - The severity is the worst finding's; the level says what becomes of it.
 
 ## Names
@@ -96,7 +96,8 @@ over them.
 - **Rules**: `{t: "automod", a: {r: {l, b, h, n, ai}, v, by, k, s}}`, kept. `l` the level, `b` and `h` the space's own
   blocked and held words (200 at most, 64 characters each), `n` whether names are looked at, `ai` what a local model
   reviewing held messages may do (`off`, `suggest`, `act`). Signed over `ghost-hangout automod|` and the JSON
-  `{c: <the chat room>, r, v, by, k}`, in that order, by the owner or an admin. The newest version wins; at the same
+  `{c: <the chat room>, r, v, by, k}`, in that order, by the owner or an admin; `r` as a reader reads it back (words
+  trimmed as JavaScript's `trim` does, cut to 64 code points, the first 200 kept), so sign it so. The newest version wins; at the same
   version, the signature that sorts last.
 - **Letting a message through**: `{t: "amok", a: {m, e, by, k, s}}`, kept: message `m` as it stood when edited at `e`
   (0: never edited). Signed over `ghost-hangout automod ok|` and `{c, m, e, by, k}`. It counts where its signer is the

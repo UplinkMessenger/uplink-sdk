@@ -280,6 +280,8 @@ export class SpaceChat {
     if (verdict) {
       msg.automod = verdict;
       this.#held.set(msg.id, { message: msg, verdict });
+      // The newest kept, as many as the chat keeps.
+      while (this.#held.size > KEEP) this.#held.delete(this.#held.keys().next().value!);
       this.#events.emit({ type: 'held', message: msg, verdict });
       return true;
     }
@@ -312,6 +314,18 @@ export class SpaceChat {
     while (this.#approvals.size > KEEP) this.#approvals.delete(this.#approvals.keys().next().value!);
     const h = this.#held.get(a.id);
     if (h && this.#verdict(h.message) === null) this.#release(a.id, a.by);
+    // This install's own, held as it went: no longer marked.
+    const own = this.#byId.get(a.id);
+    if (own && own.from === this.#me) delete own.automod;
+  }
+
+  /** What is held, looked at again: a new roster may make its writer, or whoever let it through, a moderator. */
+  #lookAgain(by: string): void {
+    for (const [id, h] of [...this.#held]) {
+      const v = this.#verdict(h.message);
+      if (v === null) this.#release(id, by);
+      else h.verdict = h.message.automod = v;
+    }
   }
 
   #takeAutomod(a: SpaceAutomod): void {
@@ -443,7 +457,7 @@ export class SpaceChat {
 
   /** Takes a message away: one's own, or anyone's below one with the right to manage messages. */
   delete(id: string): void {
-    const m = this.#byId.get(id);
+    const m = this.#byId.get(id) ?? this.#held.get(id)?.message;
     const r = this.#roster;
     if (m && !(m.from === this.#me || r.isOwner(this.#me) || (r.can(this.#me, 'manageMessages') && r.outranks(this.#me, m.from))))
       throw new Error("not allowed: you can't delete that message");
@@ -542,6 +556,7 @@ export class SpaceChat {
   #takeRoster(r: Roster): void {
     this.#roster = r;
     this.#events.emit({ type: 'roster', roster: r.clone() });
+    if (this.#held.size) this.#lookAgain(r.by ?? "");
   }
 
   /** Whether this install answers `asker`'s catching up: the lowest name of those here besides them. */

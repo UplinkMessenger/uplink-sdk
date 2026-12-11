@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'automod.dart';
+import 'automod_signed.dart';
 import 'crypto.dart';
 import 'embed.dart';
 import 'hub.dart';
@@ -52,8 +54,8 @@ class Message {
   /// Its writer's name on the hub, as the hub said it.
   final String from;
 
-  /// The name its writer wrote under.
-  final String name;
+  /// The name its writer wrote under; where the automod finds it unfit, a stand-in ([automodStandIn]).
+  String name;
 
   /// The words.
   String text;
@@ -75,6 +77,10 @@ class Message {
 
   /// Everything it said, for what this library doesn't read yet (files, stickers, polls…).
   Map<String, Object?> raw;
+
+  /// Where the automod held or blocked it ([SpaceChat.held]): why. On this install's own message, held: the others see
+  /// it only once a moderator lets it through.
+  AutomodVerdict? automod;
 
   /// The message as said in the room: who wrote it is not in it, since the hub says who sent it.
   Map<String, Object?> toJson() => {
@@ -120,6 +126,22 @@ class Message {
 
   @override
   String toString() => 'Message($name: $text)';
+}
+
+/// What the automod reads of a message: its words, and its cards' titles and lines.
+String automodText(Message m) => [
+      m.text,
+      for (final e in m.embeds) ...[e.title, e.description, e.footer, for (final f in e.fields) '${f.name} ${f.value}'],
+    ].join('\n');
+
+/// A message the automod held or blocked, and why: for a moderator to let through ([SpaceChat.approve]) or take away.
+class HeldMessage {
+  HeldMessage._(this.message, this._verdict);
+  final Message message;
+  AutomodVerdict _verdict;
+
+  /// Why, under the rules held now.
+  AutomodVerdict get verdict => _verdict;
 }
 
 /// Someone in the space's chat.
@@ -179,6 +201,27 @@ final class RosterEvent extends ChatEvent {
   final Roster roster;
 }
 
+/// The automod held or blocked a message ([SpaceChat.held]); a moderator may let it through.
+final class HeldEvent extends ChatEvent {
+  const HeldEvent(this.message, this.verdict);
+  final Message message;
+  final AutomodVerdict verdict;
+}
+
+/// A held message was let through: a [MessageEvent] follows. [by] is the moderator who let it through, the signer of
+/// rules that let it through, or its writer, who edited it into one that is fine.
+final class ReleasedEvent extends ChatEvent {
+  const ReleasedEvent(this.id, this.by);
+  final String id;
+  final String by;
+}
+
+/// The space's automod rules changed.
+final class AutomodEvent extends ChatEvent {
+  const AutomodEvent(this.rules);
+  final AutomodRules rules;
+}
+
 /// This install was put out of the space.
 final class RemovedEvent extends ChatEvent {
   const RemovedEvent({required this.banned});
@@ -191,6 +234,17 @@ final class ChatClosed extends ChatEvent {
 
   /// As [HubClosed.code] said it.
   final int? code;
+}
+
+/// What the automod would block, not sent: `blocked by the automod: <category>`.
+class AutomodBlocked implements Exception {
+  const AutomodBlocked(this.verdict);
+  final AutomodVerdict verdict;
+
+  /// What the worst found is: `slur`, `hate`…
+  String get category => verdict.reasons.first.category;
+  @override
+  String toString() => 'blocked by the automod: $category';
 }
 
 /// Something this install's roles don't allow.
@@ -225,6 +279,15 @@ class SpaceChat {
   final _messages = <Message>[];
   final _byId = <String, Message>{};
   final _present = <String, Person>{};
+
+  /// The space's automod rules as signed; null: none yet, so the default's.
+  SpaceAutomod? _automod;
+
+  /// Messages the automod held or blocked, by id, until a moderator lets them through or takes them away.
+  final _held = <String, HeldMessage>{};
+
+  /// Approvals heard, by message id: a message may come after its approval, and newcomers are handed them.
+  final _approvals = <String, AutomodApproval>{};
   final _events = StreamController<ChatEvent>.broadcast(sync: true);
   late final StreamSubscription<HubEvent> _sub;
 
@@ -263,6 +326,101 @@ class SpaceChat {
 
   /// The roster believed now.
   Roster get roster => _roster.clone();
+
+  // --- the automod (automod/README.md) ----------------------------------------------------------------------------
+
+  /// The space's automod rules: as its owner or an admin set them, else the default (on, standard).
+  AutomodRules get automod => _automod?.rules ?? AutomodRules.defaults;
+
+  /// The messages the automod held or blocked, oldest first, with why: for a moderator to let through or take away.
+  List<HeldMessage> get held =>
+      List.unmodifiable(_held.values.toList()..sort((a, b) => _order(a.message, b.message)));
+
+  /// Whether this install may review what the automod holds: the owner, and whoever may manage messages.
+  bool get mayReview => _exempt(_me);
+
+  /// Sets the space's automod rules for everyone in it, signed. Only the owner and admins can.
+  void setAutomod(AutomodRules rules) {
+    if (!_roster.canManage(_me)) throw const NotAllowed('only the owner and admins set the automod');
+    final next = SpaceAutomod.sign(room, rules, (_automod?.version ?? 0) + 1, hub.keys);
+    _say({'t': 'automod', 'a': next.toJson()}, keep: true);
+    _takeAutomod(next);
+  }
+
+  /// Lets a held or blocked message through, for everyone: the owner, or one who manages messages above its writer.
+  void approve(String id) {
+    final h = _held[id];
+    if (h == null) throw ArgumentError('no such held message');
+    final a = AutomodApproval.sign(room, id, h.message.edited ?? 0, hub.keys);
+    if (!a.countsFor(h.message.from, _roster)) throw const NotAllowed("you can't let their messages through");
+    _say({'t': 'amok', 'a': a.toJson()}, keep: true);
+    _takeApproval(a);
+  }
+
+  /// Whose messages the automod doesn't look at: the owner's, and those of whoever may manage messages.
+  bool _exempt(String id) => _roster.isOwner(id) || _roster.can(id, Perm.manageMessages);
+
+  /// [name] as others are shown it: a stand-in where the automod finds it unfit.
+  String _shownName(String id, String name) =>
+      id == _me || _exempt(id) || automodCheckName(name, automod).ok ? name : automodStandIn(id);
+
+  /// A message heard (or handed on): shown, or held for review. Answers whether it was new.
+  bool _consider(Message msg) {
+    if (_byId.containsKey(msg.id) || _held.containsKey(msg.id)) return false;
+    msg.name = _shownName(msg.from, msg.name);
+    final verdict = _verdict(msg);
+    if (verdict != null) {
+      msg.automod = verdict;
+      _held[msg.id] = HeldMessage._(msg, verdict);
+      _emit(HeldEvent(msg, verdict));
+      return true;
+    }
+    if (_add(msg)) _emit(MessageEvent(msg));
+    return true;
+  }
+
+  /// Why [msg] is held or blocked; null where it is shown (its writer's own, a moderator's, let through, or fine).
+  AutomodVerdict? _verdict(Message msg) {
+    if (msg.from == _me || _exempt(msg.from)) return null;
+    final a = _approvals[msg.id];
+    if (a != null && a.edited >= (msg.edited ?? 0) && a.countsFor(msg.from, _roster)) return null;
+    final v = automodCheck(automodText(msg), automod);
+    return v.action == AutomodAction.allow ? null : v;
+  }
+
+  void _release(String id, String by) {
+    final h = _held.remove(id);
+    if (h == null) return;
+    h.message.automod = null;
+    _emit(ReleasedEvent(id, by));
+    if (_add(h.message)) _emit(MessageEvent(h.message));
+  }
+
+  void _takeApproval(AutomodApproval a) {
+    final had = _approvals[a.id];
+    if (had != null && had.edited >= a.edited) return;
+    _approvals[a.id] = a;
+    while (_approvals.length > keepMessages) {
+      _approvals.remove(_approvals.keys.first);
+    }
+    final h = _held[a.id];
+    if (h != null && _verdict(h.message) == null) _release(a.id, a.by);
+  }
+
+  void _takeAutomod(SpaceAutomod a) {
+    _automod = a;
+    _emit(AutomodEvent(a.rules));
+    // What the new rules let through is shown now.
+    for (final MapEntry(key: id, value: h) in _held.entries.toList()) {
+      final v = _verdict(h.message);
+      if (v == null) {
+        _release(id, a.by);
+      } else {
+        h._verdict = v;
+        h.message.automod = v;
+      }
+    }
+  }
 
   String get _me => hub.id;
 
@@ -322,7 +480,14 @@ class SpaceChat {
 
   void _askSync() {
     try {
-      _say({'t': 'sync?', 'since': _messages.isEmpty ? 0 : _messages.last.at, 'v': _roster.version, 'av': 0, 'pv': 0});
+      _say({
+        't': 'sync?',
+        'since': _messages.isEmpty ? 0 : _messages.last.at,
+        'v': _roster.version,
+        'av': 0,
+        'pv': 0,
+        'amv': _automod?.version ?? 0,
+      });
     } on HubException {
       // closed
     }
@@ -344,6 +509,10 @@ class SpaceChat {
     if (!_roster.can(_me, Perm.toWrite(inThread: thread != null))) {
       throw NotAllowed(_roster.can(_me, Perm.comment) ? "this space's roles let you comment, not post" : "this space's roles don't let you write");
     }
+    // What the automod would block isn't sent at all; what it would hold goes, and waits for a moderator.
+    final draft = Message(id: '', from: _me, name: _name, text: t, at: 0, embeds: read);
+    final verdict = _exempt(_me) ? null : automodCheck(automodText(draft), automod);
+    if (verdict != null && verdict.action == AutomodAction.block) throw AutomodBlocked(verdict);
     final m = Message(
       id: toHex(randomBytes(8)),
       from: _me,
@@ -355,6 +524,7 @@ class SpaceChat {
       embeds: read,
     );
     m.raw = m.toJson();
+    if (verdict != null && verdict.action == AutomodAction.hold) m.automod = verdict;
     if (utf8.encode(jsonEncode(m.raw)).length > messageMost) throw ArgumentError('too big: a message is $messageMost bytes at most');
     _say({'t': 'msg', ...m.toJson()}, keep: true);
     _add(m);
@@ -465,6 +635,10 @@ class SpaceChat {
   }
 
   void _drop(String id) {
+    if (_held.remove(id) != null) {
+      _emit(DeletedEvent(id));
+      return;
+    }
     final m = _byId.remove(id);
     if (m == null) return;
     _messages.remove(m);
@@ -507,35 +681,59 @@ class SpaceChat {
       case 'hi':
         if (from == me) break;
         final n = m['n'], u = m['u'];
-        final p = Person(id: from, name: n is String ? n.trim() : '', username: u is String ? u : null);
+        final p = Person(id: from, name: _shownName(from, n is String ? n.trim() : ''), username: u is String ? u : null);
         _present[from] = p;
         _emit(HelloEvent(p));
         if (m['q'] == true) _greet(from);
       case 'msg':
         final msg = Message.fromJson(m, from);
-        if (msg != null && can(Perm.toWrite(inThread: msg.thread != null)) && _add(msg)) _emit(MessageEvent(msg));
+        if (msg != null && can(Perm.toWrite(inThread: msg.thread != null))) _consider(msg);
       case 'hist':
         final list = m['m'];
         for (final j in list is List ? list : const []) {
           if (j is! Map<String, Object?> || j['f'] is! String) continue;
           // The writer a history names is held to the roster as a live message's is.
           final msg = Message.fromJson(j, j['f'] as String);
-          if (msg != null && roster.can(j['f'] as String, Perm.toWrite(inThread: msg.thread != null)) && _add(msg)) _emit(MessageEvent(msg));
+          if (msg != null && roster.can(j['f'] as String, Perm.toWrite(inThread: msg.thread != null))) _consider(msg);
         }
       case 'edit':
         final id = m['id'], x = m['x'], ed = m['ed'];
         if (id is! String || x is! String || !_isCount(ed)) break;
+        final held = _held[id];
+        if (held != null && held.message.from == from) {
+          // Held, and changed: let through where it is fine now.
+          held.message
+            ..text = x.trim()
+            ..edited = ed as int;
+          final v = _verdict(held.message);
+          if (v == null) {
+            _release(id, from);
+          } else {
+            held._verdict = v;
+            held.message.automod = v;
+          }
+          break;
+        }
         final msg = _byId[id];
         if (msg != null && msg.from == from) {
           msg
             ..text = x.trim()
             ..edited = ed as int;
-          _emit(EditedEvent(id, x.trim()));
+          final v = _verdict(msg);
+          if (v != null) {
+            // Changed into what the automod holds: taken out of sight until a moderator lets it through.
+            _drop(id);
+            msg.automod = v;
+            _held[id] = HeldMessage._(msg, v);
+            _emit(HeldEvent(msg, v));
+          } else {
+            _emit(EditedEvent(id, x.trim()));
+          }
         }
       case 'del':
         final id = m['id'];
         if (id is! String) break;
-        final msg = _byId[id];
+        final msg = _byId[id] ?? _held[id]?.message;
         if (msg != null &&
             (msg.from == from ||
                 roster.isOwner(from) ||
@@ -552,6 +750,25 @@ class SpaceChat {
         }
       case 'sync?':
         if (from != me) _answerSync(from, m, roster);
+      case 'automod':
+        final a = SpaceAutomod.fromJson(m['a']);
+        final cur = _automod;
+        // Two admins writing the same version at once: the one whose signature sorts last, on every device alike.
+        if (a == null ||
+            (cur != null && (a.version < cur.version || (a.version == cur.version && a.sig.compareTo(cur.sig) <= 0)))) {
+          break;
+        }
+        if (a.trustedFor(room, roster)) _takeAutomod(a);
+      case 'amok':
+        final a = AutomodApproval.fromJson(m['a']);
+        if (a != null && a.by == from && a.signedIn(room)) _takeApproval(a);
+      case 'amoks':
+        // Approvals handed on with a history: each signed by its moderator, whoever passes it.
+        final list = m['a'];
+        for (final j in list is List ? list.take(_answerMost) : const []) {
+          final a = AutomodApproval.fromJson(j);
+          if (a != null && a.signedIn(room)) _takeApproval(a);
+        }
     }
   }
 
@@ -561,13 +778,14 @@ class SpaceChat {
       final haveList = m['have'];
       final have = haveList is List ? haveList.whereType<String>().toSet() : null;
       final fromAt = _isCount(m['from']) ? m['from'] as int : 0;
-      final all = _messages
+      final known = [..._messages, for (final h in _held.values) h.message]..sort(_order);
+      final all = known
           .where((x) => have == null
               ? x.at > since
               : (x.at >= fromAt || x.at > since) &&
                   !have.contains(x.id.substring(0, x.id.length < 12 ? x.id.length : 12)))
           .toList();
-      final missed = all.skip(all.length > _answerMost ? all.length - _answerMost : 0).map((x) => x._stored());
+      final missed = all.skip(all.length > _answerMost ? all.length - _answerMost : 0).map((x) => x._stored()).toList();
       // In lots that fit one packet of the relay's 64 KB.
       var lot = <Map<String, Object?>>[];
       var size = 0;
@@ -582,6 +800,20 @@ class SpaceChat {
         lot.add(x);
       }
       if (lot.isNotEmpty) _say({'t': 'hist', 'to': from, 'm': lot}, to: from);
+      // The approvals of what was handed on, after it: an older build has no case for `amoks` and passes over it.
+      final ids = {for (final x in missed) x['id']};
+      final approvals = [
+        for (final a in _approvals.values)
+          if (ids.contains(a.id)) a.toJson(),
+      ];
+      for (var i = 0; i < approvals.length; i += 200) {
+        final end = i + 200 < approvals.length ? i + 200 : approvals.length;
+        _say({'t': 'amoks', 'to': from, 'a': approvals.sublist(i, end)}, to: from);
+      }
+    }
+    final am = _automod, amv = m['amv'];
+    if (am != null && (amv is! int || am.version > amv)) {
+      _say({'t': 'automod', 'to': from, 'a': am.toJson()}, to: from);
     }
     final v = m['v'];
     if (roster.sig != null && (v is! int || roster.version > v)) {

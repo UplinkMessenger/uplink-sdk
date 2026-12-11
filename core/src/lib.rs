@@ -2,7 +2,8 @@
 //!
 //! The Uplink protocol in Rust, held byte for byte to the app (github.com/UplinkMessenger/Uplink): an install's keys and
 //! name, signing in to a relay's hub, rooms, a space's room, token and key made from its seed, and the space's chat,
-//! all sealed end to end. The relay carries bytes it cannot read.
+//! all sealed end to end. The relay carries bytes it cannot read. Every device runs the space's automod
+//! ([automod]) on what it hears, as the relay can't read it.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), uplink_core::Error> {
@@ -15,6 +16,7 @@
 //! # Ok(()) }
 //! ```
 
+pub mod automod;
 pub mod chat;
 pub mod crypto;
 pub mod embed;
@@ -22,7 +24,11 @@ pub mod hub;
 pub mod roster;
 pub mod space;
 
-pub use chat::{ChatEvent, Message, SpaceChat};
+pub use automod::{
+    AutomodAction, AutomodAi, AutomodApproval, AutomodLevel, AutomodReason, AutomodRules,
+    NameVerdict, SpaceAutomod, Verdict,
+};
+pub use chat::{ChatEvent, HeldMessage, Message, SpaceChat};
 pub use crypto::Keys;
 pub use embed::{Embed, EmbedAction, EmbedField};
 pub use hub::{Hub, HubEvent};
@@ -46,6 +52,9 @@ pub enum Error {
     Socket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error("not allowed: {0}")]
     NotAllowed(&'static str),
+    /// The automod would block it, for this reason's category (`slur`, `hate`…): it was not sent.
+    #[error("blocked by the automod: {0}")]
+    Blocked(String),
     #[error("{0}")]
     Other(String),
 }

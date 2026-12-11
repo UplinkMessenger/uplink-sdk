@@ -375,6 +375,7 @@ fn event_json(e: &ChatEvent) -> Option<serde_json::Value> {
         ChatEvent::Roster(r) => json!({"type": "roster", "version": r.version}),
         ChatEvent::Removed { banned } => json!({"type": "removed", "banned": banned}),
         ChatEvent::Closed { code } => json!({"type": "closed", "code": code}),
+        ChatEvent::Held { .. } | ChatEvent::Released { .. } | ChatEvent::Automod(_) => return None,
     })
 }
 

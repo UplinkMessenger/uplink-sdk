@@ -335,7 +335,7 @@ export function automodCheck(text: string, rules: AutomodRules = AUTOMOD_DEFAULT
   }
   // Abuse aimed at someone ("you", "ur", an @mention) weighs one more, up to held.
   if (r.mentions > 0 || r.tokens.some((t) => YOU.has(t))) {
-    for (const x of reasons) if (x.category === 'harassment') x.severity = Math.min(x.severity + 1, 3);
+    for (const x of reasons) if (x.category === 'harassment') x.severity = Math.max(x.severity, Math.min(x.severity + 1, 3));
   }
   reasons.sort((a, b) => b.severity - a.severity);
   const severity = reasons[0]?.severity ?? 0;

@@ -151,4 +151,107 @@ void main() {
       await h.close();
     }
   }, skip: skip);
+
+  test('the automod: blocked unsent, held until the owner lets it through, the approval handed to a latecomer, rules '
+      'signed', () async {
+    const rude = 'you are a stupid bitch';
+    final owner = Keys.generate();
+    final space = Space.create('Automod', owner);
+    final a = await Hub.connect(url!, owner, 'sdk-test');
+    final chatA = await SpaceChat.open(a, space, 'Owner');
+    final memberKeys = Keys.generate();
+    final b = await Hub.connect(url, memberKeys, 'sdk-test');
+    final chatB = await SpaceChat.open(b, space, 'Member');
+    final c = await Hub.connect(url, Keys.generate(), 'sdk-test');
+    final chatC = await SpaceChat.open(c, space, 'Other member');
+    final hubs = [a, b, c];
+    try {
+      await sleep(500);
+
+      // What it blocks never goes out.
+      await expectLater(
+        chatB.send('n1gg3r'),
+        throwsA(isA<AutomodBlocked>().having((e) => '$e', 'text', 'blocked by the automod: slur')),
+      );
+
+      // What it holds goes out held: its writer sees it, the owner is told, another member isn't shown it.
+      final held = chatA.next((e) => e is HeldEvent && e.message.text == rude ? e : null);
+      final sent = await chatB.send(rude);
+      expect(sent.automod?.action, AutomodAction.hold);
+      expect(chatB.messages.map((m) => m.text), contains(rude), reason: 'its writer sees it, marked held');
+      final h = await held;
+      expect(h.verdict.reasons.first.category, 'harassment');
+      expect(chatA.mayReview, isTrue);
+      expect(chatC.mayReview, isFalse);
+      await sleep(300);
+      expect(chatC.messages.map((m) => m.text), isNot(contains(rude)), reason: 'a member is not shown what is held');
+      expect(chatC.held, hasLength(1));
+      expect(() => chatC.approve(h.message.id), throwsA(isA<NotAllowed>()), reason: "a member can't let it through");
+
+      // The owner lets it through: everyone is shown it.
+      final shown = chatC.next((e) => said(e, rude));
+      chatA.approve(h.message.id);
+      expect(await shown, isTrue, reason: 'c was shown it once let through');
+      expect(chatA.held, isEmpty);
+      expect(chatC.held, isEmpty);
+
+      // Someone who comes later is handed the approval with the history, signed by the owner.
+      final d = await Hub.connect(url, Keys.generate(), 'sdk-test');
+      hubs.add(d);
+      final chatD = await SpaceChat.open(d, space, 'Late');
+      await sleep(1500);
+      expect(chatD.messages.map((m) => m.text), contains(rude), reason: 'the latecomer was shown it');
+      expect(chatD.held, isEmpty);
+
+      // An edit is looked at again: held and edited into what is fine, it is shown; shown and edited into what the
+      // automod holds, it is taken out of sight; held and taken away by its writer, it is gone.
+      const rude2 = 'you pathetic bitch';
+      final heldAgain = chatC.next((e) => e is HeldEvent && e.message.text == rude2 ? e.message.id : null);
+      final second = await chatB.send(rude2);
+      expect(await heldAgain, second.id);
+      final released = chatC.next((e) => e is ReleasedEvent && e.id == second.id ? e.by : null);
+      chatB.edit(second.id, 'you are kind');
+      expect(await released, b.id);
+      expect(chatC.messages.map((m) => m.text), contains('you are kind'));
+      final reheld = chatC.next((e) => e is HeldEvent && e.message.id == second.id ? e.message.text : null);
+      chatB.edit(second.id, rude2);
+      expect(await reheld, rude2);
+      expect(chatC.messages.map((m) => m.id), isNot(contains(second.id)));
+      final gone = chatC.next((e) => e is DeletedEvent && e.id == second.id ? true : null);
+      chatB.delete(second.id);
+      expect(await gone, isTrue);
+      expect(chatC.held, isEmpty);
+
+      // Only the owner and admins set the rules: a member can't, and rules a member signs anyway aren't taken.
+      expect(
+        () => chatB.setAutomod(chatB.automod.copyWith(level: AutomodLevel.off)),
+        throwsA(isA<NotAllowed>().having((e) => '$e', 'text', contains('only the owner and admins'))),
+      );
+      final forged = SpaceAutomod.sign(space.chatRoom, const AutomodRules(level: AutomodLevel.off), 99, memberKeys);
+      b.sendRoom(space.chatRoom, seal(space.key, jsonEncode({'t': 'automod', 'a': forged.toJson()})));
+      await sleep(500);
+      expect(chatC.automod.level, AutomodLevel.standard, reason: "a member's rules are not taken");
+
+      // The owner turns it off: what it would have held is shown.
+      final off = chatC.next((e) => e is AutomodEvent && e.rules.level == AutomodLevel.off ? true : null);
+      chatA.setAutomod(chatA.automod.copyWith(level: AutomodLevel.off));
+      expect(await off, isTrue, reason: "c took the owner's rules");
+      final plain = chatC.next((e) => said(e, 'kys'));
+      await chatB.send('kys');
+      expect(await plain, isTrue, reason: 'nothing held with the automod off');
+
+      // A bad name is shown as a stand-in, once it is back on.
+      chatA.setAutomod(chatA.automod.copyWith(level: AutomodLevel.standard));
+      await sleep(300);
+      expect(chatC.automod.level, AutomodLevel.standard);
+      final named = chatC.next((e) => e is HelloEvent && e.person.id == b.id ? e.person.name : null);
+      chatB.rename('xX_n1gger_Xx');
+      expect(await named, 'Member ${b.id.substring(0, 4)}');
+      expect(chatB.name, 'xX_n1gger_Xx', reason: 'its owner still sees their own');
+    } finally {
+      for (final h in hubs) {
+        await h.close();
+      }
+    }
+  }, skip: skip, timeout: const Timeout(Duration(seconds: 60)));
 }

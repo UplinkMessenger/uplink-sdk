@@ -119,6 +119,7 @@ fn main() {
         thread: None,
         embeds: vec![card.clone()],
         raw: serde_json::Value::Null,
+        automod: None,
     };
     let card_only = Message {
         text: String::new(),

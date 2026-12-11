@@ -57,6 +57,7 @@ final reply = await heard; // the first message after next(), or a HubException 
 | `Roster`, `Role`, `Perm` | A space's signed roles: who may write (or only comment, under posts), moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
 | `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`send(text, embeds: […])`): title, facts, buttons, a link and the app's own data |
+| `automodCheck`, `automodCheckName`, `AutomodRules`, `SpaceAutomod`, `AutomodApproval` | The automod (`../automod/README.md`): messages shown, held or blocked, names shown or stood in for; in a chat, `held`, `approve(id)`, `setAutomod(rules)`, `mayReview` |
 
 Events are Dart 3 sealed classes (`HubEvent`, `ChatEvent`), so a `switch` over them is checked for every case.
 

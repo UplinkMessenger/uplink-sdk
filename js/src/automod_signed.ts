@@ -46,7 +46,9 @@ export class SpaceAutomod {
     return utf8(`ghost-hangout automod|${stringify({ c: room, r: automodRulesJson(rules), v: version, by, k: byKey })}`);
   }
 
-  static sign(room: string, rules: AutomodRules, version: number, keys: Keys): SpaceAutomod {
+  /** Signed as every reader reads them back ({@link automodRulesOf}): words trimmed, cut short, the most kept. */
+  static sign(room: string, given: AutomodRules, version: number, keys: Keys): SpaceAutomod {
+    const rules = automodRulesOf(automodRulesJson(given));
     const sig = keys.sign(SpaceAutomod.signedBytes(room, rules, version, keys.id, keys.publicHex));
     return new SpaceAutomod(rules, version, keys.id, keys.publicHex, toHex(sig));
   }

@@ -1,5 +1,5 @@
 {
-  "about": "What every Uplink library's automod must answer (automod/README.md). For a message: its action, the worst severity, and the categories found (sorted, each once). For a name: whether it is shown, and if not the category. `rules` is the space's, on the wire ({l, b, h, n}); where it is missing, the default's.",
+  "about": "What every Uplink library's automod must answer (automod/README.md). For a message: its action, the worst severity, and the categories found (sorted, each once). For a name: whether it is shown, and if not the category. `rules` is the space's, on the wire ({l, b, h, n, ai}); where it is missing, the default's.",
   "messages": [
     {
       "text": "hello there",
