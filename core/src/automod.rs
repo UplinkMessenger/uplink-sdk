@@ -904,11 +904,25 @@ impl SpaceAutomod {
         })
     }
 
-    /// Signed by the key it names, that key the space owner's or an admin's ([Roster::can_manage]).
-    pub fn trusted_for(&self, room: &str, roster: &Roster) -> bool {
+    /// Signed by the key it names, in the space whose chat room is `room`; whether that key may set the rules is
+    /// [SpaceAutomod::trusted_for].
+    pub fn signed_in(&self, room: &str) -> bool {
         let bytes =
             SpaceAutomod::signed_bytes(room, &self.rules, self.version, &self.by, &self.by_key);
-        signed_by(&self.by_key, &self.by, &bytes, &self.sig) && roster.can_manage(&self.by)
+        signed_by(&self.by_key, &self.by, &bytes, &self.sig)
+    }
+
+    /// Signed by the key it names, that key the space owner's or an admin's ([Roster::can_manage]).
+    pub fn trusted_for(&self, room: &str, roster: &Roster) -> bool {
+        self.signed_in(room) && roster.can_manage(&self.by)
+    }
+
+    /// Whether these rules win over `than`: a higher version, or at the same version the signature that sorts last
+    /// (two admins writing the same version at once settle alike on every device).
+    pub fn newer_than(&self, than: Option<&SpaceAutomod>) -> bool {
+        than.is_none_or(|c| {
+            self.version > c.version || (self.version == c.version && self.sig > c.sig)
+        })
     }
 }
 

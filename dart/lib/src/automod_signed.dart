@@ -69,9 +69,16 @@ class SpaceAutomod {
     return SpaceAutomod(AutomodRules.fromJson(r), v, by, k, s);
   }
 
+  /// Signed by the key it names, for the space whose chat room is [room]; whether that key may set them is
+  /// [trustedFor]'s question.
+  bool signedIn(String room) => _signedBy(byKey, by, signedBytes(room, rules, version, by, byKey), sig);
+
   /// Signed by the key it names, that key the space owner's or an admin's ([Roster.canManage]).
-  bool trustedFor(String room, Roster roster) =>
-      _signedBy(byKey, by, signedBytes(room, rules, version, by, byKey), sig) && roster.canManage(by);
+  bool trustedFor(String room, Roster roster) => signedIn(room) && roster.canManage(by);
+
+  /// Whether these rules replace [other]: a higher version, or at the same version the signature that sorts last.
+  bool newerThan(SpaceAutomod? other) =>
+      other == null || version > other.version || (version == other.version && sig.compareTo(other.sig) > 0);
 
   @override
   String toString() => 'SpaceAutomod(v$version by $by: $rules)';

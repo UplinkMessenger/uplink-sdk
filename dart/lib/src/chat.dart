@@ -26,6 +26,15 @@ const keepMessages = 5000;
 const messageMost = 48000;
 const _answerMost = 1000;
 
+/// The most approvals kept for one message, one for each moderator; the one heard first goes when another comes.
+const _approvalsEach = 8;
+
+/// Approvals handed on in lots of this many.
+const _approvalsLot = 100;
+
+/// The most signers whose rules are kept waiting; the one heard first goes when another comes.
+const _waitingMost = 8;
+
 bool _isCount(Object? v) => v is int && v >= 0;
 
 String _cut(String s, int most) {
@@ -209,7 +218,8 @@ final class HeldEvent extends ChatEvent {
 }
 
 /// A held message was let through: a [MessageEvent] follows. [by] is the moderator who let it through, the signer of
-/// rules that let it through, or its writer, who edited it into one that is fine.
+/// rules that let it through, or its writer, who edited it into one that is fine. For one's own, held as it went, the
+/// mark is gone ([Message.automod]) and nothing follows: it was shown here all along.
 final class ReleasedEvent extends ChatEvent {
   const ReleasedEvent(this.id, this.by);
   final String id;
@@ -283,11 +293,19 @@ class SpaceChat {
   /// The space's automod rules as signed; null: none yet, so the default's.
   SpaceAutomod? _automod;
 
+  /// Rules heard that are signed rightly by someone the roster held doesn't let set them yet, by signer, each signer's
+  /// newest (the one heard last at the back): taken when a newer roster lets their signer set them, since an admin's
+  /// rules can come before the roster that names them admin. One per signer, so rules a member signs for themselves
+  /// can't push out an admin's.
+  final _waiting = <String, SpaceAutomod>{};
+
   /// Messages the automod held or blocked, by id, until a moderator lets them through or takes them away.
   final _held = <String, HeldMessage>{};
 
-  /// Approvals heard, by message id: a message may come after its approval, and newcomers are handed them.
-  final _approvals = <String, AutomodApproval>{};
+  /// Approvals heard, by message id and then by signer, each signer's newest edit: a message may come after its
+  /// approval, and newcomers are handed them. One per signer, so one who may not let a message through can't push out
+  /// the approval of one who may.
+  final _approvals = <String, Map<String, AutomodApproval>>{};
   final _events = StreamController<ChatEvent>.broadcast(sync: true);
   late final StreamSubscription<HubEvent> _sub;
 
@@ -372,6 +390,10 @@ class SpaceChat {
     if (verdict != null) {
       msg.automod = verdict;
       _held[msg.id] = HeldMessage._(msg, verdict);
+      // The newest kept, as many as the chat keeps.
+      while (_held.length > keepMessages) {
+        _held.remove(_held.keys.first);
+      }
       _emit(HeldEvent(msg, verdict));
       return true;
     }
@@ -382,8 +404,7 @@ class SpaceChat {
   /// Why [msg] is held or blocked; null where it is shown (its writer's own, a moderator's, let through, or fine).
   AutomodVerdict? _verdict(Message msg) {
     if (msg.from == _me || _exempt(msg.from)) return null;
-    final a = _approvals[msg.id];
-    if (a != null && a.edited >= (msg.edited ?? 0) && a.countsFor(msg.from, _roster)) return null;
+    if (_letThrough(msg)) return null;
     final v = automodCheck(automodText(msg), automod);
     return v.action == AutomodAction.allow ? null : v;
   }
@@ -396,30 +417,60 @@ class SpaceChat {
     if (_add(h.message)) _emit(MessageEvent(h.message));
   }
 
+  /// Whether a moderator let [msg] through as it stands: an approval of it, of its last edit or later, by one who may
+  /// let its writer's messages through under the roster held now.
+  bool _letThrough(Message msg) {
+    final each = _approvals[msg.id];
+    if (each == null) return false;
+    final edited = msg.edited ?? 0;
+    return each.values.any((a) => a.edited >= edited && a.countsFor(msg.from, _roster));
+  }
+
   void _takeApproval(AutomodApproval a) {
-    final had = _approvals[a.id];
+    // Of a message known here, from one who may not let its writer's messages through: passed over.
+    final known = _byId[a.id] ?? _held[a.id]?.message;
+    if (known != null && !a.countsFor(known.from, _roster)) return;
+    final each = _approvals.putIfAbsent(a.id, () => {});
+    final had = each[a.by];
     if (had != null && had.edited >= a.edited) return;
-    _approvals[a.id] = a;
+    each[a.by] = a;
+    while (each.length > _approvalsEach) {
+      each.remove(each.keys.first);
+    }
     while (_approvals.length > keepMessages) {
       _approvals.remove(_approvals.keys.first);
     }
     final h = _held[a.id];
     if (h != null && _verdict(h.message) == null) _release(a.id, a.by);
+    // This install's own, held as it went and now let through: no longer marked.
+    final own = _byId[a.id];
+    if (own != null && own.from == _me && own.automod != null && _letThrough(own)) {
+      own.automod = null;
+      // Told so: it was shown here all along, so no MessageEvent follows.
+      _emit(ReleasedEvent(a.id, a.by));
+    }
   }
 
-  void _takeAutomod(SpaceAutomod a) {
-    _automod = a;
-    _emit(AutomodEvent(a.rules));
-    // What the new rules let through is shown now.
+  /// What is held, looked at again (new rules, or a new roster that may make its writer, or whoever let it through, a
+  /// moderator): what is now fine is shown, the rest keeps why under what is held now.
+  void _lookAgain(String by) {
     for (final MapEntry(key: id, value: h) in _held.entries.toList()) {
       final v = _verdict(h.message);
       if (v == null) {
-        _release(id, a.by);
+        _release(id, by);
       } else {
         h._verdict = v;
         h.message.automod = v;
       }
     }
+  }
+
+  void _takeAutomod(SpaceAutomod a) {
+    _automod = a;
+    _waiting.removeWhere((_, w) => !w.newerThan(a));
+    _emit(AutomodEvent(a.rules));
+    // What the new rules let through is shown now.
+    _lookAgain(a.by);
   }
 
   String get _me => hub.id;
@@ -536,16 +587,22 @@ class SpaceChat {
     final m = _byId[id];
     if (m == null) throw ArgumentError('no such message');
     if (m.from != _me) throw const NotAllowed('only its writer edits a message');
+    final t = text.trim();
+    // As a message is sent: what the automod would block isn't, what it would hold is marked held.
+    final draft = Message(id: id, from: _me, name: _name, text: t, at: m.at, embeds: m.embeds);
+    final verdict = _exempt(_me) ? null : automodCheck(automodText(draft), automod);
+    if (verdict != null && verdict.action == AutomodAction.block) throw AutomodBlocked(verdict);
     final at = DateTime.now().millisecondsSinceEpoch;
     m
-      ..text = text.trim()
-      ..edited = at;
-    _say({'t': 'edit', 'id': id, 'x': text.trim(), 'ed': at}, keep: true);
+      ..text = t
+      ..edited = at
+      ..automod = verdict != null && verdict.action == AutomodAction.hold ? verdict : null;
+    _say({'t': 'edit', 'id': id, 'x': t, 'ed': at}, keep: true);
   }
 
   /// Takes a message away: one's own, or anyone's below one with the right to manage messages.
   void delete(String id) {
-    final m = _byId[id];
+    final m = _byId[id] ?? _held[id]?.message;
     final r = _roster;
     if (m != null &&
         !(m.from == _me || r.isOwner(_me) || (r.can(_me, Perm.manageMessages) && r.outranks(_me, m.from)))) {
@@ -648,6 +705,16 @@ class SpaceChat {
   void _takeRoster(Roster r) {
     _roster = r;
     _emit(RosterEvent(r.clone()));
+    // The newest of the rules waiting that this roster lets their signer set (each signature checked as it came).
+    SpaceAutomod? best;
+    for (final w in _waiting.values) {
+      if (r.canManage(w.by) && w.newerThan(best)) best = w;
+    }
+    if (best != null && best.newerThan(_automod)) {
+      _takeAutomod(best);
+    } else if (_held.isNotEmpty) {
+      _lookAgain(r.by ?? '');
+    }
   }
 
   /// Whether this install answers [asker]'s catching up: the lowest name of those here besides them.
@@ -752,13 +819,19 @@ class SpaceChat {
         if (from != me) _answerSync(from, m, roster);
       case 'automod':
         final a = SpaceAutomod.fromJson(m['a']);
-        final cur = _automod;
         // Two admins writing the same version at once: the one whose signature sorts last, on every device alike.
-        if (a == null ||
-            (cur != null && (a.version < cur.version || (a.version == cur.version && a.sig.compareTo(cur.sig) <= 0)))) {
-          break;
+        if (a == null || !a.newerThan(_automod) || !a.signedIn(room)) break;
+        if (roster.canManage(a.by)) {
+          _takeAutomod(a);
+        } else if (a.newerThan(_waiting[a.by])) {
+          // Signed rightly, by one the roster held doesn't let set them yet: kept until a newer roster does.
+          _waiting
+            ..remove(a.by)
+            ..[a.by] = a;
+          while (_waiting.length > _waitingMost) {
+            _waiting.remove(_waiting.keys.first);
+          }
         }
-        if (a.trustedFor(room, roster)) _takeAutomod(a);
       case 'amok':
         final a = AutomodApproval.fromJson(m['a']);
         if (a != null && a.by == from && a.signedIn(room)) _takeApproval(a);
@@ -803,11 +876,11 @@ class SpaceChat {
       // The approvals of what was handed on, after it: an older build has no case for `amoks` and passes over it.
       final ids = {for (final x in missed) x['id']};
       final approvals = [
-        for (final a in _approvals.values)
-          if (ids.contains(a.id)) a.toJson(),
+        for (final MapEntry(key: id, value: each) in _approvals.entries)
+          if (ids.contains(id)) ...[for (final a in each.values) a.toJson()],
       ];
-      for (var i = 0; i < approvals.length; i += 200) {
-        final end = i + 200 < approvals.length ? i + 200 : approvals.length;
+      for (var i = 0; i < approvals.length; i += _approvalsLot) {
+        final end = i + _approvalsLot < approvals.length ? i + _approvalsLot : approvals.length;
         _say({'t': 'amoks', 'to': from, 'a': approvals.sublist(i, end)}, to: from);
       }
     }

@@ -97,11 +97,20 @@ over them.
   blocked and held words (200 at most, 64 characters each), `n` whether names are looked at, `ai` what a local model
   reviewing held messages may do (`off`, `suggest`, `act`). Signed over `ghost-hangout automod|` and the JSON
   `{c: <the chat room>, r, v, by, k}`, in that order, by the owner or an admin; `r` as a reader reads it back (words
-  trimmed as JavaScript's `trim` does, cut to 64 code points, the first 200 kept), so sign it so. The newest version wins; at the same
-  version, the signature that sorts last.
+  trimmed as JavaScript's `trim` does, cut to 64 code points, the first 200 kept), so sign it so. The newest version
+  wins; at the same version, the signature that sorts last. Rules signed rightly by someone the roster doesn't yet
+  make an admin are kept aside (each signer's newest, eight signers at most, the first heard going first) and the newest
+  of them taken with the roster that trusts its signer: an admin's rules may come before the roster that makes them
+  one, and one per signer so nobody's own keep them out.
 - **Letting a message through**: `{t: "amok", a: {m, e, by, k, s}}`, kept: message `m` as it stood when edited at `e`
   (0: never edited). Signed over `ghost-hangout automod ok|` and `{c, m, e, by, k}`. It counts where its signer is the
-  owner, or may manage messages and outranks the writer. An edit after `e` is looked at again.
+  owner, or may manage messages and outranks the writer. An edit after `e` is looked at again. One is kept for each
+  signer of a message (their newest), eight signers a message at most, and the message is let through where any of
+  them counts; one that doesn't count for a writer who is here is not kept, so nobody stands in a moderator's way by
+  approving first. (Approvals of a message not yet here can't be weighed: eight signers' can push out an earlier one,
+  which comes again with the moderator's kept `amok` and their `amoks`.)
 - **Catching up**: whoever answers a `sync?` hands on held messages with the rest, then the approvals of what it handed
-  on (`{t: "amoks", to, a: [...]}`, each still signed by its moderator), and the rules where the asker's `amv` is older.
+  on (`{t: "amoks", to, a: [...]}`, a hundred at a time, each still signed by its moderator), and the rules where the
+  asker's `amv` is older. A new roster looks at what is held again.
 - **Sending**: what would be blocked is not sent. What would be held is sent, and its writer is shown it, marked held.
+  An edit alike: into what would be blocked, refused; into what would be held, made, and marked held.

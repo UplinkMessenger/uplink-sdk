@@ -605,6 +605,30 @@
       "action": "allow",
       "severity": 0,
       "categories": []
+    },
+    {
+      "text": "killalljews",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "siegheil brothers",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "hitler did nothing wrong",
+      "action": "hold",
+      "severity": 3,
+      "categories": [
+        "hate"
+      ]
     }
   ],
   "names": [
@@ -718,6 +742,30 @@
       },
       "ok": false,
       "category": "custom"
+    },
+    {
+      "name": "kill_all_jews",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "Kill.All.Jews",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "gasthejews88",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "SiegHeil",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "skillthemall",
+      "ok": true
     }
   ],
   "signed": {

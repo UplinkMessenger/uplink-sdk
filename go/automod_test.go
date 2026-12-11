@@ -1,0 +1,589 @@
+package uplink
+
+// The automod answers ../vectors/automod.json as every Uplink library must.
+
+import (
+	"errors"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func automodVectors(t *testing.T) Obj {
+	t.Helper()
+	b, err := os.ReadFile("../vectors/automod.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := ParseJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.(Obj)
+}
+
+func rulesOfCase(c Obj) AutomodRules {
+	if r := c.Get("rules"); r != nil {
+		return AutomodRulesFromJSON(r)
+	}
+	return AutomodRulesFromJSON(Obj{})
+}
+
+func TestVectorAutomodMessages(t *testing.T) {
+	cases := automodVectors(t).Get("messages").([]any)
+	if len(cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, x := range cases {
+		c := x.(Obj)
+		text, _ := c.Str("text")
+		got := AutomodCheck(text, rulesOfCase(c))
+		var categories []string
+		for _, r := range got.Reasons {
+			if !slices.Contains(categories, string(r.Category)) {
+				categories = append(categories, string(r.Category))
+			}
+		}
+		slices.Sort(categories)
+		var want []string
+		for _, w := range c.Get("categories").([]any) {
+			want = append(want, w.(string))
+		}
+		action, _ := c.Str("action")
+		severity, _ := c.Int("severity")
+		if string(got.Action) != action || int64(got.Severity) != severity || !slices.Equal(categories, want) {
+			t.Errorf("%q: got %s %d %v, want %s %d %v", text, got.Action, got.Severity, categories, action, severity, want)
+		}
+	}
+}
+
+func TestVectorAutomodNames(t *testing.T) {
+	for _, x := range automodVectors(t).Get("names").([]any) {
+		c := x.(Obj)
+		name, _ := c.Str("name")
+		got := AutomodCheckName(name, rulesOfCase(c))
+		ok := c.Get("ok") == true
+		if got.OK != ok {
+			t.Errorf("%q: ok %v, want %v", name, got.OK, ok)
+			continue
+		}
+		if category, _ := c.Str("category"); !ok && string(got.Category) != category {
+			t.Errorf("%q: category %q, want %q", name, got.Category, category)
+		}
+	}
+}
+
+func TestVectorAutomodSigned(t *testing.T) {
+	s := automodVectors(t).Get("signed").(Obj)
+	room, _ := s.Str("room")
+	k, _ := s.Int("key")
+	keys := keysOfHex(t, load(t).Keys[k].Scalar)
+	roster := FirstRoster(keys.PublicHex(), KindText)
+
+	rules := s.Get("rules").(Obj)
+	a := SpaceAutomodFromJSON(rules.Get("packet"))
+	if a == nil {
+		t.Fatal("rules not read")
+	}
+	if want, _ := rules.Str("bytes"); string(a.SignedBytes(room)) != want {
+		t.Errorf("rules' signed bytes:\n got %s\nwant %s", a.SignedBytes(room), want)
+	}
+	if !a.TrustedFor(room, roster) {
+		t.Error("rules not trusted in their room")
+	}
+	if a.TrustedFor("another-room", roster) {
+		t.Error("rules trusted in another room")
+	}
+	if got, want := string(JSON(a.JSON())), string(JSON(rules.Get("packet"))); got != want {
+		t.Errorf("rules written back:\n got %s\nwant %s", got, want)
+	}
+	if again := SignSpaceAutomod(room, a.Rules, a.Version, keys); again.Sig != a.Sig {
+		t.Errorf("RFC 6979: the rules signed again differ: %s", again.Sig)
+	}
+	// Someone who may not manage the space signs nothing that is believed.
+	other, _ := GenerateKeys()
+	if SignSpaceAutomod(room, a.Rules, a.Version, other).TrustedFor(room, roster) {
+		t.Error("rules signed by a stranger trusted")
+	}
+
+	approval := s.Get("approval").(Obj)
+	ok := AutomodApprovalFromJSON(approval.Get("packet"))
+	if ok == nil {
+		t.Fatal("approval not read")
+	}
+	if want, _ := approval.Str("bytes"); string(ok.SignedBytes(room)) != want {
+		t.Errorf("approval's signed bytes:\n got %s\nwant %s", ok.SignedBytes(room), want)
+	}
+	if !ok.SignedIn(room) || ok.SignedIn("another-room") {
+		t.Error("approval signed in the wrong room")
+	}
+	if got, want := string(JSON(ok.JSON())), string(JSON(approval.Get("packet"))); got != want {
+		t.Errorf("approval written back:\n got %s\nwant %s", got, want)
+	}
+	if again := SignAutomodApproval(room, ok.ID, ok.Edited, keys); again.Sig != ok.Sig {
+		t.Errorf("RFC 6979: the approval signed again differs: %s", again.Sig)
+	}
+	if !ok.CountsFor("someone", roster) {
+		t.Error("the owner's approval doesn't count")
+	}
+}
+
+func TestAutomodRulesOnTheWire(t *testing.T) {
+	def := AutomodDefault()
+	if got := AutomodRulesFromJSON(nil); !reflect.DeepEqual(got, def) {
+		t.Errorf("nil: %+v", got)
+	}
+	if got := AutomodRulesFromJSON(Obj{{"l", "loud"}, {"n", "yes"}, {"ai", "all"}}); !reflect.DeepEqual(got, def) {
+		t.Errorf("not understood: %+v", got)
+	}
+	r := AutomodRulesFromJSON(Obj{{"l", "strict"}, {"b", []any{" a ", int64(7), "", "b"}}, {"h", []any{"c"}},
+		{"n", false}, {"ai", "act"}})
+	want := AutomodRules{Level: AutomodStrict, Block: []string{"a", "b"}, Hold: []string{"c"}, Names: false, AI: AutomodAIAct}
+	if !reflect.DeepEqual(r, want) {
+		t.Errorf("read %+v", r)
+	}
+	if back := AutomodRulesFromJSON(r.JSON()); !reflect.DeepEqual(back, r) {
+		t.Errorf("round trip %+v", back)
+	}
+	many := make([]any, 300)
+	for i := range many {
+		many[i] = "w" + strconv.Itoa(i)
+	}
+	if n := len(AutomodRulesFromJSON(Obj{{"b", many}}).Block); n != AutomodWordsMost {
+		t.Errorf("%d words kept", n)
+	}
+	// Cut in code points, and trimmed as JavaScript trims (U+FEFF yes, U+0085 no).
+	long := strings.Repeat("é", 70)
+	got := AutomodRulesFromJSON(Obj{{"h", []any{long, "\ufeffx\u00a0", "y\u0085"}}}).Hold
+	if len([]rune(got[0])) != AutomodWordLength || got[1] != "x" || got[2] != "y\u0085" {
+		t.Errorf("words %q", got)
+	}
+	// What is signed is what every reader reads back.
+	keys, _ := GenerateKeys()
+	a := SignSpaceAutomod("room", AutomodRules{Level: "loud", Block: []string{" spaced "}}, 1, keys)
+	read := SpaceAutomodFromJSON(func() any { v, _ := ParseJSON(JSON(a.JSON())); return v }())
+	if read == nil || !read.TrustedFor("room", FirstRoster(keys.PublicHex(), KindText)) || read.Rules.Block[0] != "spaced" {
+		t.Errorf("signed rules not read back alike: %+v", read)
+	}
+}
+
+func TestAutomodReasons(t *testing.T) {
+	v := AutomodCheck("n1gg3r", AutomodDefault())
+	if len(v.Reasons) == 0 || v.Reasons[0].Match != "n****r" {
+		t.Errorf("match %+v", v.Reasons)
+	}
+	// The worst first, and those of a severity in the order found.
+	v = AutomodCheck("you are a stupid bitch, fuck", AutomodDefault())
+	var got []string
+	for _, r := range v.Reasons {
+		got = append(got, string(r.Category)+":"+strconv.Itoa(r.Severity))
+	}
+	if strings.Join(got, " ") != "harassment:3 harassment:2 profanity:2" {
+		t.Errorf("reasons %v", got)
+	}
+	if n := AutomodCheckName("xX_n1gger_Xx", AutomodDefault()); n.OK || n.Match != "n****r" {
+		t.Errorf("name %+v", n)
+	}
+	if s := AutomodStandIn("0123456789abcdef"); s != "Member 0123" {
+		t.Errorf("stand-in %q", s)
+	}
+}
+
+// A chat with no hub, in a space whose owner is owner, hearing what it is told and keeping what it emits.
+type heardChat struct {
+	*SpaceChat
+	space  Space
+	events []ChatEvent
+}
+
+func automodChat(t *testing.T, me string, owner *Keys, space Space) *heardChat {
+	t.Helper()
+	c := bareChat(me, FirstRoster(owner.PublicHex(), KindText))
+	c.space, c.room = space, space.ChatRoom()
+	h := &heardChat{SpaceChat: c, space: space}
+	c.On(func(e ChatEvent) { h.events = append(h.events, e) })
+	return h
+}
+
+func (h *heardChat) hear(from string, what Obj) []ChatEvent {
+	h.events = nil
+	h.heard(from, Seal(h.space.Key(), JSON(what)))
+	return h.events
+}
+
+func kinds(es []ChatEvent) string {
+	var out []string
+	for _, e := range es {
+		out = append(out, reflect.TypeOf(e).Name())
+	}
+	return strings.Join(out, " ")
+}
+
+func (h *heardChat) shown(id string) bool { _, ok := h.Message(id); return ok }
+
+func (h *heardChat) heldIDs() []string {
+	var out []string
+	for _, x := range h.Held() {
+		out = append(out, x.Message.ID)
+	}
+	return out
+}
+
+func say(id, text string, at uint64) Obj {
+	return Obj{{"t", "msg"}, {"id", id}, {"x", text}, {"at", at}, {"n", "Writer"}}
+}
+
+func TestTheChatHoldsWhatTheAutomodHoldsUntilItIsLetThrough(t *testing.T) {
+	owner, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
+	member := "1111111111111111111111111111111a"
+
+	// Held: kept out of the messages, in the held list, with why.
+	if got := kinds(h.hear(member, say("m1", "you are a stupid bitch", 1))); got != "HeldEvent" {
+		t.Fatalf("events %s", got)
+	}
+	if h.shown("m1") || !slices.Equal(h.heldIDs(), []string{"m1"}) {
+		t.Fatalf("m1 shown or not held: %v", h.heldIDs())
+	}
+	if v := h.Held()[0].Verdict; v.Action != AutomodHold || v.Reasons[0].Category != AutomodHarassment {
+		t.Errorf("verdict %+v", v)
+	}
+	// Fine: shown. The owner's, never looked at.
+	h.hear(member, say("m2", "hello", 2))
+	h.hear(owner.ID(), say("m3", "kys", 3))
+	if !h.shown("m2") || !h.shown("m3") {
+		t.Error("fine words, or the owner's, not shown")
+	}
+
+	// Edited into what it holds: out of sight, held.
+	if got := kinds(h.hear(member, Obj{{"t", "edit"}, {"id", "m2"}, {"x", "go kill yourself"}, {"ed", uint64(10)}})); got != "DeletedEvent HeldEvent" {
+		t.Errorf("edit into held: %s", got)
+	}
+	if h.shown("m2") || !slices.Equal(h.heldIDs(), []string{"m1", "m2"}) {
+		t.Errorf("m2 not held after its edit: %v", h.heldIDs())
+	}
+	// A held message edited into fine words by its writer is let through; by anyone else, not.
+	if got := kinds(h.hear("someone else", Obj{{"t", "edit"}, {"id", "m1"}, {"x", "lovely"}, {"ed", uint64(11)}})); got != "" {
+		t.Errorf("someone else's edit: %s", got)
+	}
+	got := h.hear(member, Obj{{"t", "edit"}, {"id", "m1"}, {"x", "you are lovely"}, {"ed", uint64(11)}})
+	if kinds(got) != "ReleasedEvent MessageEvent" || got[0].(ReleasedEvent).By != member {
+		t.Errorf("edit into fine: %s", kinds(got))
+	}
+	if m, _ := h.Message("m1"); m.Text != "you are lovely" || m.Automod != nil {
+		t.Errorf("m1 %+v", m)
+	}
+
+	// An approval counts from the owner, as the message stood when approved.
+	stranger, _ := GenerateKeys()
+	amok := func(k *Keys, id string, edited uint64) Obj {
+		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, id, edited, k).JSON()}}
+	}
+	if got := kinds(h.hear(stranger.ID(), amok(stranger, "m2", 10))); got != "" || !slices.Contains(h.heldIDs(), "m2") {
+		t.Errorf("a stranger's approval: %s", got)
+	}
+	if got := kinds(h.hear(owner.ID(), amok(stranger, "m2", 10))); got != "" {
+		t.Errorf("an approval passed on live by another: %s", got)
+	}
+	if got := kinds(h.hear(owner.ID(), amok(owner, "m2", 9))); got != "" {
+		t.Errorf("an approval of an older edit: %s", got)
+	}
+	got = h.hear(owner.ID(), amok(owner, "m2", 10))
+	if kinds(got) != "ReleasedEvent MessageEvent" || got[0].(ReleasedEvent).By != owner.ID() || !h.shown("m2") {
+		t.Errorf("the owner's approval: %s", kinds(got))
+	}
+	// Edited again into what it holds: the approval was of the words before.
+	if got := kinds(h.hear(member, Obj{{"t", "edit"}, {"id", "m2"}, {"x", "kys"}, {"ed", uint64(20)}})); got != "DeletedEvent HeldEvent" {
+		t.Errorf("edited after its approval: %s", got)
+	}
+
+	// An approval that comes before its message: the message is shown when it comes.
+	h.hear(owner.ID(), amok(owner, "m4", 0))
+	if got := kinds(h.hear(member, say("m4", "kys", 4))); got != "MessageEvent" {
+		t.Errorf("approved before it came: %s", got)
+	}
+
+	// A held message taken away: by its writer, or the owner; not by someone else.
+	h.hear("someone else", Obj{{"t", "del"}, {"id", "m2"}})
+	if !slices.Contains(h.heldIDs(), "m2") {
+		t.Error("someone else took a held message away")
+	}
+	if got := kinds(h.hear(member, Obj{{"t", "del"}, {"id", "m2"}})); got != "DeletedEvent" || len(h.heldIDs()) != 0 {
+		t.Errorf("its writer's deletion: %s %v", got, h.heldIDs())
+	}
+
+	// Names: unfit ones are shown as a stand-in, but not the owner's.
+	got = h.hear(member, Obj{{"t", "hi"}, {"n", "xX_n1gger_Xx"}, {"a", false}})
+	if p := got[0].(HelloEvent).Person; p.Name != "Member 1111" {
+		t.Errorf("name %q", p.Name)
+	}
+	h.hear(member, Obj{{"t", "msg"}, {"id", "m5"}, {"x", "hi"}, {"at", uint64(5)}, {"n", "n1gger"}})
+	if m, _ := h.Message("m5"); m.Name != "Member 1111" {
+		t.Errorf("message name %q", m.Name)
+	}
+	if p := h.hear(owner.ID(), Obj{{"t", "hi"}, {"n", "n1gger"}})[0].(HelloEvent).Person; p.Name != "n1gger" {
+		t.Errorf("the owner's name %q", p.Name)
+	}
+}
+
+func TestTheAutomodsRulesAreTheOwnersOrAnAdmins(t *testing.T) {
+	owner, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
+	member, _ := GenerateKeys()
+	h.hear(member.ID(), say("m1", "kys", 1))
+	h.hear(member.ID(), say("m2", "buy my mixtape", 2))
+	rules := func(k *Keys, r AutomodRules, v int64) Obj {
+		return Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, r, v, k).JSON()}}
+	}
+	off := AutomodDefault()
+	off.Level = AutomodOff
+	if got := kinds(h.hear(member.ID(), rules(member, off, 5))); got != "" || h.Automod().Level != AutomodStandard {
+		t.Errorf("a member's rules: %s", got)
+	}
+	// Another room's: not these.
+	other := Obj{{"t", "automod"}, {"a", SignSpaceAutomod("another-room", off, 5, owner).JSON()}}
+	if got := kinds(h.hear(owner.ID(), other)); got != "" {
+		t.Errorf("another room's rules: %s", got)
+	}
+	// The owner's own words: held what was fine; whoever passes them on.
+	mine := AutomodDefault()
+	mine.Block = []string{"mixtape"}
+	h.hear(member.ID(), say("m0", "a mixtape", 0))
+	got := h.hear(member.ID(), rules(owner, mine, 1))
+	if kinds(got) != "AutomodEvent" || len(h.Automod().Block) != 1 {
+		t.Errorf("the owner's rules: %s", kinds(got))
+	}
+	h.hear(member.ID(), say("m3", "another mixtape", 3))
+	if h.shown("m3") || !h.shown("m0") {
+		t.Error("the space's own words not held from then on")
+	}
+	// Turned off: everything held let through, in order. An older version changes nothing.
+	got = h.hear(owner.ID(), rules(owner, off, 2))
+	if kinds(got) != "AutomodEvent ReleasedEvent MessageEvent ReleasedEvent MessageEvent" {
+		t.Errorf("turned off: %s", kinds(got))
+	}
+	if len(h.heldIDs()) != 0 || !h.shown("m1") || !h.shown("m2") || !h.shown("m3") {
+		t.Errorf("still held %v", h.heldIDs())
+	}
+	if got := kinds(h.hear(owner.ID(), rules(owner, mine, 1))); got != "" || h.Automod().Level != AutomodOff {
+		t.Errorf("an older version: %s", got)
+	}
+	if h.MayReview() {
+		t.Error("a member may review")
+	}
+}
+
+func TestACatchingUpHandsOnHeldMessagesTheirApprovalsAndTheRules(t *testing.T) {
+	owner, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
+	member := "1111111111111111111111111111111a"
+	h.hear(member, say("m1", "hello", 1))
+	h.hear(member, say("m2", "kys", 2))
+	h.hear(member, say("m3", "you are a stupid bitch", 3))
+	h.hear(owner.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m3", 0, owner).JSON()}})
+	h.hear(owner.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "gone", 0, owner).JSON()}})
+	h.hear(owner.ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, AutomodDefault(), 2, owner).JSON()}})
+
+	answer := func(amv any) []Obj {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		ask := Obj{{"t", "sync?"}, {"since", uint64(0)}, {"v", int64(0)}, {"av", 0}, {"pv", 0}}
+		if amv != nil {
+			ask = append(ask, Field{"amv", amv})
+		}
+		return h.answerSync("asker", ask, h.roster)
+	}
+	got := answer(int64(0))
+	var ts []string
+	for _, p := range got {
+		x, _ := p.Str("t")
+		ts = append(ts, x)
+	}
+	if strings.Join(ts, " ") != "hist amoks automod" {
+		t.Fatalf("answered %v", ts)
+	}
+	var ids []string
+	for _, x := range got[0].Get("m").([]any) {
+		id, _ := x.(Obj).Str("id")
+		ids = append(ids, id)
+	}
+	if strings.Join(ids, ",") != "m1,m2,m3" {
+		t.Errorf("handed on %v", ids)
+	}
+	if a := got[1].Get("a").([]any); len(a) != 1 || a[0].(Obj).Get("m") != "m3" {
+		t.Errorf("approvals %s", JSON(a))
+	}
+	if v, _ := got[2].Get("a").(Obj).Int("v"); v != 2 {
+		t.Errorf("rules version %d", v)
+	}
+	// The asker has these rules already, or is an older build that didn't say.
+	if len(answer(int64(2))) != 2 || len(answer(nil)) != 3 {
+		t.Error("rules handed on wrongly")
+	}
+
+	// A newcomer handed all that shows what the approval let through, and holds the rest.
+	late := automodChat(t, "asker", owner, h.space)
+	for _, p := range got {
+		late.hear("me", p)
+	}
+	if !late.shown("m1") || !late.shown("m3") || !slices.Equal(late.heldIDs(), []string{"m2"}) {
+		t.Errorf("newcomer: held %v", late.heldIDs())
+	}
+	if late.Automod().Level != AutomodStandard || late.automod == nil || late.automod.Version != 2 {
+		t.Error("newcomer didn't take the rules")
+	}
+}
+
+func TestAnAmoksLotFitsOnePacket(t *testing.T) {
+	keys, _ := GenerateKeys()
+	var a []any
+	for i := range approvalLot {
+		a = append(a, SignAutomodApproval("0123456789abcdef", strings.Repeat("f", 15)+strconv.Itoa(i%10), 1765400000000, keys).JSON())
+	}
+	packet := JSON(Obj{{"t", "amoks"}, {"to", strings.Repeat("a", 32)}, {"a", a}})
+	if n := len(Seal(make([]byte, 32), packet)); n > histLot {
+		t.Errorf("an amoks lot of %d is %d bytes sealed", approvalLot, n)
+	}
+}
+
+func TestAnApprovalThatDoesntCountKeepsNoModeratorsOut(t *testing.T) {
+	owner, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
+	member, _ := GenerateKeys()
+	amok := func(k *Keys, id string, edited uint64) Obj {
+		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, id, edited, k).JSON()}}
+	}
+	huge := uint64(1) << 52
+
+	// Its writer approves their own held message, for every edit to come: not kept, and the owner's still counts.
+	h.hear(member.ID(), say("m1", "kys", 1))
+	if got := kinds(h.hear(member.ID(), amok(member, "m1", huge))); got != "" || len(h.approvals["m1"]) != 0 {
+		t.Errorf("a self-signed approval: %s, %d kept", got, len(h.approvals["m1"]))
+	}
+	if got := kinds(h.hear(owner.ID(), amok(owner, "m1", 0))); got != "ReleasedEvent MessageEvent" {
+		t.Errorf("the owner's approval after a member's: %s", got)
+	}
+
+	// Before its message came, anyone's is kept, one per signer, eight at most: the first received goes. The owner's
+	// still counts, and catching someone up hands on every one kept.
+	var strangers []*Keys
+	for range 9 {
+		k, _ := GenerateKeys()
+		strangers = append(strangers, k)
+		h.hear(k.ID(), amok(k, "m2", huge))
+	}
+	h.hear(strangers[3].ID(), amok(strangers[3], "m2", 1)) // older than its own: changes nothing
+	kept := h.approvals["m2"]
+	if len(kept) != approvalSigners || kept[0].By != strangers[1].ID() || kept[2].Edited != huge {
+		t.Fatalf("kept %d approvals", len(kept))
+	}
+	// A signer's newer one goes to the back, so the first received is the next to go.
+	h.hear(strangers[1].ID(), amok(strangers[1], "m2", huge+1))
+	if kept = h.approvals["m2"]; len(kept) != approvalSigners || kept[0].By != strangers[2].ID() ||
+		kept[approvalSigners-1].By != strangers[1].ID() || kept[approvalSigners-1].Edited != huge+1 {
+		t.Fatalf("a signer's newer approval not at the back")
+	}
+	h.hear(member.ID(), say("m2", "kys", 2))
+	if !slices.Contains(h.heldIDs(), "m2") {
+		t.Fatal("approved by strangers")
+	}
+	if got := kinds(h.hear(owner.ID(), amok(owner, "m2", 0))); got != "ReleasedEvent MessageEvent" {
+		t.Errorf("the owner's approval after strangers': %s", got)
+	}
+	h.mu.Lock()
+	answer := h.answerSync("asker", Obj{{"t", "sync?"}, {"since", uint64(0)}, {"amv", int64(0)}}, h.roster)
+	h.mu.Unlock()
+	handed := 0
+	for _, p := range answer {
+		if x, _ := p.Str("t"); x == "amoks" {
+			handed += len(p.Get("a").([]any))
+		}
+	}
+	if handed != 1+approvalSigners {
+		t.Errorf("handed on %d approvals", handed)
+	}
+}
+
+func TestRulesSignedByAnAdminWaitForTheRosterThatMakesThemOne(t *testing.T) {
+	owner, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
+	admin, _ := GenerateKeys()
+	h.hear("1111111111111111111111111111111a", say("m1", "kys", 1))
+	off := AutomodDefault()
+	off.Level = AutomodOff
+	older := off
+	older.Hold = []string{"older"}
+
+	// A member signs rules of their own with a huge version: kept waiting, never trusted, and they keep no one's out.
+	member, _ := GenerateKeys()
+	strict := AutomodDefault()
+	strict.Level = AutomodStrict
+	h.hear(member.ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, strict, 1<<50, member).JSON()}})
+
+	// Before the roster naming them admin: kept waiting, not taken.
+	h.hear(admin.ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, older, 1, admin).JSON()}})
+	if got := kinds(h.hear(admin.ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, off, 2, admin).JSON()}})); got != "" {
+		t.Errorf("rules before their signer is admin: %s", got)
+	}
+	if h.Automod().Level != AutomodStandard || len(h.heldIDs()) != 1 {
+		t.Fatal("rules taken before their signer is admin")
+	}
+	// Rules signed wrongly never wait.
+	forged := SignSpaceAutomod(h.room, AutomodDefault(), 3, admin)
+	forged.Sig = strings.Repeat("0", 128)
+	h.hear(admin.ID(), Obj{{"t", "automod"}, {"a", forged.JSON()}})
+
+	// The roster naming them admin comes: the newest waiting rules are taken, and what they let through shown.
+	next := h.Roster().Next()
+	next.GrantAdmin(owner, admin.ID())
+	roster := Obj{{"t", "roster"}, {"r", next.SignedBy(owner).JSON()}}
+	got := h.hear(owner.ID(), roster)
+	if kinds(got) != "RosterEvent AutomodEvent ReleasedEvent MessageEvent" {
+		t.Fatalf("roster: %s", kinds(got))
+	}
+	if r := h.Automod(); r.Level != AutomodOff || len(r.Hold) != 0 || h.automod.Version != 2 {
+		t.Errorf("rules taken: %+v", r)
+	}
+	// What they overtook is dropped; the member's, newer but untrusted, still waits.
+	if len(h.waiting) != 1 || h.waiting[0].By != member.ID() {
+		t.Errorf("%d rules waiting", len(h.waiting))
+	}
+	// Each signer's newest waits, the newest at the back; past eight signers the first received goes.
+	var signers []*Keys
+	for range rulesSigners {
+		k, _ := GenerateKeys()
+		signers = append(signers, k)
+		h.hear(k.ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, strict, 10, k).JSON()}})
+	}
+	h.hear(signers[0].ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, strict, 11, signers[0]).JSON()}})
+	if len(h.waiting) != rulesSigners || h.waiting[0].By != signers[1].ID() ||
+		h.waiting[rulesSigners-1].By != signers[0].ID() || h.waiting[rulesSigners-1].Version != 11 {
+		t.Errorf("waiting %d", len(h.waiting))
+	}
+	if !h.shown("m1") {
+		t.Error("what the rules let through not shown")
+	}
+}
+
+func TestOnesOwnEditIsLookedAtAsASendIs(t *testing.T) {
+	owner, _ := GenerateKeys()
+	space := CreateSpace("Automod", owner)
+	member, _ := GenerateKeys()
+	h := automodChat(t, member.ID(), owner, space)
+	mine := msg("m1", member.ID(), "hello", 1)
+	h.mu.Lock()
+	h.take(mine)
+	h.mu.Unlock()
+	// The edit is checked before anything is said, so a refused one needs no hub.
+	var blocked *AutomodBlockedError
+	if err := h.Edit("m1", "n1gg3r"); !errors.As(err, &blocked) || blocked.Verdict.Reasons[0].Category != AutomodSlur {
+		t.Fatalf("a blocked edit: %v", err)
+	}
+	if m, _ := h.Message("m1"); m.Text != "hello" || m.Automod != nil {
+		t.Errorf("a refused edit changed it: %+v", m)
+	}
+	// What it would hold, and the owner's own edits, are said: the live test tries those.
+}

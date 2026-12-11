@@ -7,9 +7,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -273,5 +275,177 @@ func TestLiveAHeldRosterIsBelievedWhereTheOwnerSignedItAndACloseSaysItsCode(t *t
 	_ = d2.Close()
 	if c := wait(mine); c != 0 {
 		t.Fatalf("own close said %d, not 0", c)
+	}
+}
+
+func TestLiveTheAutomodBlocksHoldsLetsThroughAndHandsOnItsRules(t *testing.T) {
+	url := liveHub(t)
+	owner, _ := GenerateKeys()
+	space := CreateSpace("Automod", owner)
+	a := connect(t, url, owner)
+	chatA := openChat(t, a, space, "Owner")
+	b := connect(t, url, nil)
+	chatB := openChat(t, b, space, "Member")
+	c := connect(t, url, nil)
+	chatC := openChat(t, c, space, "Other member")
+	time.Sleep(500 * time.Millisecond)
+
+	// What it blocks never goes out.
+	const blockedText, heldText = "n1gg3r", "you are a stupid bitch"
+	heardBlocked := chatC.Expect(func(e ChatEvent) bool {
+		switch x := e.(type) {
+		case MessageEvent:
+			return x.Message.Text == blockedText
+		case HeldEvent:
+			return x.Message.Text == blockedText
+		}
+		return false
+	})
+	var blocked *AutomodBlockedError
+	if _, err := chatB.Send(blockedText); !errors.As(err, &blocked) || !strings.Contains(err.Error(), "blocked by the automod: slur") {
+		t.Fatalf("sent what the automod blocks: %v", err)
+	}
+
+	// What it holds goes out held: its writer sees it, the owner is told, another member isn't shown it.
+	isHeld := func(e ChatEvent) bool { x, ok := e.(HeldEvent); return ok && x.Message.Text == heldText }
+	heldA, heldC := chatA.Expect(isHeld), chatC.Expect(isHeld)
+	sent, err := chatB.Send(heldText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent.Automod == nil || sent.Automod.Action != AutomodHold || !slices.Contains(texts(chatB), heldText) {
+		t.Fatalf("its writer's copy isn't marked held: %+v", sent.Automod)
+	}
+	e, err := heldA(within(5 * time.Second))
+	if err != nil {
+		t.Fatal("the owner wasn't told:", err)
+	}
+	h := e.(HeldEvent)
+	if h.Verdict.Reasons[0].Category != AutomodHarassment {
+		t.Errorf("held for %+v", h.Verdict.Reasons)
+	}
+	if !chatA.MayReview() || chatC.MayReview() {
+		t.Error("who may review")
+	}
+	if _, err := heldC(within(5 * time.Second)); err != nil {
+		t.Fatal("the other member didn't hold it:", err)
+	}
+	if slices.Contains(texts(chatC), heldText) || len(chatC.Held()) != 1 {
+		t.Fatalf("a member is shown what is held: %q, %d held", texts(chatC), len(chatC.Held()))
+	}
+	if _, err := heardBlocked(within(200 * time.Millisecond)); err == nil {
+		t.Fatal("what the automod blocks went out")
+	}
+	// A member can't let it through.
+	if err := chatC.Approve(h.Message.ID); err == nil {
+		t.Fatal("a member let a held message through")
+	}
+
+	// The owner lets it through: everyone is shown it.
+	shown := chatC.Expect(said(heldText))
+	if err := chatA.Approve(h.Message.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shown(within(5 * time.Second)); err != nil {
+		t.Fatal("c wasn't shown it once let through:", err)
+	}
+	if len(chatA.Held()) != 0 || len(chatC.Held()) != 0 || !slices.Contains(texts(chatA), heldText) {
+		t.Fatal("still held once let through")
+	}
+
+	// Someone who comes later is handed the approval with the history, signed by the owner.
+	d := connect(t, url, nil)
+	chatD := openChat(t, d, space, "Late")
+	time.Sleep(1500 * time.Millisecond)
+	if !slices.Contains(texts(chatD), heldText) || len(chatD.Held()) != 0 {
+		t.Fatalf("the latecomer: %q, %d held", texts(chatD), len(chatD.Held()))
+	}
+
+	// One's own edit is looked at as a send is: refused where it would be blocked, marked held where it would be held
+	// (and the others hold it). The owner's isn't looked at.
+	fine := chatC.Expect(said("a fine message"))
+	mine, err := chatB.Send("a fine message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fine(within(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chatB.Edit(mine.ID, blockedText); !errors.As(err, &blocked) {
+		t.Fatalf("edited into what the automod blocks: %v", err)
+	}
+	heldEdit := chatC.Expect(func(e ChatEvent) bool { x, ok := e.(HeldEvent); return ok && x.Message.ID == mine.ID })
+	if err := chatB.Edit(mine.ID, heldText); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := chatB.Message(mine.ID); m.Automod == nil || m.Automod.Action != AutomodHold {
+		t.Fatalf("its writer's edited copy isn't marked held: %+v", m.Automod)
+	}
+	if _, err := heldEdit(within(5 * time.Second)); err != nil {
+		t.Fatal("c didn't hold the edit:", err)
+	}
+	ownersMsg, err := chatA.Send("from the owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chatA.Edit(ownersMsg.ID, "kys"); err != nil {
+		t.Fatalf("the owner's edit was looked at: %v", err)
+	}
+
+	// Rules are signed, and only by the owner or an admin: a member can't set them, and rules a member signs and
+	// says anyway are not believed.
+	off := chatB.Automod()
+	off.Level = AutomodOff
+	var notAllowed ErrNotAllowed
+	if err := chatB.SetAutomod(off); !errors.As(err, &notAllowed) || !strings.Contains(err.Error(), "only the owner and admins") {
+		t.Fatalf("a member set the automod: %v", err)
+	}
+	if err := chatB.say(Obj{{"t", "automod"}, {"a", SignSpaceAutomod(chatB.Room(), off, 99, b.Keys()).JSON()}}, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if chatC.Automod().Level != AutomodStandard {
+		t.Fatal("c took rules a member signed")
+	}
+
+	// The owner turns it off: what it would have held or blocked is shown.
+	isLevel := func(l AutomodLevel) func(ChatEvent) bool {
+		return func(e ChatEvent) bool { x, ok := e.(AutomodEvent); return ok && x.Rules.Level == l }
+	}
+	offB, offC := chatB.Expect(isLevel(AutomodOff)), chatC.Expect(isLevel(AutomodOff))
+	if err := chatA.SetAutomod(off); err != nil {
+		t.Fatal(err)
+	}
+	for _, wait := range []func(context.Context) (ChatEvent, error){offB, offC} {
+		if _, err := wait(within(5 * time.Second)); err != nil {
+			t.Fatal("the owner's rules weren't taken:", err)
+		}
+	}
+	plain := chatC.Expect(said("kys"))
+	if _, err := chatB.Send("kys"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plain(within(5 * time.Second)); err != nil {
+		t.Fatal("held with the automod off:", err)
+	}
+
+	// A bad name is shown as a stand-in, once it is back on.
+	on := chatA.Automod()
+	on.Level = AutomodStandard
+	onC := chatC.Expect(isLevel(AutomodStandard))
+	if err := chatA.SetAutomod(on); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := onC(within(5 * time.Second)); err != nil {
+		t.Fatal("the rules weren't taken:", err)
+	}
+	named := chatC.Expect(func(e ChatEvent) bool { x, ok := e.(HelloEvent); return ok && x.Person.ID == b.ID() })
+	chatB.Rename("xX_n1gger_Xx")
+	e, err = named(within(5 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.(HelloEvent).Person.Name; got != "Member "+b.ID()[:4] {
+		t.Fatalf("shown as %q", got)
 	}
 }

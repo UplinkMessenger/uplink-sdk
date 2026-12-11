@@ -130,7 +130,8 @@ func TestJSONIsTheAppsOwn(t *testing.T) {
 // A chat with no hub, to try what it does with what it hears.
 func bareChat(me string, roster *Roster) *SpaceChat {
 	return &SpaceChat{me: me, roster: roster, byID: map[string]*Message{}, present: map[string]Person{},
-		pendingEdits: map[string]pendingEdit{}, pendingDeletes: map[string]string{}}
+		pendingEdits: map[string]pendingEdit{}, pendingDeletes: map[string]string{}, held: map[string]*Message{},
+		approvals: map[string][]*AutomodApproval{}}
 }
 
 func msg(id, from, text string, at uint64) *Message {

@@ -41,7 +41,8 @@ const TYPING_EVERY = 3000;
 type State = 'idle' | 'connecting' | 'open' | 'retrying' | 'replaced' | 'removed' | 'banned' | 'broken';
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  const said = err instanceof Error ? err.message : String(err);
+  return model.automodRefusal(said) ?? said;
 }
 
 /** What `uplink-embed` says: the message, which of its cards, the button clicked (null for the card itself) and the link. */
@@ -356,6 +357,10 @@ export class UplinkChat extends HTMLElement {
       case 'deleted':
         if (this.#store.drop(e.id)) this.#dropped(e.id);
         break;
+      case 'released':
+        // One's own, let through by a moderator: no longer marked held.
+        if (this.#store.released(e.id)) this.#draw();
+        break;
       case 'hello':
         this.#people.set(e.person.id, e.person);
         this.#drawTop();
@@ -573,7 +578,7 @@ export class UplinkChat extends HTMLElement {
       const m = row.message;
       const quoted = m.replyTo ? this.#store.get(m.replyTo) : undefined;
       const count = threads.get(m.id)?.count ?? 0;
-      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}|${count}`;
+      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}|${count}|${m.automod?.action ?? ''}`;
       let e = this.#rowEls.get(m.id);
       if (!e || e.dataset.sig !== sig) {
         e = this.#rowEl(row, live, quoted, m === root ? null : count);
@@ -655,6 +660,10 @@ export class UplinkChat extends HTMLElement {
       else text.append(p.text);
     }
     if (m.edited != null) text.append(el('span', { class: 'edited', textContent: '(edited)' }));
+    // One's own the automod held as it went: others see it once a moderator lets it through.
+    if (m.automod?.action === 'hold') {
+      text.append(el('span', { class: 'held', textContent: 'Held for review', title: 'Others see it once a moderator lets it through.' }));
+    }
     if (text.childNodes.length) e.append(text);
     if (!live) m.embeds.forEach((x, i) => e.append(this.#embedEl(m, x, i)));
     // The way into its thread: a feed's post's comments, always where one may comment; a chat message's, once it has one.

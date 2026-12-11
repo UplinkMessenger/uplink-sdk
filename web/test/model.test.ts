@@ -21,6 +21,7 @@ import {
   threadLabel,
   threadsOf,
   typingLine,
+  automodRefusal,
 } from '../src/model.ts';
 
 const msg = (id: string, from: string, at: number, extra: Partial<Message> = {}): Message => ({
@@ -197,4 +198,21 @@ test('threads: counted under the message they hang from, and kept out of the mai
   assert.equal(threadLabel(2, false), '2 replies');
   assert.equal(newLabel(1, 'post'), '1 new post');
   assert.equal(newLabel(4, 'comment'), '4 new comments');
+});
+
+test('a send the automod blocks is said plainly; anything else is left as it is', () => {
+  assert.equal(automodRefusal('blocked by the automod: slur'), "Not sent: this space's automod blocks a slur. Change it and send again.");
+  assert.equal(automodRefusal('blocked by the automod: custom'), "Not sent: this space's automod blocks a word this space blocks. Change it and send again.");
+  assert.equal(automodRefusal('not connected yet'), null);
+});
+
+test('one\'s own message, held as it went, is no longer marked once let through', () => {
+  const s = new Store();
+  const verdict = { action: 'hold' as const, severity: 3, reasons: [{ category: 'harassment' as const, severity: 3, match: 'b***h' }] };
+  s.add(msg('a', 'me', 1, { automod: verdict }));
+  assert.equal(s.get('a')?.automod?.action, 'hold');
+  assert.equal(s.released('a'), true);
+  assert.equal(s.get('a')?.automod, undefined);
+  assert.equal(s.released('a'), false, 'nothing left to clear');
+  assert.equal(s.released('nope'), false);
 });

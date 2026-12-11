@@ -244,7 +244,8 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
     let keys_b = Keys::generate();
     let b = Hub::connect(&url, keys_b.clone(), "sdk-test").await.unwrap();
     let chat_b = SpaceChat::open(&b, space.clone(), "Member").await.unwrap();
-    let c = Hub::connect(&url, Keys::generate(), "sdk-test").await.unwrap();
+    let keys_c = Keys::generate();
+    let c = Hub::connect(&url, keys_c.clone(), "sdk-test").await.unwrap();
     let chat_c = SpaceChat::open(&c, space.clone(), "Other member").await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -279,6 +280,14 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
 
     // Only the owner, or one who manages messages above its writer, lets it through.
     assert!(matches!(chat_c.approve(&held.0.id), Err(Error::NotAllowed(_))));
+    // A member's own approval, signed for an edit far in the future, neither lets it through nor shuts out the
+    // owner's: kept, so a latecomer hears it too.
+    let late = uplink_core::AutomodApproval::sign(&space.chat_room(), &held.0.id, 9_007_199_254_740_991, &keys_c);
+    let said = serde_json::json!({"t": "amok", "a": late.to_json()});
+    let sealed = uplink_core::crypto::seal(&space.key(), said.to_string().as_bytes());
+    c.send_room(&space.chat_room(), &sealed, true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(chat_a.held().len(), 1, "a member's approval let it through");
 
     // The owner lets it through: everyone is shown it.
     let mut rx_c = chat_c.events();
@@ -291,10 +300,22 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
     assert_eq!(released, Some((held.0.id.clone(), a.id().to_string())));
     assert!(next_message(&mut rx_c, text).await, "c was shown it once let through");
     assert!(chat_a.held().is_empty() && chat_c.held().is_empty());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let own = chat_b.messages().into_iter().find(|m| m.text == text).unwrap();
+    assert_eq!(own.automod, None, "its writer's copy is no longer marked held");
     assert!(chat_a.messages().iter().any(|m| m.text == text));
 
-    // Someone who comes later is handed the approval with the history, signed by the owner.
-    let d = Hub::connect(&url, Keys::generate(), "sdk-test").await.unwrap();
+    // Someone who comes later is handed the approval with the history, signed by the owner. Their name sorts first, so
+    // they answer the next newcomer's catching up (below) and hold every approval said; the owner, who says its own
+    // without taking it, never does.
+    let first = [a.id(), b.id(), c.id()].into_iter().min().unwrap().to_string();
+    let keys_d = loop {
+        let k = Keys::generate();
+        if k.id() < first {
+            break k;
+        }
+    };
+    let d = Hub::connect(&url, keys_d, "sdk-test").await.unwrap();
     let chat_d = SpaceChat::open(&d, space.clone(), "Late").await.unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(
@@ -373,7 +394,80 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
     .await;
     assert_eq!(named, Some(format!("Member {}", &b_id[..4])));
 
+    // One's own edits are looked at too: what it would block is refused and the message left as it was; what it
+    // would hold is marked held, and held by the others.
+    let fine = chat_b.send("all good here").await.unwrap();
+    assert!(next_message(&mut rx_c, "all good here").await);
+    let err = chat_b.edit(&fine.id, "n1gg3r").unwrap_err();
+    assert!(matches!(&err, Error::Blocked(why) if why == "slur"), "{err}");
+    let mine = |chat: &SpaceChat| chat.messages().into_iter().find(|m| m.id == fine.id);
+    assert_eq!(mine(&chat_b).map(|m| m.text), Some("all good here".to_string()));
+    chat_b.edit(&fine.id, "ok you dumb bitch").unwrap();
+    let marked = mine(&chat_b).unwrap();
+    assert_eq!(marked.text, "ok you dumb bitch");
+    assert_eq!(marked.automod.map(|v| v.action), Some(AutomodAction::Hold));
+    let held_again = next_event(&mut rx_c, |e| match e {
+        ChatEvent::Held { message, .. } if message.id == fine.id => Some(message.text),
+        _ => None,
+    })
+    .await;
+    assert_eq!(held_again.as_deref(), Some("ok you dumb bitch"));
+    assert!(mine(&chat_c).is_none(), "c took the edited message out of sight");
+
     for x in [a, b, c, d, e] {
+        x.close();
+    }
+}
+
+#[tokio::test]
+async fn rules_signed_before_the_roster_naming_their_signer_admin_are_taken_with_it() {
+    let Some(url) = hub_url() else { return };
+    let owner = Keys::generate();
+    let space = Space::create("Waiting rules", Some(&owner));
+    let a = Hub::connect(&url, owner.clone(), "sdk-test").await.unwrap();
+    let chat_a = SpaceChat::open(&a, space.clone(), "Owner").await.unwrap();
+    let keys_b = Keys::generate();
+    let b = Hub::connect(&url, keys_b.clone(), "sdk-test").await.unwrap();
+    let _chat_b = SpaceChat::open(&b, space.clone(), "Admin to be").await.unwrap();
+    let keys_m = Keys::generate();
+    let m = Hub::connect(&url, keys_m.clone(), "sdk-test").await.unwrap();
+    let _chat_m = SpaceChat::open(&m, space.clone(), "Member who never will be").await.unwrap();
+    let c = Hub::connect(&url, Keys::generate(), "sdk-test").await.unwrap();
+    let chat_c = SpaceChat::open(&c, space.clone(), "Member").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let say = |hub: &Hub, rules: &SpaceAutomod| {
+        let said = serde_json::json!({"t": "automod", "a": rules.to_json()});
+        let sealed = uplink_core::crypto::seal(&space.key(), said.to_string().as_bytes());
+        hub.send_room(&space.chat_room(), &sealed, false).unwrap();
+    };
+
+    // A member who will never be an admin signs rules of their own with a huge version; then b, not yet an admin,
+    // signs strict rules. c hears both first, and can take neither yet.
+    let off = AutomodRules {
+        level: AutomodLevel::Off,
+        ..AutomodRules::default()
+    };
+    say(&m, &SpaceAutomod::sign(&space.chat_room(), off, 9_007_199_254_740_991, &keys_m));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let strict = AutomodRules {
+        level: AutomodLevel::Strict,
+        ..AutomodRules::default()
+    };
+    say(&b, &SpaceAutomod::sign(&space.chat_room(), strict, 1, &keys_b));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(chat_c.automod().level, AutomodLevel::Standard);
+
+    // The owner names b admin: c takes the rules waiting on it.
+    let mut rx_c = chat_c.events();
+    chat_a.grant_admin(b.id()).unwrap();
+    let taken = next_event(&mut rx_c, |e| match e {
+        ChatEvent::Automod(r) => Some(r.level),
+        _ => None,
+    })
+    .await;
+    assert_eq!(taken, Some(AutomodLevel::Strict));
+    assert_eq!(chat_c.automod().level, AutomodLevel::Strict);
+    for x in [a, b, m, c] {
         x.close();
     }
 }

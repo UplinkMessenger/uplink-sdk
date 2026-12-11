@@ -92,6 +92,7 @@ header { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 
 .time { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .edited { font-size: 11px; color: var(--ink-3); margin-left: 4px; }
+.held { font-size: 11px; color: var(--ink-3); margin-left: 6px; padding: 0 6px; border: 1px solid var(--rule-2, var(--ink-3)); border-radius: 999px; white-space: nowrap; }
 .quote { display: flex; gap: 4px; align-items: baseline; max-width: 100%; margin: 2px 0 1px; padding: 0 0 0 8px; border: 0; border-left: 2px solid var(--line-2); background: none; color: var(--ink-2); font-size: 12px; text-align: left; overflow: hidden; }
 .quote b { font-weight: 600; white-space: nowrap; }
 .embed { --embed-accent: var(--line-2); max-width: min(100%, 420px); margin: 4px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--embed-accent); border-radius: var(--radius-sm); background: var(--panel); display: grid; gap: 6px; }

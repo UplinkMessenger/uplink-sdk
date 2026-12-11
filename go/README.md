@@ -56,6 +56,7 @@ e, err := heard(ctx) // the first message after Expect, or ctx's error
 | `Roster`, `Role` | A space's signed roles: who may write (or only comment, under posts), moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
 | `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`SendOptions.Embeds`): title, facts, buttons, a link and the app's own data |
+| `AutomodCheck`, `AutomodCheckName`, `AutomodRules` | The automod (`../automod/README.md`): a message shown, held for a moderator or blocked, a name fit to show; in `SpaceChat`, `Held`, `Approve`, `SetAutomod`, signed beside the roster |
 | `JSON`, `ParseJSON`, `Obj` | JSON as the app writes it (what is signed must match byte for byte), keeping the order of keys |
 
 ## Tests
@@ -65,5 +66,6 @@ go test ./...                                              # the shared vectors 
 UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub go test ./...      # and against a relay of your own
 ```
 
-With a relay running, the live tests have two installs talk, a latecomer catch up (edits and all), a ban hold, and Go
-and the Rust core hear each other (`cargo build --example chat` at the repository's root first).
+With a relay running, the live tests have two installs talk, a latecomer catch up (edits and all), a ban hold, the
+automod block, hold and let through (the approval handed to a latecomer), and Go and the Rust core hear each other
+(`cargo build --example chat` at the repository's root first).

@@ -2,7 +2,7 @@
 // A relay of your own for it: `dart run bin/relay.dart --port 8787` in github.com/UplinkMessenger/uplink-relay.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type ChatEvent, Hub, Keys, Roster, Space, SpaceChat, seal } from '../src/index.ts';
+import { AutomodApproval, type ChatEvent, Hub, Keys, Roster, Space, SpaceAutomod, SpaceChat, seal } from '../src/index.ts';
 
 const url = process.env.UPLINK_TEST_HUB;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -140,8 +140,11 @@ test('the automod: blocked unsent, held until the owner lets it through, the app
 
   // The owner lets it through: everyone is shown it.
   const shown = chatC.next(said('you are a stupid bitch'));
+  const unmarked = chatB.next((e) => (e.type === 'released' && e.id === h.message.id ? true : undefined));
   chatA.approve(h.message.id);
   assert.ok(await shown, 'c was shown it once let through');
+  assert.ok(await unmarked, 'its writer is told');
+  assert.equal(chatB.messages.find((m) => m.id === h.message.id)?.automod, undefined, 'and it is no longer marked');
   assert.equal(chatA.held.length, 0);
 
   // Someone who comes later is handed the approval with the history, signed by the owner.
@@ -168,4 +171,44 @@ test('the automod: blocked unsent, held until the owner lets it through, the app
   assert.equal(await named, `Member ${b.id.slice(0, 4)}`);
 
   for (const x of [a, b, c, d]) x.close();
+});
+
+test('the automod: a member\'s own approval stands in nobody\'s way; an admin\'s rules heard before their roster are taken with it', { skip: !url, timeout: 30_000 }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Automod holes', owner);
+  const a = await Hub.connect(url!, owner, 'sdk-test');
+  const chatA = await SpaceChat.open(a, space, 'Owner');
+  const bKeys = Keys.generate();
+  const b = await Hub.connect(url!, bKeys, 'sdk-test');
+  const chatB = await SpaceChat.open(b, space, 'Member');
+  const c = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatC = await SpaceChat.open(c, space, 'Other');
+  await sleep(500);
+
+  // The member approves their own held message with an edit far in the future, then the owner lets it through.
+  const held = chatA.next((e) => (e.type === 'held' ? e : undefined));
+  const sent = await chatB.send('you are a stupid bitch');
+  await held;
+  const forged = AutomodApproval.sign(space.chatRoom, sent.id, Number.MAX_SAFE_INTEGER, bKeys);
+  b.sendRoom(space.chatRoom, seal(space.key, JSON.stringify({ t: 'amok', a: forged.toJson() })));
+  await sleep(300);
+  assert.equal(chatC.held.length, 1, 'still held after the member\'s own approval');
+  const shown = chatC.next(said('you are a stupid bitch'));
+  chatA.approve(sent.id);
+  assert.ok(await shown, 'the owner\'s approval counts all the same');
+
+  // A member's own rules, at a version far ahead, then an admin's said before the roster that makes them one: the
+  // member's never taken, the admin's taken once it comes.
+  const mine = SpaceAutomod.sign(space.chatRoom, { ...chatC.automod, level: 'off' }, 1_000_000, bKeys);
+  b.sendRoom(space.chatRoom, seal(space.key, JSON.stringify({ t: 'automod', a: mine.toJson() })));
+  const admin = Keys.generate();
+  const rules = SpaceAutomod.sign(space.chatRoom, { ...chatC.automod, level: 'strict' }, 1, admin);
+  a.sendRoom(space.chatRoom, seal(space.key, JSON.stringify({ t: 'automod', a: rules.toJson() })));
+  await sleep(300);
+  assert.equal(chatC.automod.level, 'standard', 'not trusted yet');
+  const strict = chatC.next((e) => (e.type === 'automod' && e.rules.level === 'strict' ? true : undefined));
+  chatA.setRole(admin.id, 'admin');
+  assert.ok(await strict, 'taken with the roster that makes its signer an admin');
+
+  for (const x of [a, b, c]) x.close();
 });

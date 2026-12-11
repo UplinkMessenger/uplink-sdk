@@ -119,7 +119,9 @@ It makes a space (and the key that owns it), gives the two lines for a site, and
 - people here, with a role, or who wrote lately: give roles, remove, ban, and mute in calls for a space with calls;
 - the banned, to unban;
 - writing as the team;
-- the newest messages, to delete for everyone.
+- the newest messages, to delete for everyone;
+- the automod: its level, whether unfit names are hidden, and the space's own blocked and held words;
+- what the automod held for review, with why: let it through for everyone, or remove it.
 
 The key is held in the tab's memory while it is open and is never sent anywhere: the page has no server. Keep the
 owner's key somewhere safe. Nobody can get it back, and whoever has it owns the space.

@@ -125,6 +125,31 @@ Some(&post.id))`; Go: `uplink.PermComment` and `chat.SendWith(text, uplink.SendO
 may only comment is dropped. `<uplink-chat mode="feed">` lays a space out this way and its dashboard sets the roster up
 ("Leaders post, everyone comments"); a second space, where newcomers write as members, is the room anyone talks in.
 
+## The automod
+
+Every space has one, on by default. Each reader's device reads each message as it comes (the chat is sealed, so no
+server can): slurs, hate and urging self-harm are blocked; threats, abuse aimed at someone and scams are held until the
+owner or a moderator lets them through; swearing is fine. It is no language model. It reads words after undoing the
+usual ways of hiding them (look-alike letters, accents, digits for letters, letters spaced out or repeated), from one
+lexicon every library carries alike (`automod/`, its rules in `automod/README.md`, held to `vectors/automod.json`).
+
+```ts
+await chat.send('n1gg3r');               // refused: "blocked by the automod: slur"; nothing is sent
+const m = await chat.send('kys loser');  // blocked too (self-harm); a threat or an insult aimed at someone is sent,
+                                         // marked m.automod.action === 'hold', and shown to nobody else yet
+chat.on((e) => e.type === 'held' && console.log('to review:', e.message.text, e.verdict.reasons));
+for (const { message } of chat.held) chat.approve(message.id);  // the owner or a moderator: shown to everyone
+chat.setAutomod({ ...chat.automod, level: 'strict', block: ['mixtape'] });  // signed, for everyone in the space
+```
+
+Levels: `off`, `relaxed` (only the worst blocked), `standard`, `strict` (insults and swearing held too). A space's own
+words are blocked or held as well, and an unfit name is shown as "Member" and four letters of the id. The owner and
+whoever may manage messages are never held. Rust: `uplink_core::automod`, `chat.approve`, `chat.set_automod`; Go:
+`AutomodCheck`, `chat.Approve`, `chat.SetAutomod`; Dart: `automodCheck`, `chat.approve`, `chat.setAutomod`. The
+dashboard and `<uplink-chat>` show it: what is held waits in the dashboard's review list, and a visitor is told why a
+message wasn't sent, or that theirs is held. Uplink's app reads the same lexicon, and its circles set the rules for
+all their spaces at once.
+
 ## From the command line
 
 `uplink` (in `cli/`, `cargo install --path cli`) makes a space and runs it without writing any code:
@@ -179,6 +204,9 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
   a live relay
 - [x] **Global chat:** create a space for a platform, owned by the platform's key, with signed roles for moderators
   ([the guide](https://satellite.im/docs/sdk/global-chat/), and `uplink new` / `uplink keep` from the command line)
+- [x] **Automod** in every library alike: hate, slurs and threats blocked or held without a language model, a review
+  list for moderators, unfit names hidden (`automod/`)
+- [ ] **A local model's second look** at what is held, from the SDK (the app has one: Qwen, Ollama or llama-server)
 - [ ] **Embed a circle's spaces** through one platform-agnostic API
 - [ ] **UI kits** for Flutter, React Native, iOS and Android that match the app's look and behaviour
 - [x] **Drop-in modules:** live chat, global chat and more, with a web dashboard for admins (`<uplink-chat>` in
