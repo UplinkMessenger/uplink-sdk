@@ -8,15 +8,18 @@
 //! uplink keep                    # stay in the room, so whoever comes is handed the history and the roster
 //! ```
 //!
-//! The space and its owner's key come from `UPLINK_SPACE` and `UPLINK_KEY` (or `--space` and `--key`); the relay from
-//! `UPLINK_HUB` (or `--hub`), else the relay the link names, else Uplink's own.
+//! The space and its owner's key come from `UPLINK_SPACE` and `UPLINK_KEY` (or `--space` and `--key-file`); the relay
+//! from `UPLINK_HUB` (or `--hub`), else the relay the link names, else Uplink's own. The space's roster, once heard, is
+//! kept in a file (`--state`), so a command run later starts from it and not from the space's first roles.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use uplink_core::hub::ConnectOptions;
 use uplink_core::{
-    ChatEvent, Embed, EmbedAction, EmbedField, Error, Hub, Keys, Message, Space, SpaceChat,
+    ChatEvent, Embed, EmbedAction, EmbedField, Error, Hub, Keys, Message, Roster, Space, SpaceChat,
     SpaceKind,
 };
 
@@ -26,7 +29,9 @@ Making one:
   uplink new <name> [--kind text|voice|files|open] [--relay <host>]
       Makes a key and a space it owns, and prints both. Keep them: UPLINK_KEY is the
       space's owner (whoever holds it decides its roles), UPLINK_SPACE is its link.
-  uplink keys                  Makes a key alone.
+      With --key-file <path> that isn't there yet, the key goes in it (readable by you
+      alone) and is not printed.
+  uplink keys                  Makes a key alone (--key-file as above).
   uplink id                    The name (id) of UPLINK_KEY: what others see you as.
   uplink info [<link>]         What a link holds.
 
@@ -46,11 +51,18 @@ In it (as UPLINK_KEY, in UPLINK_SPACE):
                                again now and then so the relay keeps it. Run it on your server.
 
 Options:
-  --key <hex>      The key (64 hex digits). Default: UPLINK_KEY.
+  --key-file <path> The key, in a file of its own: 64 hex digits, or a line UPLINK_KEY=<hex>.
+                   Default: the key in UPLINK_KEY. (--key <hex> still works, but leaves the key in
+                   the shell's history and the list of running programs.)
+  --state <dir>    Where the space's roster is kept between runs. Default: UPLINK_STATE, else
+                   beside --key-file, else ~/.local/state/uplink.
   --space <link>   The space's link. Default: UPLINK_SPACE.
   --hub <url>      The relay's hub. Default: UPLINK_HUB, else the relay the link names,
                    else wss://satellite.im/hub.
   --name <name>    The name written under. Default: UPLINK_NAME, else the space's name.
+  --allow-v1       Sign in to a hub that offers only the older sign-in, which names no hub: that
+                   hub could answer as you elsewhere. Also UPLINK_ALLOW_V1=1.
+  --allow-insecure Take a ws:// hub that isn't on this machine.
 "##;
 
 /// What the command line said.
@@ -58,6 +70,10 @@ Options:
 struct Args {
     words: Vec<String>,
     key: Option<String>,
+    key_file: Option<PathBuf>,
+    state: Option<PathBuf>,
+    allow_v1: bool,
+    allow_insecure: bool,
     space: Option<String>,
     hub: Option<String>,
     name: Option<String>,
@@ -75,6 +91,10 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         let mut value = |flag: &str| it.next().ok_or(format!("{flag} needs a value"));
         match w.as_str() {
             "--key" => a.key = Some(value("--key")?),
+            "--key-file" => a.key_file = Some(value("--key-file")?.into()),
+            "--state" => a.state = Some(value("--state")?.into()),
+            "--allow-v1" => a.allow_v1 = true,
+            "--allow-insecure" => a.allow_insecure = true,
             "--space" => a.space = Some(value("--space")?),
             "--hub" => a.hub = Some(value("--hub")?),
             "--name" => a.name = Some(value("--name")?),
@@ -104,12 +124,77 @@ fn env(name: &str) -> Option<String> {
 
 impl Args {
     fn keys(&self) -> Result<Keys, String> {
-        let hex = self
-            .key
-            .clone()
-            .or_else(|| env("UPLINK_KEY"))
-            .ok_or("no key: set UPLINK_KEY (uplink new makes one) or pass --key".to_string())?;
+        if let Some(hex) = &self.key {
+            return Keys::from_hex(hex.trim())
+                .map_err(|_| "--key is not a key (64 hex digits)".into());
+        }
+        if let Some(path) = &self.key_file {
+            let text =
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            warn_if_others_read(path);
+            return key_in(&text)
+                .ok_or_else(|| format!("{} holds no key (64 hex digits)", path.display()));
+        }
+        let hex = env("UPLINK_KEY").ok_or(
+            "no key: set UPLINK_KEY (uplink new makes one) or pass --key-file".to_string(),
+        )?;
         Keys::from_hex(hex.trim()).map_err(|_| "UPLINK_KEY is not a key (64 hex digits)".into())
+    }
+
+    /// Whether a key was given at all.
+    fn has_key(&self) -> bool {
+        self.key.is_some()
+            || self.key_file.as_ref().is_some_and(|p| p.exists())
+            || env("UPLINK_KEY").is_some()
+    }
+
+    fn connect_options(&self) -> ConnectOptions {
+        ConnectOptions {
+            allow_v1: self.allow_v1 || env("UPLINK_ALLOW_V1").is_some_and(|v| v != "0"),
+            allow_insecure: self.allow_insecure,
+        }
+    }
+
+    /// Where `space`'s roster is kept between runs.
+    fn roster_file(&self, space: &Space) -> Option<PathBuf> {
+        let dir = self
+            .state
+            .clone()
+            .or_else(|| env("UPLINK_STATE").map(PathBuf::from))
+            .or_else(|| {
+                let dir = self.key_file.as_ref()?.parent()?;
+                Some(if dir.as_os_str().is_empty() {
+                    ".".into()
+                } else {
+                    dir.to_path_buf()
+                })
+            })
+            .or_else(|| Some(PathBuf::from(env("HOME")?).join(".local/state/uplink")))?;
+        Some(dir.join(format!("roster-{}.json", space.chat_room())))
+    }
+
+    /// The roster kept from an earlier run; the library believes it only where its signature checks out.
+    fn held_roster(&self, space: &Space) -> Option<Roster> {
+        let text = std::fs::read_to_string(self.roster_file(space)?).ok()?;
+        Roster::from_json(&serde_json::from_str(&text).ok()?)
+    }
+
+    /// Keeps `roster` for the next run, where it is signed.
+    fn keep_roster(&self, space: &Space, roster: &Roster) {
+        let (Some(path), true) = (self.roster_file(space), roster.sig.is_some()) else {
+            return;
+        };
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let part = path.with_extension("json.part");
+            std::fs::write(&part, roster.to_json().to_string())?;
+            std::fs::rename(&part, &path)
+        };
+        if let Err(e) = write() {
+            eprintln!("# The roster was not kept ({}: {e}).", path.display());
+        }
     }
 
     fn space(&self, given: Option<&String>) -> Result<Space, String> {
@@ -137,6 +222,52 @@ impl Args {
     }
 }
 
+/// The key in a key file: a line of 64 hex digits, alone or after `UPLINK_KEY=`.
+fn key_in(text: &str) -> Option<Keys> {
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        let hex = l
+            .strip_prefix("export ")
+            .unwrap_or(l)
+            .strip_prefix("UPLINK_KEY=")
+            .unwrap_or(l)
+            .trim_matches(['"', '\'']);
+        (hex.len() == 64).then(|| Keys::from_hex(hex).ok())?
+    })
+}
+
+#[cfg(unix)]
+fn warn_if_others_read(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(m) = std::fs::metadata(path) {
+        if m.permissions().mode() & 0o077 != 0 {
+            eprintln!("# {} can be read by others: chmod 600 it.", path.display());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn warn_if_others_read(_: &Path) {}
+
+/// Writes a new key to `path`, which must not exist, readable by its owner alone.
+fn write_key(path: &Path, keys: &Keys) -> Result<(), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::Write::write_all(
+        &mut f,
+        format!("UPLINK_KEY={}\n", keys.scalar_hex()).as_bytes(),
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = match parse(std::env::args().skip(1)) {
@@ -156,6 +287,11 @@ async fn main() -> ExitCode {
 }
 
 async fn run(a: Args) -> Result<(), String> {
+    if a.key.is_some() {
+        eprintln!(
+            "# --key leaves the key in the shell's history and the list of running programs: use --key-file or UPLINK_KEY."
+        );
+    }
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
     match words.as_slice() {
         [] | ["help"] => {
@@ -164,8 +300,16 @@ async fn run(a: Args) -> Result<(), String> {
         }
         ["keys"] => {
             let k = Keys::generate();
-            println!("# A new key. Keep UPLINK_KEY secret: whoever holds it is this name.");
-            println!("UPLINK_KEY={}", k.scalar_hex());
+            if let Some(path) = &a.key_file {
+                write_key(path, &k)?;
+                println!(
+                    "# A new key, in {}: whoever holds it is this name.",
+                    path.display()
+                );
+            } else {
+                println!("# A new key. Keep UPLINK_KEY secret: whoever holds it is this name.");
+                println!("UPLINK_KEY={}", k.scalar_hex());
+            }
             println!("# Its name (id): {}", k.id());
             Ok(())
         }
@@ -234,7 +378,7 @@ fn new_space(a: &Args, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("a space needs a name".into());
     }
-    let made = a.key.is_none() && env("UPLINK_KEY").is_none();
+    let made = !a.has_key();
     let keys = if made { Keys::generate() } else { a.keys()? };
     let kind = match a.kind.as_deref() {
         None | Some("text") => SpaceKind::Text,
@@ -247,7 +391,13 @@ fn new_space(a: &Args, name: &str) -> Result<(), String> {
     if let Some(r) = &a.relay {
         space = space.on_relay(r);
     }
-    if made {
+    if let (true, Some(path)) = (made, &a.key_file) {
+        write_key(path, &keys)?;
+        println!(
+            "# {name}: a space owned by a new key, in {}: whoever holds it decides who may write, moderate and ban.",
+            path.display()
+        );
+    } else if made {
         println!("# {name}: a space owned by a new key. Keep both lines, the key secret.");
         println!(
             "# UPLINK_KEY is the owner: whoever holds it decides who may write, moderate and ban."
@@ -283,7 +433,7 @@ fn info(s: &Space) -> Result<(), String> {
 
 fn message_json(m: &Message) -> serde_json::Value {
     let mut j = json!({"type": "message", "id": m.id, "from": m.from, "name": m.name, "text": m.text, "at": m.at,
-           "edited": m.edited, "replyTo": m.reply_to, "thread": m.thread});
+           "edited": m.edited, "replyTo": m.reply_to, "thread": m.thread, "signed": m.signed});
     if !m.embeds.is_empty() {
         j["embeds"] = m.embeds.iter().map(embed_json).collect();
     }
@@ -372,7 +522,9 @@ fn event_json(e: &ChatEvent) -> Option<serde_json::Value> {
         }
         ChatEvent::Left { id } => json!({"type": "left", "id": id}),
         ChatEvent::Typing { .. } => return None,
-        ChatEvent::Roster(r) => json!({"type": "roster", "version": r.version}),
+        ChatEvent::Roster(r) => {
+            json!({"type": "roster", "epoch": r.epoch, "version": r.version})
+        }
         ChatEvent::Removed { banned } => json!({"type": "removed", "banned": banned}),
         ChatEvent::Closed { code } => json!({"type": "closed", "code": code}),
     })
@@ -390,11 +542,14 @@ impl Open {
         let keys = a.keys()?;
         let url = a.hub_for(&space);
         let name = a.name_for(&space);
-        let hub = Hub::connect(&url, keys, "cli")
+        let hub = Hub::connect_with(&url, keys, "cli", a.connect_options())
             .await
             .map_err(|e| format!("{url}: {e}"))?;
-        let chat = SpaceChat::open(&hub, space, &name).await.map_err(say)?;
+        let chat = SpaceChat::open_with_roster(&hub, space.clone(), &name, a.held_roster(&space))
+            .await
+            .map_err(say)?;
         settle(&chat).await;
+        a.keep_roster(&space, &chat.roster());
         Ok(Open { hub, chat })
     }
 
@@ -423,10 +578,11 @@ async fn settle(chat: &SpaceChat) {
 async fn tail(a: &Args) -> Result<(), String> {
     let space = a.space(None)?;
     let url = a.hub_for(&space);
-    let hub = Hub::connect(&url, a.keys()?, "cli")
+    let hub = Hub::connect_with(&url, a.keys()?, "cli", a.connect_options())
         .await
         .map_err(|e| format!("{url}: {e}"))?;
-    let chat = SpaceChat::open(&hub, space.clone(), &a.name_for(&space))
+    let held = a.held_roster(&space);
+    let chat = SpaceChat::open_with_roster(&hub, space.clone(), &a.name_for(&space), held)
         .await
         .map_err(say)?;
     let mut rx = chat.events();
@@ -438,6 +594,9 @@ async fn tail(a: &Args) -> Result<(), String> {
         loop {
             match rx.recv().await {
                 Ok(e) => {
+                    if let ChatEvent::Roster(r) = &e {
+                        a.keep_roster(&space, r);
+                    }
                     if let Some(j) = event_json(&e) {
                         println!("{j}");
                     }
@@ -478,8 +637,8 @@ async fn moderate(a: &Args, verb: &str, rest: &[&str]) -> Result<(), String> {
     let chat = &open.chat;
     if verb != "delete" && verb != "remove" && chat.roster().sig.is_none() {
         eprintln!(
-            "# No signed roster was heard, so this starts from the space's first roles. If one was made before and has \
-             gone from the relay, run `uplink keep` on a server so it is always there."
+            "# No signed roster was heard or kept, so this starts from the space's first roles. If one was made before and \
+             has gone from the relay, run `uplink keep` on a server so it is always there."
         );
     }
     let done = match verb {
@@ -494,6 +653,7 @@ async fn moderate(a: &Args, verb: &str, rest: &[&str]) -> Result<(), String> {
     };
     done.map_err(say)?;
     let r = chat.roster();
+    a.keep_roster(&chat.space(), &r);
     println!(
         "{}",
         json!({"ok": true, "did": verb, "id": id, "role": role, "rosterVersion": r.version})
@@ -512,15 +672,17 @@ async fn keep(a: &Args) -> Result<(), String> {
     let mut wait = 1u64;
     loop {
         let session = async {
-            let hub = Hub::connect(&url, keys.clone(), "keeper")
+            let hub = Hub::connect_with(&url, keys.clone(), "keeper", a.connect_options())
                 .await
                 .map_err(|e| format!("{url}: {e}"))?;
-            let chat = SpaceChat::open(&hub, space.clone(), &name)
+            let held = a.held_roster(&space);
+            let chat = SpaceChat::open_with_roster(&hub, space.clone(), &name, held)
                 .await
                 .map_err(say)?;
             let mut rx = chat.events();
             settle(&chat).await;
             let r = chat.roster();
+            a.keep_roster(&space, &r);
             eprintln!(
                 "uplink keep: in {} on {url} as {} ({} messages held, roster version {})",
                 space.name,
@@ -540,7 +702,8 @@ async fn keep(a: &Args) -> Result<(), String> {
                         | ChatEvent::Edited { .. }
                         | ChatEvent::Deleted { .. },
                     )) => since += 1,
-                    Ok(Ok(ChatEvent::Roster(_))) => {
+                    Ok(Ok(ChatEvent::Roster(r))) => {
+                        a.keep_roster(&space, &r);
                         since = 0;
                         said_at = Instant::now();
                     }
@@ -566,5 +729,62 @@ async fn keep(a: &Args) -> Result<(), String> {
         }
         tokio::time::sleep(Duration::from_secs(wait)).await;
         wait = (wait * 2).min(60);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Args {
+        parse(words.iter().map(|w| w.to_string())).unwrap()
+    }
+
+    #[test]
+    fn a_key_file_holds_a_key_and_a_new_one_is_its_owners_alone() {
+        let dir = std::env::temp_dir().join(format!("uplink-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("owner.key");
+        let k = Keys::generate();
+        write_key(&path, &k).unwrap();
+        assert!(
+            write_key(&path, &k).is_err(),
+            "never over one that is there"
+        );
+        let a = args(&["id", "--key-file", path.to_str().unwrap()]);
+        assert_eq!(a.keys().unwrap().id(), k.id());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert_eq!(
+            key_in(&format!("# note\n{}\n", k.scalar_hex()))
+                .unwrap()
+                .id(),
+            k.id()
+        );
+        assert!(key_in("nothing here").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_roster_is_kept_between_runs() {
+        let dir = std::env::temp_dir().join(format!("uplink-cli-roster-{}", std::process::id()));
+        let owner = Keys::generate();
+        let space = Space::create("Kept", Some(&owner));
+        let a = args(&["roster", "--state", dir.to_str().unwrap()]);
+        assert!(a.held_roster(&space).is_none());
+        let r = Roster::first_in(&space.owner, space.kind, &space.chat_room())
+            .next_by(&owner.id())
+            .unwrap()
+            .signed_by(&owner);
+        a.keep_roster(&space, &r);
+        let held = a.held_roster(&space).unwrap();
+        assert!(held == r && held.trusted_in(&space.owner, &space.chat_room()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
