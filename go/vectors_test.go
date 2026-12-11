@@ -181,7 +181,10 @@ func TestVectorSpace(t *testing.T) {
 func TestVectorSeal(t *testing.T) {
 	s := load(t).Seal
 	key := unhex(t, s.Key)
-	sealed := SealWithNonce(key, unhex(t, s.Nonce), []byte(s.Clear))
+	sealed, err := SealWithNonce(key, unhex(t, s.Nonce), []byte(s.Clear))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if hex.EncodeToString(sealed) != s.Sealed {
 		t.Errorf("sealed %x", sealed)
 	}
@@ -278,6 +281,7 @@ func TestEmbedCheck(t *testing.T) {
 		{Kind: "trade"},
 		{Kind: "trade", Title: "x", Link: "http://x.example"},
 		{Kind: "trade", Title: "x", Link: "tradeapp://t/1"},
+		{Kind: "trade", Title: "x", Link: "https://bank.example@evil.example/"},
 		{Kind: "trade", Title: "x", Color: "green"},
 		{Kind: "trade", Title: "x", Actions: []EmbedAction{{Label: "Open"}}},
 		{Kind: "trade", Title: "x", Data: []any{1}},
@@ -339,6 +343,140 @@ func TestVectorComment(t *testing.T) {
 			if role.Perms[PermComment] {
 				t.Errorf("%s's %s names comment", kind, role.ID)
 			}
+		}
+	}
+}
+
+// The part of ../vectors/core.json under name, read with the library's own reader: how a number is written decides.
+func section(t *testing.T, name string) Obj {
+	t.Helper()
+	b, err := os.ReadFile("../vectors/core.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := ParseJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, ok := all.(Obj).Get(name).(Obj)
+	if !ok {
+		t.Fatalf("no %s", name)
+	}
+	return o
+}
+
+func cases(t *testing.T, o Obj, name string) []Obj {
+	t.Helper()
+	var out []Obj
+	l, _ := o.Get(name).([]any)
+	for _, x := range l {
+		out = append(out, x.(Obj))
+	}
+	if len(out) == 0 {
+		t.Fatalf("no %s", name)
+	}
+	return out
+}
+
+func strOf(o Obj, key string) string { s, _ := o.Str(key); return s }
+
+func TestVectorSignedPackets(t *testing.T) {
+	s := section(t, "signed_packets")
+	keys := keysOfHex(t, load(t).Keys[0].Scalar)
+	room := strOf(s, "room")
+	for _, c := range cases(t, s, "packets") {
+		kind, packet, fields := strOf(c, "kind"), strOf(c, "packet"), c.Get("fields").(Obj)
+		if got := SignPacket(keys, room, kind, fields); got != packet {
+			t.Errorf("%s:\n got %s\nwant %s", kind, got, packet)
+		}
+		read, writer, ok := OpenSigned(packet, kind, room)
+		if !ok || writer != strOf(c, "writer") {
+			t.Errorf("%s: read %v, by %s", kind, ok, writer)
+		}
+		if want := append(fields, Field{"k", keys.PublicHex()}); string(JSON(read)) != string(JSON(want)) {
+			t.Errorf("%s: fields %s", kind, JSON(read))
+		}
+	}
+	for i, c := range cases(t, s, "reads") {
+		if _, _, ok := OpenSigned(strOf(c, "packet"), strOf(c, "kind"), strOf(c, "room")); ok != (c.Get("reads") == true) {
+			t.Errorf("read %d: %v", i, ok)
+		}
+	}
+}
+
+func TestVectorRostersOfFormTwo(t *testing.T) {
+	s := section(t, "rosters_v2")
+	owner, room := strOf(s, "owner"), strOf(s, "room")
+	var rosters []*Roster
+	for i, c := range cases(t, s, "rosters") {
+		r := RosterFromJSON(c.Get("json"))
+		if r == nil {
+			t.Fatalf("roster %d not read", i)
+		}
+		rosters = append(rosters, r)
+		if got := string(r.SignedBytes()); got != strOf(c, "signed") {
+			t.Errorf("roster %d signed bytes:\n%s\n%s", i, got, strOf(c, "signed"))
+		}
+		if got, want := string(JSON(r.JSON())), string(JSON(c.Get("json"))); got != want {
+			t.Errorf("roster %d written back:\n%s\n%s", i, got, want)
+		}
+		e, _ := c.Int("epoch")
+		v, _ := c.Int("version")
+		if r.Epoch != e || r.Version != v || r.Room != room {
+			t.Errorf("roster %d: epoch %d version %d room %s", i, r.Epoch, r.Version, r.Room)
+		}
+		if !r.TrustedIn(owner, room) || r.TrustedIn(owner, strings.Repeat("cd", 16)) || r.TrustedFor(owner) {
+			t.Errorf("roster %d: believed where it shouldn't be, or not where it should", i)
+		}
+		for _, k := range load(t).Keys {
+			if keys := keysOfHex(t, k.Scalar); keys.ID() == r.By {
+				if again := r.SignedBy(keys); again.Sig != r.Sig || again.EpochSig != r.EpochSig {
+					t.Errorf("roster %d: RFC 6979: not the same signature", i)
+				}
+			}
+		}
+	}
+	if !rosters[1].NewerThan(rosters[0]) || rosters[0].NewerThan(rosters[1]) {
+		t.Error("the admin's roster follows the owner's")
+	}
+}
+
+func TestVectorReads(t *testing.T) {
+	two := section(t, "rosters_v2")
+	owner, room := strOf(two, "owner"), strOf(two, "room")
+	s := section(t, "reads")
+	parsed := func(c Obj) any {
+		j, err := ParseJSON([]byte(strOf(c, "text")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	for i, c := range cases(t, s, "rosters") {
+		r := RosterFromJSON(parsed(c))
+		if got := r != nil && r.TrustedIn(owner, room); got != (c.Get("reads") == true) {
+			t.Errorf("roster %d: %v", i, got)
+		}
+	}
+	for i, c := range cases(t, s, "messages") {
+		m, ok := MessageFromJSON(parsed(c).(Obj), "someone")
+		if ok != (c.Get("reads") == true) || m.Text != strOf(c, "words") || m.Thread != strOf(c, "thread") {
+			t.Errorf("message %d: %v %q %q", i, ok, m.Text, m.Thread)
+		}
+	}
+	notJSON, _ := s.Get("not_json").([]any)
+	if len(notJSON) == 0 {
+		t.Error("no not_json")
+	}
+	for _, text := range notJSON {
+		if _, err := ParseJSON([]byte(text.(string))); err == nil {
+			t.Errorf("read as JSON: %s", text)
+		}
+	}
+	for _, c := range cases(t, s, "links") {
+		link := strOf(c, "link")
+		if got := EmbedLink(link) != ""; got != (c.Get("ok") == true) {
+			t.Errorf("link %q: %v", link, got)
 		}
 	}
 }

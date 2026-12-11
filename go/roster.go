@@ -134,7 +134,7 @@ func RoleFromJSON(j any) (Role, bool) {
 	}
 	id, ok1 := o.Str("id")
 	name, ok2 := o.Str("n")
-	rank, ok3 := o.Int("r")
+	rank, ok3 := intIn(o, "r", -2_147_483_648, 2_147_483_647)
 	ps, ok4 := o.Get("p").([]any)
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return Role{}, false
@@ -180,7 +180,7 @@ func (r Role) clone() Role {
 type Roster struct {
 	// Owner is the owner's public key (33 bytes as hex); empty for a space with no owner.
 	Owner string
-	// Version: only a higher one replaces one held.
+	// Version: only a higher one, or one of a later epoch, replaces one held ([Roster.NewerThan]).
 	Version int64
 	Roles   []Role
 	// Assigned maps a name to its role's id.
@@ -193,12 +193,26 @@ type Roster struct {
 	Newcomer string
 	// By, ByKey and Sig are who signed it, their public key and the signature; "" where unsigned.
 	By, ByKey, Sig string
+	// Room is the space's chat room, in a roster of form 2 (PROTOCOL.md): what binds it, and its grants, to one space.
+	// "" in form 1, the app's, which any space of the same owner would believe.
+	Room string
+	// Epoch is form 2's: only the owner starts one, and a roster of a later epoch replaces any of an earlier one.
+	Epoch int64
+	// EpochSig is the owner's signature over the epoch (128 hex), where the epoch is above 0; "" where it is 0.
+	EpochSig string
 }
 
 // FirstRoster answers a new space's roster: the default roles, nobody assigned.
 func FirstRoster(owner string, kind SpaceKind) *Roster {
 	return &Roster{Owner: owner, Roles: DefaultRoles(kind), Assigned: map[string]string{},
 		AdminGrants: map[string]string{}, Banned: map[string]bool{}, Muted: map[string]bool{}, Newcomer: RoleMember}
+}
+
+// FirstRosterIn answers a new space's roster in form 2, bound to its chat room: what every library writes from now on.
+func FirstRosterIn(owner string, kind SpaceKind, room string) *Roster {
+	r := FirstRoster(owner, kind)
+	r.Room = room
+	return r
 }
 
 func (r *Roster) ownerID() string {
@@ -232,17 +246,36 @@ func (r *Roster) RoleByID(id string) (Role, bool) {
 	return Role{}, false
 }
 
-// GrantMessage answers the message an owner signs to name id an admin.
+// GrantMessage answers the message an owner signs to name id an admin, in form 1 (good in every space of the owner's).
 func GrantMessage(owner, id string) []byte { return []byte("ghost-hangout admin|" + owner + "|" + id) }
+
+// GrantMessageIn answers the message an owner signs to name id an admin of the space whose chat room is room (form 2).
+func GrantMessageIn(owner, room, id string) []byte {
+	return []byte("ghost-hangout admin v2|" + owner + "|" + room + "|" + id)
+}
+
+// EpochMessage answers the message an owner signs to start an epoch of the roster of the space whose chat room is room.
+func EpochMessage(owner, room string, epoch int64) []byte {
+	return []byte("ghost-hangout epoch v2|" + owner + "|" + room + "|" + itoa(epoch))
+}
+
+func (r *Roster) grantBytes(id string) []byte {
+	if r.Room != "" {
+		return GrantMessageIn(r.Owner, r.Room, id)
+	}
+	return GrantMessage(r.Owner, id)
+}
+
+// byOwner says whether sig (hex) is the owner's over message.
+func (r *Roster) byOwner(sig string, message []byte) bool {
+	owner, err1 := hex.DecodeString(r.Owner)
+	s, err2 := hex.DecodeString(sig)
+	return err1 == nil && err2 == nil && Verify(owner, message, s)
+}
 
 func (r *Roster) granted(id string) bool {
 	g, ok := r.AdminGrants[id]
-	if !ok || !r.HasOwner() {
-		return false
-	}
-	owner, err1 := hex.DecodeString(r.Owner)
-	sig, err2 := hex.DecodeString(g)
-	return err1 == nil && err2 == nil && Verify(owner, GrantMessage(r.Owner, id), sig)
+	return ok && r.HasOwner() && r.byOwner(g, r.grantBytes(id))
 }
 
 // RoleOf answers the role id holds.
@@ -346,14 +379,26 @@ func (r *Roster) body() Obj {
 		}
 		return m
 	}
-	return Obj{{"o", r.Owner}, {"v", r.Version}, {"roles", roles}, {"a", nz(r.Assigned)}, {"g", nz(r.AdminGrants)},
+	b := Obj{{"o", r.Owner}, {"v", r.Version}, {"roles", roles}, {"a", nz(r.Assigned)}, {"g", nz(r.AdminGrants)},
 		{"b", sortedKeys(r.Banned)}, {"m", sortedKeys(r.Muted)}, {"n", r.Newcomer}}
+	if r.Room != "" {
+		b = append(b, Field{"rm", r.Room}, Field{"sv", 2}, Field{"e", r.Epoch})
+		if r.Epoch > 0 {
+			b = append(b, Field{"es", orNil(r.EpochSig)})
+		}
+	}
+	return b
 }
 
-// SignedBytes answers what is signed: "ghost-hangout roster|" and the roster as JSON, its signer in it.
+// SignedBytes answers what is signed: "ghost-hangout roster|" (form 1) or "ghost-hangout roster v2|" (form 2) and the
+// roster as JSON, its signer in it.
 func (r *Roster) SignedBytes() []byte {
 	b := append(r.body(), Field{"by", orNil(r.By)}, Field{"k", orNil(r.ByKey)})
-	return append([]byte("ghost-hangout roster|"), JSON(b)...)
+	head := "ghost-hangout roster|"
+	if r.Room != "" {
+		head = "ghost-hangout roster v2|"
+	}
+	return append([]byte(head), JSON(b)...)
 }
 
 // JSON answers the roster as said in a space's chat.
@@ -361,59 +406,154 @@ func (r *Roster) JSON() Obj {
 	return append(r.body(), Field{"by", orNil(r.By)}, Field{"k", orNil(r.ByKey)}, Field{"s", orNil(r.Sig)})
 }
 
-// RosterFromJSON reads a roster ([ParseJSON]); nil where it isn't one.
+// RosterFromJSON reads a roster ([ParseJSON]) strictly (PROTOCOL.md): every id 32 lowercase hex digits, every number an
+// integer in its range, every role whole. Nil for anything else.
 func RosterFromJSON(j any) *Roster {
 	o, ok := j.(Obj)
 	if !ok {
 		return nil
 	}
-	owner, ok1 := o.Str("o")
-	version, ok2 := o.Int("v")
-	if !ok1 || !ok2 {
+	owner, ok := o.Str("o")
+	if !ok || (owner != "" && !isHex(owner, 66)) {
 		return nil
 	}
-	str := func(v any) string {
-		if s, ok := v.(string); ok {
-			return s
+	version, ok := intIn(o, "v", 0, VersionMost)
+	if !ok {
+		return nil
+	}
+	r := &Roster{Owner: owner, Version: version, Newcomer: RoleMember}
+	if r.Assigned, ok = idStrings(o, "a"); !ok {
+		return nil
+	}
+	if r.AdminGrants, ok = idStrings(o, "g"); !ok {
+		return nil
+	}
+	if r.Banned, ok = idSet(o, "b"); !ok {
+		return nil
+	}
+	if r.Muted, ok = idSet(o, "m"); !ok {
+		return nil
+	}
+	if o.Has("n") {
+		if r.Newcomer, ok = o.Str("n"); !ok {
+			return nil
 		}
-		return string(JSON(v))
 	}
-	strs := func(v any) map[string]string {
-		m := map[string]string{}
-		if x, ok := v.(Obj); ok {
-			for _, f := range x {
-				m[f.Key] = str(f.Value)
-			}
+	for _, f := range []struct {
+		key string
+		to  *string
+	}{{"by", &r.By}, {"k", &r.ByKey}, {"s", &r.Sig}} {
+		if o.Get(f.key) == nil {
+			continue
 		}
-		return m
-	}
-	set := func(v any) map[string]bool {
-		m := map[string]bool{}
-		if a, ok := v.([]any); ok {
-			for _, x := range a {
-				m[str(x)] = true
-			}
+		if *f.to, ok = o.Str(f.key); !ok {
+			return nil
 		}
-		return m
 	}
-	opt := func(k string) string { s, _ := o.Str(k); return s }
-	r := &Roster{Owner: owner, Version: version, Assigned: strs(o.Get("a")), AdminGrants: strs(o.Get("g")),
-		Banned: set(o.Get("b")), Muted: set(o.Get("m")), Newcomer: RoleMember, By: opt("by"), ByKey: opt("k"), Sig: opt("s")}
-	if n, ok := o.Str("n"); ok {
-		r.Newcomer = n
-	}
-	if roles, ok := o.Get("roles").([]any); ok {
+	if o.Has("roles") {
+		roles, ok := o.Get("roles").([]any)
+		if !ok {
+			return nil
+		}
 		for _, x := range roles {
-			if role, ok := RoleFromJSON(x); ok {
-				r.Roles = append(r.Roles, role)
+			role, ok := RoleFromJSON(x)
+			if !ok {
+				return nil
 			}
+			r.Roles = append(r.Roles, role)
 		}
+	}
+	// Form 2 says so with "sv"; form 1 has none of its fields.
+	if !o.Has("sv") {
+		if o.Has("rm") || o.Has("e") || o.Has("es") {
+			return nil
+		}
+		return r
+	}
+	if _, ok := intIn(o, "sv", 2, 2); !ok {
+		return nil
+	}
+	if r.Room, ok = o.Str("rm"); !ok || !isHex(r.Room, 32) {
+		return nil
+	}
+	if r.Epoch, ok = intIn(o, "e", 0, VersionMost); !ok {
+		return nil
+	}
+	if r.Epoch == 0 {
+		if o.Has("es") {
+			return nil
+		}
+		return r
+	}
+	if r.EpochSig, ok = o.Str("es"); !ok || !isHex(r.EpochSig, 128) {
+		return nil
 	}
 	return r
 }
 
-// TrustedFor answers whether this roster is to be believed for a space owned by owner.
-func (r *Roster) TrustedFor(owner string) bool {
+// idStrings reads the object under key, names to strings; empty where there is none, false where it is anything else.
+func idStrings(o Obj, key string) (map[string]string, bool) {
+	m := map[string]string{}
+	if !o.Has(key) {
+		return m, true
+	}
+	x, ok := o.Get(key).(Obj)
+	if !ok {
+		return nil, false
+	}
+	for _, f := range x {
+		s, ok := f.Value.(string)
+		if !ok || !isID(f.Key) {
+			return nil, false
+		}
+		m[f.Key] = s
+	}
+	return m, true
+}
+
+// idSet reads the list of names under key; empty where there is none, false where it is anything else.
+func idSet(o Obj, key string) (map[string]bool, bool) {
+	m := map[string]bool{}
+	if !o.Has(key) {
+		return m, true
+	}
+	x, ok := o.Get(key).([]any)
+	if !ok {
+		return nil, false
+	}
+	for _, v := range x {
+		s, ok := v.(string)
+		if !ok || !isID(s) {
+			return nil, false
+		}
+		m[s] = true
+	}
+	return m, true
+}
+
+// TrustedFor answers whether this roster, in form 1, is to be believed for a space owned by owner. A roster of form 2 is
+// believed only in its space: [Roster.TrustedIn].
+func (r *Roster) TrustedFor(owner string) bool { return r.Room == "" && r.believed(owner) }
+
+// TrustedIn answers whether this roster is to be believed in the space owned by owner whose chat room is room: form 1 as
+// [Roster.TrustedFor], form 2 only where it names this room and its epoch is the owner's.
+func (r *Roster) TrustedIn(owner, room string) bool {
+	if r.Room == "" {
+		return r.believed(owner)
+	}
+	if r.Room != room {
+		return false
+	}
+	if r.Epoch == 0 {
+		return r.EpochSig == "" && r.believed(owner)
+	}
+	return r.Epoch > 0 && r.byOwner(r.EpochSig, EpochMessage(r.Owner, room, r.Epoch)) && r.believed(owner)
+}
+
+func (r *Roster) believed(owner string) bool {
+	if r.Version < 0 || r.Version > VersionMost || r.Epoch < 0 || r.Epoch > VersionMost {
+		return false
+	}
 	if owner == "" || r.Owner != owner || r.By == "" || r.ByKey == "" || r.Sig == "" {
 		return false
 	}
@@ -456,18 +596,54 @@ func cloneMap[V any](m map[string]V) map[string]V {
 	return out
 }
 
-// Next answers the next version, unsigned: change what you like, then [Roster.SignedBy].
+// NewerThan answers whether this roster replaces held: its epoch and then its version are greater, and it is not form 1
+// where a signed roster of form 2 is held. Both are taken to be believed already.
+func (r *Roster) NewerThan(held *Roster) bool {
+	if held.Room != "" && held.Sig != "" && r.Room == "" {
+		return false
+	}
+	return r.Epoch > held.Epoch || (r.Epoch == held.Epoch && r.Version > held.Version)
+}
+
+// Next answers the next version, unsigned: change what you like, then [Roster.SignedBy]. It stays at [VersionMost]
+// there: [Roster.NextBy] says whether going on is allowed.
 func (r *Roster) Next() *Roster {
 	n := r.Clone()
-	n.Version++
+	n.Version = min(n.Version+1, VersionMost)
 	n.By, n.ByKey, n.Sig = "", "", ""
 	return n
 }
 
-// SignedBy answers this roster signed by keys.
+// NextBy answers the next roster as signer (an id) may make it. In form 2 the owner always starts a new epoch, so the
+// owner's roster replaces whatever an admin signed before it, at any version; an admin can't go past the ceiling.
+func (r *Roster) NextBy(signer string) (*Roster, error) {
+	if r.Room != "" && r.IsOwner(signer) {
+		if r.Epoch >= VersionMost {
+			return nil, ErrNotAllowed("the roster's epoch is at its ceiling")
+		}
+		n := r.Next()
+		n.Epoch, n.EpochSig = r.Epoch+1, ""
+		if r.Version >= VersionMost {
+			n.Version = 1
+		}
+		return n, nil
+	}
+	if r.Version >= VersionMost {
+		return nil, ErrNotAllowed("the roster's version is at its ceiling: only the owner can go on")
+	}
+	return r.Next(), nil
+}
+
+// SignedBy answers this roster signed by keys; in form 2, signed by the owner, its epoch signed too.
 func (r *Roster) SignedBy(keys *Keys) *Roster {
 	s := r.Clone()
 	s.By, s.ByKey, s.Sig = keys.ID(), keys.PublicHex(), ""
+	if s.Room != "" && s.ByKey == s.Owner {
+		s.EpochSig = ""
+		if s.Epoch > 0 {
+			s.EpochSig = hex.EncodeToString(keys.Sign(EpochMessage(s.Owner, s.Room, s.Epoch)))
+		}
+	}
 	s.Sig = hex.EncodeToString(keys.Sign(s.SignedBytes()))
 	return s
 }
@@ -480,6 +656,6 @@ func (r *Roster) GrantAdmin(owner *Keys, id string) {
 	if r.Assigned == nil {
 		r.Assigned = map[string]string{}
 	}
-	r.AdminGrants[id] = hex.EncodeToString(owner.Sign(GrantMessage(r.Owner, id)))
+	r.AdminGrants[id] = hex.EncodeToString(owner.Sign(r.grantBytes(id)))
 	r.Assigned[id] = RoleAdmin
 }

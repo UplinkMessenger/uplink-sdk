@@ -9,7 +9,10 @@ import (
 
 func TestSealsAndOpens(t *testing.T) {
 	key := RandomBytes(32)
-	sealed := Seal(key, []byte("hello"))
+	sealed, err := Seal(key, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(Open(key, sealed)) != "hello" {
 		t.Error("not opened")
 	}
@@ -18,6 +21,17 @@ func TestSealsAndOpens(t *testing.T) {
 	}
 	if Open(key, sealed[:10]) != nil {
 		t.Error("opened a scrap")
+	}
+}
+
+func TestSealAnswersAnErrorForAWrongKey(t *testing.T) {
+	for _, n := range []int{0, 16, 31, 33} {
+		if out, err := Seal(make([]byte, n), []byte("hello")); !errors.Is(err, ErrBadKey) || out != nil {
+			t.Errorf("a key of %d bytes: %v", n, err)
+		}
+	}
+	if _, err := SealWithNonce(make([]byte, 32), make([]byte, 11), nil); err == nil {
+		t.Error("a nonce of 11 bytes")
 	}
 }
 
@@ -127,11 +141,62 @@ func TestJSONIsTheAppsOwn(t *testing.T) {
 	}
 }
 
-// A chat with no hub, to try what it does with what it hears.
-func bareChat(me string, roster *Roster) *SpaceChat {
-	return &SpaceChat{me: me, roster: roster, byID: map[string]*Message{}, present: map[string]Person{},
-		pendingEdits: map[string]pendingEdit{}, pendingDeletes: map[string]string{}}
+func TestJSONIsReadOnlySoDeep(t *testing.T) {
+	nested := func(n int) string { return strings.Repeat(`{"a":[`, n/2) + strings.Repeat(`]}`, n/2) }
+	if v, err := ParseJSON([]byte(nested(64))); err != nil || depthOf(v) != 64 {
+		t.Errorf("64 deep: %v, %d", err, depthOf(v))
+	}
+	for _, text := range []string{nested(66), "[" + nested(64) + "]", strings.Repeat("[", 1_000_000)} {
+		if _, err := ParseJSON([]byte(text)); err == nil {
+			t.Errorf("read JSON %d bytes long and more than 64 deep", len(text))
+		}
+	}
+	for _, text := range []string{`{} {}`, `{}]`, `{"a":1,}`, "\"\xff\"", ``} {
+		if _, err := ParseJSON([]byte(text)); err == nil {
+			t.Errorf("read %q", text)
+		}
+	}
 }
+
+func TestNumbersAreIntegersInRange(t *testing.T) {
+	v, err := ParseJSON([]byte(`{"a":1,"b":1.0,"c":1e0,"d":-1,"e":2147483648,"f":9007199254740992,"g":9007199254740991,"h":1E2,"i":-0,"a":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := v.(Obj)
+	// Said twice: the last value, in the first one's place.
+	if n, ok := intIn(o, "a", 0, VersionMost); !ok || n != 2 || o[0].Key != "a" {
+		t.Errorf("a: %d %v", n, ok)
+	}
+	for _, k := range []string{"b", "c", "d", "e", "f", "h", "i", "none"} {
+		if n, ok := intIn(o, k, 0, VersionMost); ok {
+			t.Errorf("%s read as %d", k, n)
+		}
+	}
+	if _, ok := timeIn(o, "f"); ok {
+		t.Error("a time past 2^53 - 1")
+	}
+	if n, ok := timeIn(o, "g"); !ok || n != TimeMost {
+		t.Error("the largest time")
+	}
+	for _, k := range []string{"b", "c", "h"} {
+		if _, ok := o.Count(k); ok {
+			t.Errorf("%s counted", k)
+		}
+	}
+}
+
+func TestWhiteSpaceAndFormat(t *testing.T) {
+	if cutText("\u0085 a \u3000", 9) != "a" || cutText("\ufeff", 9) != "\ufeff" || cutText(" ééé ", 2) != "éé" {
+		t.Error("trimmed")
+	}
+	if !IsFormat(0x202e) || !IsFormat(0xfeff) || !IsFormat(0xe007f) || IsFormat('a') || IsFormat(0x2065) {
+		t.Error("format characters")
+	}
+}
+
+// A chat with no hub, to try what it does with what it hears.
+func bareChat(me string, roster *Roster) *SpaceChat { return newChat(Space{}, "", me, "", roster) }
 
 func msg(id, from, text string, at uint64) *Message {
 	m := &Message{ID: id, From: from, Text: text, At: at}
@@ -159,10 +224,11 @@ func TestMessagesAreKeptInOrder(t *testing.T) {
 
 func TestAnEditOrDeletionBeforeItsMessageWaitsForIt(t *testing.T) {
 	c := bareChat("me", FirstRoster("", KindText))
-	c.pendingEdits["m1"] = pendingEdit{"writer", "edited words", 50}
-	c.pendingEdits["m2"] = pendingEdit{"someone else", "not theirs", 50}
-	c.pendingDeletes["m3"] = "writer"
-	c.pendingDeletes["m4"] = "someone else"
+	c.pendingEdits[pendingKey{"m1", "writer", false}] = pendingEdit{"edited words", 50, ""}
+	c.pendingEdits[pendingKey{"m2", "someone else", true}] = pendingEdit{"not theirs", 50, ""}
+	c.pendingDeletes[pendingKey{"m3", "someone else", true}] = true
+	c.pendingDeletes[pendingKey{"m3", "writer", false}] = true
+	c.pendingDeletes[pendingKey{"m4", "someone else", true}] = true
 	for _, id := range []string{"m1", "m2", "m3", "m4"} {
 		c.take(msg(id, "writer", "words", 10))
 	}
@@ -180,17 +246,158 @@ func TestAnEditOrDeletionBeforeItsMessageWaitsForIt(t *testing.T) {
 	}
 	// A history hands on the words as they are now.
 	held := c.byID["m1"]
-	if st := held.stored(); !bytes.Contains(JSON(st), []byte(`"x":"edited words"`)) || !st.Has("ed") || !st.Has("f") {
+	if st := held.stored()[0]; !bytes.Contains(JSON(st), []byte(`"x":"edited words"`)) || !st.Has("ed") || !st.Has("f") {
 		t.Errorf("stored: %s", JSON(st))
 	}
-	// A later copy, edited later, brings its words.
+	// A later copy, edited later, changes nothing: only an edit does.
 	later := msg("m2", "writer", "later words", 10)
 	later.Edited = 60
-	if es := c.take(later); len(es) != 1 {
+	if es := c.take(later); len(es) != 0 {
 		t.Errorf("events %v", es)
 	}
-	if m, _ := c.Message("m2"); m.Text != "later words" {
+	if m, _ := c.Message("m2"); m.Text != "words" || m.Edited != 0 {
 		t.Errorf("m2: %+v", m)
+	}
+}
+
+// What is held for a signed message changes it only where it is signed too, and a history hands on its packets.
+func TestWhatWaitsForASignedMessageIsSigned(t *testing.T) {
+	owner, _ := GenerateKeys()
+	space := CreateSpace("Held", owner)
+	writer, _ := GenerateKeys()
+	c := newChat(space, space.ChatRoom(), "me", "", FirstRosterIn(space.Owner, KindText, space.ChatRoom()))
+	say := func(from, text string) {
+		sealed, err := Seal(space.Key(), []byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.heard(from, sealed)
+	}
+	sign := func(kind string, fields Obj) string { return SignPacket(writer, c.room, kind, fields) }
+	edit := sign("edit", Obj{{"id", "m1"}, {"x", "signed edit"}, {"ed", 20}})
+	say("hub", edit)
+	say(writer.ID(), `{"t":"edit","id":"m1","x":"the relay's edit","ed":30}`)
+	say(writer.ID(), `{"t":"del","id":"m1"}`)
+	first := sign("msg", Obj{{"id", "m1"}, {"x", "first words"}, {"at", 10}, {"n", "W"}})
+	say("hub", first)
+	m, ok := c.Message("m1")
+	if !ok || m.Text != "signed edit" || m.From != writer.ID() || !m.Signed || m.Packet != first || m.EditPacket != edit {
+		t.Fatalf("m1: %+v", m)
+	}
+	st := c.byID["m1"].stored()
+	if len(st) != 2 || st[0].Get("p") != first || st[1].Get("p") != edit || st[0].Has("sg") || st[0].Has("k") {
+		t.Errorf("stored: %s", JSON(st))
+	}
+	// Handed on in a history by just anyone, both are read by their own signatures; a held message's words, changed in
+	// the fields beside its packet or in an unsigned entry of the owner's, stay as they are.
+	late := newChat(space, space.ChatRoom(), "late", "", FirstRosterIn(space.Owner, KindText, space.ChatRoom()))
+	hist := func(entries ...any) {
+		sealed, err := Seal(space.Key(), JSON(Obj{{"t", "hist"}, {"m", entries}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		late.heard(owner.ID(), sealed)
+	}
+	st[0].Set("x", "words beside the packet")
+	hist(st[0], st[1])
+	hist(Obj{{"id", "m1"}, {"x", "the answerer's words"}, {"at", 10}, {"ed", 99}, {"f", writer.ID()}})
+	if m, ok := late.Message("m1"); !ok || m.Text != "signed edit" || m.Packet != first || m.EditPacket != edit || m.Edited != 20 {
+		t.Errorf("caught up on %+v", m)
+	}
+	// Banned, the writer isn't heard through someone else.
+	c.roster.Banned[writer.ID()] = true
+	say("hub", sign("edit", Obj{{"id", "m1"}, {"x", "from the banned"}, {"ed", 40}}))
+	if m, _ := c.Message("m1"); m.Text != "signed edit" {
+		t.Errorf("a banned writer's edit taken: %q", m.Text)
+	}
+	c.roster.Banned = map[string]bool{}
+	say("hub", sign("del", Obj{{"id", "m2"}}))
+	say("hub", sign("msg", Obj{{"id", "m2"}, {"x", "taken back"}, {"at", 11}}))
+	if _, ok := c.Message("m2"); ok {
+		t.Error("m2 shown after its writer deleted it")
+	}
+}
+
+// A message nests no deeper than a history can carry: one as deep as may be, handed on, is read again.
+func TestAMessageNestsNoDeeperThanAHistoryCanCarry(t *testing.T) {
+	read := func(n int) (Message, bool) {
+		j, err := ParseJSON([]byte(`{"id":"m1","x":"deep","at":1,"new":` + strings.Repeat("[", n) + strings.Repeat("]", n) + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return MessageFromJSON(j.(Obj), "writer")
+	}
+	if _, ok := read(48); ok {
+		t.Error("read a message 49 deep")
+	}
+	m, ok := read(47)
+	if !ok {
+		t.Fatal("a message 48 deep not read")
+	}
+	if _, err := ParseJSON(JSON(Obj{{"t", "hist"}, {"m", m.stored()}})); err != nil {
+		t.Error("its history:", err)
+	}
+}
+
+// A history says an edited message's words as they stand, in a card's line too.
+func TestAHistorySaysTheWordsAsLastEdited(t *testing.T) {
+	m := Message{ID: "m1", Text: "first", At: 1, From: "w", Embeds: []Embed{{Kind: "trade", Title: "BTC"}}}
+	m.Raw = m.JSON()
+	m.edit("w", false, pendingEdit{"second", 5, ""})
+	st := m.stored()[0]
+	if back, ok := MessageFromJSON(st, "w"); !ok || back.Text != "second" || back.Edited != 5 || st.Get("x") != "BTC\nsecond" {
+		t.Errorf("%s", JSON(st))
+	}
+}
+
+func TestHalfASurrogatePairIsNotJSON(t *testing.T) {
+	for text, want := range map[string]bool{
+		`"\ud83d\ude00"`: true, `"\uD83D\uDE00 \u00e9"`: true, `"\\ud800"`: true, `"\\\\udc00"`: true, `"\ufffd"`: true,
+		`"\ud800"`: false, `"\udc00"`: false, `"\ud800\ud800"`: false, `"\ud83dx\ude00"`: false, `"\\\ud800"`: false,
+		`{"\ud800":1}`: false, `"\ud83d\ude00\ude00"`: false, `"\ud800\`: false, `"\u12"`: false,
+	} {
+		if _, err := ParseJSON([]byte(text)); (err == nil) != want {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}
+
+func TestBoundsOnWhatIsHeld(t *testing.T) {
+	c := bareChat("me", FirstRoster("", KindText))
+	for i := range waitingMost + 5 {
+		w := msg("c"+itoa(int64(i)), "x", "comment", 2)
+		w.Thread = "post" + itoa(int64(i%2))
+		c.take(w)
+	}
+	if c.waitingCount != waitingMost {
+		t.Errorf("%d waiting", c.waitingCount)
+	}
+	if es := c.take(msg("post0", "x", "the post", 1)); len(es) != 1+waitingMost/2 || es[0].(MessageEvent).Message.ID != "post0" {
+		t.Errorf("%d events", len(es))
+	}
+	if c.waitingCount != waitingMost/2 {
+		t.Errorf("%d waiting after", c.waitingCount)
+	}
+	under := msg("under", "x", "under a comment", 3)
+	under.Thread = "c0"
+	if es := c.take(under); len(es) != 0 {
+		t.Error("a thread hung from a comment")
+	}
+	var out heardOutcome
+	for i := range PresentMost + 5 {
+		c.read(Obj{{"t", "hi"}, {"n", strings.Repeat("n", 100)}}, "", "p"+itoa(int64(i)), &out)
+	}
+	if p := c.People(); len(p) != PresentMost || len(p[0].Name) != NameMost {
+		t.Errorf("%d people", len(p))
+	}
+	for range 5 {
+		c.read(Obj{{"t", "sync?"}, {"since", 0}}, "", "asker", &out)
+	}
+	if n := len(c.answered["asker"]); n != answersMost {
+		t.Errorf("answered %d times", n)
+	}
+	if es := c.take(msg("ahead", "x", "from the future", nowMs()+aheadMost+60_000)); len(es) != 0 {
+		t.Error("dated far ahead")
 	}
 }
 
@@ -228,19 +435,147 @@ func TestMessageFromJSON(t *testing.T) {
 func TestAHistoryIsHeldToTheRoster(t *testing.T) {
 	owner, _ := GenerateKeys()
 	space := CreateSpace("Held", owner)
-	r := FirstRoster(owner.ID(), KindText)
+	r := FirstRoster(owner.PublicHex(), KindText)
 	r.Banned["bad"] = true
-	c := bareChat("me", r)
-	c.space = space
+	c := newChat(space, space.ChatRoom(), "me", "", r)
 	hist := Obj{{"t", "hist"}, {"to", "me"}, {"m", []any{
 		Obj{{"id", "aaaaaaaaaaaaaaaa"}, {"x", "from the banned"}, {"at", uint64(1)}, {"f", "bad"}},
 		Obj{{"id", "bbbbbbbbbbbbbbbb"}, {"x", "from a member"}, {"at", uint64(2)}, {"f", "member"}},
 	}}}
-	c.heard("answerer", Seal(space.Key(), JSON(hist)))
+	sealed, err := Seal(space.Key(), JSON(hist))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unsigned words are believed only from who may manage the space, and held to the roster all the same.
+	c.heard("answerer", sealed)
+	if n := len(c.Messages()); n != 0 {
+		t.Errorf("%d unsigned messages taken from just anyone's history", n)
+	}
+	c.heard(owner.ID(), sealed)
 	if _, ok := c.Message("aaaaaaaaaaaaaaaa"); ok {
 		t.Error("a banned writer's words taken from a history")
 	}
 	if _, ok := c.Message("bbbbbbbbbbbbbbbb"); !ok {
 		t.Error("a member's words not taken from a history")
+	}
+}
+
+const feedRoom = "abababababababababababababababab"
+
+func nextBy(t *testing.T, r *Roster, signer *Keys) *Roster {
+	t.Helper()
+	n, err := r.NextBy(signer.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestFormTwoIsGoodInItsOwnSpaceAlone(t *testing.T) {
+	owner, _ := GenerateKeys()
+	o := owner.PublicHex()
+	s := nextBy(t, FirstRosterIn(o, KindText, feedRoom), owner).SignedBy(owner)
+	if s.Epoch != 1 || s.Version != 1 || !s.TrustedIn(o, feedRoom) {
+		t.Errorf("epoch %d version %d", s.Epoch, s.Version)
+	}
+	if s.TrustedIn(o, strings.Repeat("cd", 16)) || s.TrustedFor(o) {
+		t.Error("believed elsewhere")
+	}
+	j, _ := ParseJSON(JSON(s.JSON()))
+	if back := RosterFromJSON(j); back == nil || !back.TrustedIn(o, feedRoom) {
+		t.Error("read back")
+	}
+	if !bytes.HasPrefix(s.SignedBytes(), []byte("ghost-hangout roster v2|")) {
+		t.Error("signed bytes")
+	}
+}
+
+func TestAGrantInFormTwoNamesItsSpace(t *testing.T) {
+	owner, _ := GenerateKeys()
+	admin, _ := GenerateKeys()
+	o := owner.PublicHex()
+	lobby := nextBy(t, FirstRosterIn(o, KindText, strings.Repeat("cd", 16)), owner)
+	lobby.GrantAdmin(owner, admin.ID())
+	lobby = lobby.SignedBy(owner)
+	if !lobby.CanManage(admin.ID()) {
+		t.Error("granted")
+	}
+	// The lobby's grant carried into a roster the admin signs for the feed is not believed there.
+	feed := FirstRosterIn(o, KindText, feedRoom).Next()
+	feed.Assigned[admin.ID()] = RoleAdmin
+	feed.AdminGrants[admin.ID()] = lobby.AdminGrants[admin.ID()]
+	feed.Version = 1000
+	if feed.SignedBy(admin).TrustedIn(o, feedRoom) {
+		t.Error("another space's grant believed")
+	}
+}
+
+func TestTheOwnerAlwaysWins(t *testing.T) {
+	owner, _ := GenerateKeys()
+	admin, _ := GenerateKeys()
+	o := owner.PublicHex()
+	r := nextBy(t, FirstRosterIn(o, KindText, feedRoom), owner)
+	r.GrantAdmin(owner, admin.ID())
+	r = r.SignedBy(owner)
+	// An admin jumps to the ceiling: believed, and nothing an admin signs can follow it.
+	frozen := nextBy(t, r, admin)
+	frozen.Version = VersionMost
+	frozen = frozen.SignedBy(admin)
+	if !frozen.TrustedIn(o, feedRoom) || !frozen.NewerThan(r) {
+		t.Error("the admin's")
+	}
+	if _, err := frozen.NextBy(admin.ID()); err == nil || frozen.Next().Version != VersionMost {
+		t.Error("past the ceiling")
+	}
+	// The owner's next starts a new epoch, which replaces it; the admin's frozen roster said again does not.
+	back := nextBy(t, frozen, owner).SignedBy(owner)
+	if back.Epoch != 2 || back.Version != 1 || !back.TrustedIn(o, feedRoom) || !back.NewerThan(frozen) || frozen.NewerThan(back) {
+		t.Errorf("the owner's: epoch %d version %d", back.Epoch, back.Version)
+	}
+	// An admin can't start an epoch of their own.
+	own := nextBy(t, back, admin)
+	own.Epoch = 3
+	if own.SignedBy(admin).TrustedIn(o, feedRoom) {
+		t.Error("an admin's epoch believed")
+	}
+}
+
+func TestFormOneNeverReplacesASignedFormTwo(t *testing.T) {
+	owner, _ := GenerateKeys()
+	o := owner.PublicHex()
+	first := FirstRosterIn(o, KindText, feedRoom)
+	two := nextBy(t, first, owner).SignedBy(owner)
+	one := FirstRoster(o, KindText)
+	one.Version = 50
+	one = one.SignedBy(owner)
+	// Over an unsigned first roster of form 2 (a space's start), the app's form 1 is taken.
+	if !one.TrustedIn(o, feedRoom) || one.NewerThan(two) || !one.NewerThan(first) {
+		t.Error("form 1 beside form 2")
+	}
+}
+
+func TestARosterIsReadStrictly(t *testing.T) {
+	owner, _ := GenerateKeys()
+	good := string(JSON(nextBy(t, FirstRosterIn(owner.PublicHex(), KindText, feedRoom), owner).SignedBy(owner).JSON()))
+	read := func(text string) bool {
+		j, err := ParseJSON([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return RosterFromJSON(j) != nil
+	}
+	if !read(good) {
+		t.Fatal("not read")
+	}
+	for _, c := range [][2]string{
+		{`"v":1`, `"v":1.0`}, {`"v":1`, `"v":2147483648`}, {`"v":1`, `"v":-1`}, {`"e":1`, `"e":-1`}, {`"e":1`, `"e":0`},
+		{`"r":10`, `"r":10.5`}, {`"r":10`, `"r":2147483648`}, {`"b":[]`, `"b":["Not an id"]`}, {`"b":[]`, `"b":null`},
+		{`"a":{}`, `"a":{"` + feedRoom + `":1}`}, {`"g":{}`, `"g":{"x":""}`}, {`"sv":2`, `"sv":3`}, {`"sv":2,`, ``},
+		{`"n":"member"`, `"n":1`}, {`"rm":"ab`, `"rm":"AB`}, {`"o":"0`, `"o":"x`}, {`"roles":[`, `"roles":[{},`},
+	} {
+		bent := strings.Replace(good, c[0], c[1], 1)
+		if bent == good || read(bent) {
+			t.Errorf("read with %s for %s", c[1], c[0])
+		}
 	}
 }

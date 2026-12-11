@@ -8,8 +8,8 @@ package uplink
 //
 //   - "k", its kind: the app's own word for what it is, [a-z0-9][a-z0-9_.-]{0,31}; anything else reads as "card".
 //   - "ti" title (120 characters at most), "ds" words (1000), "ft" a footer (120): trimmed, cut where longer.
-//   - "u", the link the card opens, and an action's "u": https:// only, 1024 characters at most, no spaces or control
-//     characters; anything else is left off. Nothing in a card can start another program on the reader's device.
+//   - "u", the link the card opens, and an action's "u": https:// only, 1024 characters at most, no white space,
+//     control or format characters, and no "@" in its host; anything else is left off. Nothing in a card can start another program on the reader's device.
 //   - "c", an accent colour, #rrggbb (written in small letters).
 //   - "fl", facts: the first 8 with words in "v" (200), each with a name "n" (40).
 //   - "ac", buttons: the first 3 with a label "l" (40) and a link "u" or an id "id" ([A-Za-z0-9_.:-]{1,64}) for the
@@ -82,8 +82,6 @@ var (
 	embedColor    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
-func cutText(s string, most int) string { return firstRunes(strings.TrimSpace(s), most) }
-
 func textOf(j any, key string, most int) string {
 	o, ok := j.(Obj)
 	if !ok {
@@ -93,17 +91,25 @@ func textOf(j any, key string, most int) string {
 	return cutText(s, most)
 }
 
-// EmbedLink answers s where it may be a card's link: https:// and something after, short enough, no spaces or
-// control characters; "" where not.
+// EmbedLink answers s where it may be a card's link: https:// and something after, short enough, no white
+// space, control or format characters, and no "@" in its host (https://bank.example@evil.example/ opens evil.example);
+// "" where not.
 func EmbedLink(s string) string {
 	t := strings.TrimSpace(s)
 	if len(t) <= 8 || !strings.EqualFold(t[:8], "https://") || utf8.RuneCountInString(t) > EmbedLinkMost {
 		return ""
 	}
 	for _, r := range t {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || IsFormat(r) {
 			return ""
 		}
+	}
+	host := t[8:]
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	if strings.Contains(host, "@") {
+		return ""
 	}
 	return t
 }
@@ -244,7 +250,7 @@ func (e Embed) Check() error {
 		return fmt.Errorf("an embed's kind is a short lowercase word ([a-z0-9_.-], 32 at most), not %q", e.Kind)
 	}
 	if e.Link != "" && EmbedLink(e.Link) == "" {
-		return fmt.Errorf("an embed's link is https:// only, 1024 characters at most: %q", e.Link)
+		return fmt.Errorf("an embed's link is https:// only, 1024 characters at most, with no spaces or hidden characters and no @ in its host: %q", e.Link)
 	}
 	if e.Color != "" && !embedColor.MatchString(e.Color) {
 		return fmt.Errorf("an embed's colour is #rrggbb, not %q", e.Color)
@@ -268,7 +274,7 @@ func (e Embed) Check() error {
 			return errors.New("an embed's action needs a link or an id")
 		}
 		if a.Link != "" && EmbedLink(a.Link) == "" {
-			return errors.New("an embed action's link is https:// only, 1024 characters at most")
+			return errors.New("an embed action's link is https:// only, 1024 characters at most, with no spaces or hidden characters and no @ in its host")
 		}
 		if a.ID != "" && !embedActionID.MatchString(a.ID) {
 			return errors.New("an embed action's id is [A-Za-z0-9_.:-], 64 at most")

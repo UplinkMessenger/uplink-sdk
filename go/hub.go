@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -107,16 +109,34 @@ type HubInfo struct {
 	Held uint64
 }
 
-// HostOf answers the host a v2 sign-in names: lower case, with its port only where it is not 80 or 443.
+// HostOf answers the host a v2 sign-in names: lower case, with its port where it is not the
+// scheme's own (ws 80, wss 443).
 func HostOf(u *url.URL) string {
 	host := strings.ToLower(u.Hostname())
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	if p := u.Port(); p != "" && p != "443" && p != "80" {
+	own := ""
+	switch u.Scheme {
+	case "wss", "https":
+		own = "443"
+	case "ws", "http":
+		own = "80"
+	}
+	if p := u.Port(); p != "" && p != own {
 		return host + ":" + p
 	}
 	return host
+}
+
+// isLocal says whether u is on this machine: where ws:// is taken without asking.
+func isLocal(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.IsLoopback() && !a.Is4In6()
+	}
+	host = strings.TrimRight(host, ".")
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
 // SignInMessage answers what an install signs to sign in: "ghost-hub v1 " and the hub's number, or with a host (v2)
@@ -151,20 +171,48 @@ type Hub struct {
 	done    chan struct{}
 }
 
+// ConnectOptions is how to connect, where the defaults won't do.
+type ConnectOptions struct {
+	// AllowV1 signs in to a hub that offers only the v1 sign-in, which names no hub: a hub answering it could sign in
+	// with the answer, as this install, at any other v1 hub. Off by default: such a hub is refused.
+	AllowV1 bool
+	// AllowInsecure takes ws:// (no TLS) for a host that isn't this machine. Off by default.
+	AllowInsecure bool
+}
+
+// The fewest bytes a hub's number may have: with fewer, a signature over it could be used twice.
+const nonceLeast = 16
+
 // Connect opens url (wss://satellite.im/hub, or ws://127.0.0.1:8787/hub for a relay of your own) and signs in as keys,
 // as the device device (64 characters at most; one name may be signed in from 8 devices at once). ctx bounds the
 // connecting and signing in, not the connection.
+//
+// It refuses a hub that offers only the v1 sign-in, and ws:// to another machine: [ConnectWith] for those.
 func Connect(ctx context.Context, rawURL string, keys *Keys, device string) (*Hub, error) {
+	return ConnectWith(ctx, rawURL, keys, device, ConnectOptions{})
+}
+
+// ConnectWith is [Connect] with options.
+func ConnectWith(ctx context.Context, rawURL string, keys *Keys, device string, o ConnectOptions) (*Hub, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("uplink: not an address: %w", err)
+	}
+	if (u.Scheme == "ws" || u.Scheme == "http") && !o.AllowInsecure && !isLocal(u) {
+		return nil, errors.New("uplink: ws:// (no TLS) is taken only for this machine: use wss://, or AllowInsecure")
+	}
+	host := HostOf(u)
+	if len(host) > 255 {
+		return nil, errors.New("uplink: a hub's host is 255 bytes at most")
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	conn, _, err := websocket.Dial(ctx, rawURL, nil)
+	// A hub that answers with another address is not followed: it could be one without TLS, or another hub.
+	stay := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	conn, _, err := websocket.Dial(ctx, rawURL, &websocket.DialOptions{HTTPClient: stay})
 	if err != nil {
 		return nil, err
 	}
@@ -201,10 +249,15 @@ func Connect(ctx context.Context, rawURL string, keys *Keys, device string) (*Hu
 	if nonceHex == "" || err != nil {
 		return fail(errors.New("uplink: no hello"))
 	}
+	if len(nonce) < nonceLeast {
+		return fail(errors.New("uplink: the hub's number is too short to sign"))
+	}
 	v2 := hello.Get("v2") == true
-	host := ""
-	if v2 {
-		host = HostOf(u)
+	if !v2 {
+		if !o.AllowV1 {
+			return fail(refused("this hub offers only the v1 sign-in, which another hub could answer as this install (AllowV1 takes it)"))
+		}
+		host = ""
 	}
 	sig := keys.Sign(SignInMessage(nonce, host))
 	signIn := Obj{{"id", keys.ID()}, {"key", base64.StdEncoding.EncodeToString(keys.Public())},

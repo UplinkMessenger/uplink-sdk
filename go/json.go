@@ -3,7 +3,9 @@ package uplink
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"unicode/utf8"
@@ -57,12 +59,13 @@ func (o Obj) Str(key string) (string, bool) {
 	return s, ok
 }
 
-// Count answers the whole number of zero or more under key, and whether there was one.
+// Count answers the whole number of zero or more under key, and whether there was one. A number is whole only where it
+// is written as one: 1.0, 1e0 and -0 are not (PROTOCOL.md, Numbers).
 func (o Obj) Count(key string) (uint64, bool) {
 	return asCount(o.Get(key))
 }
 
-// Int answers the whole number under key, and whether there was one.
+// Int answers the whole number under key, and whether there was one; whole as [Obj.Count] says.
 func (o Obj) Int(key string) (int64, bool) {
 	return asInt(o.Get(key))
 }
@@ -76,15 +79,13 @@ func asInt(v any) (int64, bool) {
 	switch n := v.(type) {
 	case json.Number:
 		i, err := strconv.ParseInt(string(n), 10, 64)
-		return i, err == nil
+		return i, err == nil && n != "-0"
 	case int64:
 		return n, true
 	case int:
 		return int64(n), true
 	case uint64:
 		return int64(n), n <= 1<<63-1
-	case float64:
-		return int64(n), n == float64(int64(n))
 	}
 	return 0, false
 }
@@ -100,8 +101,6 @@ func asCount(v any) (uint64, bool) {
 		return uint64(n), n >= 0
 	case int:
 		return uint64(n), n >= 0
-	case float64:
-		return uint64(n), n >= 0 && n == float64(uint64(n))
 	}
 	return 0, false
 }
@@ -276,27 +275,95 @@ func writeString(b *bytes.Buffer, s string) {
 }
 
 // ParseJSON reads JSON keeping every object's keys in order ([Obj]), numbers as written ([json.Number]), arrays as
-// []any.
+// []any. It refuses what isn't UTF-8, a string with half a surrogate pair, anything after the
+// JSON, and objects and arrays more than 64 deep.
 func ParseJSON(data []byte) (any, error) {
+	if !utf8.Valid(data) {
+		return nil, errors.New("JSON that is not UTF-8")
+	}
+	if halfPair(data) {
+		return nil, errors.New("JSON with half a surrogate pair")
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	v, err := readValue(d)
+	v, err := readValue(d, 1)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.Token(); err == nil {
+	if _, err := d.Token(); err != io.EOF {
 		return nil, fmt.Errorf("more after the JSON")
 	}
 	return v, nil
 }
 
-func readValue(d *json.Decoder) (any, error) {
+// halfPair says whether a \u escape in data is half of a surrogate pair without its other half, which Go's own reader
+// takes for U+FFFD. An escape that isn't one is left for that reader to refuse.
+func halfPair(data []byte) bool {
+	unit := func(i int) (uint64, bool) {
+		if i+6 > len(data) || data[i] != '\\' || data[i+1] != 'u' {
+			return 0, false
+		}
+		n, err := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
+		return n, err == nil
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		n, ok := unit(i)
+		switch {
+		case !ok:
+			i++ // past what is escaped, a backslash among them
+		case n >= 0xDC00 && n <= 0xDFFF:
+			return true
+		case n >= 0xD800 && n <= 0xDBFF:
+			if low, ok := unit(i + 6); !ok || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 11
+		default:
+			i += 5
+		}
+	}
+	return false
+}
+
+// The most objects and arrays inside one another, the outermost among them.
+const depthMost = 64
+
+// The most in a message, its own object among them: fewer, so that one in a history never makes the history too deep to
+// read.
+const messageDepthMost = 48
+
+// depthOf answers how many objects and arrays deep v, as [ParseJSON] reads it, goes.
+func depthOf(v any) int {
+	deepest := 0
+	switch x := v.(type) {
+	case Obj:
+		for _, f := range x {
+			deepest = max(deepest, depthOf(f.Value))
+		}
+	case []any:
+		for _, e := range x {
+			deepest = max(deepest, depthOf(e))
+		}
+	default:
+		return 0
+	}
+	return deepest + 1
+}
+
+// readValue reads one value; an object or array in it is the depth-th from the outside.
+func readValue(d *json.Decoder, depth int) (any, error) {
 	t, err := d.Token()
 	if err != nil {
 		return nil, err
 	}
 	switch x := t.(type) {
 	case json.Delim:
+		if depth > depthMost {
+			return nil, fmt.Errorf("JSON more than %d deep", depthMost)
+		}
 		switch x {
 		case '{':
 			o := Obj{}
@@ -309,7 +376,7 @@ func readValue(d *json.Decoder) (any, error) {
 				if !ok {
 					return nil, fmt.Errorf("a key that is not a string")
 				}
-				v, err := readValue(d)
+				v, err := readValue(d, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -322,7 +389,7 @@ func readValue(d *json.Decoder) (any, error) {
 		case '[':
 			a := []any{}
 			for d.More() {
-				v, err := readValue(d)
+				v, err := readValue(d, depth+1)
 				if err != nil {
 					return nil, err
 				}

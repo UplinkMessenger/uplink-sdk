@@ -185,16 +185,26 @@ func RandomBytes(n int) []byte {
 }
 
 // Seal answers clear sealed with key (32 bytes): twelve random bytes, then AES-256-GCM's output and its 16-byte tag.
-func Seal(key, clear []byte) []byte { return SealWithNonce(key, RandomBytes(12), clear) }
+// [ErrBadKey] where the key is not 32 bytes.
+func Seal(key, clear []byte) ([]byte, error) { return SealWithNonce(key, RandomBytes(12), clear) }
 
 // SealWithNonce is [Seal] with a nonce of the caller's: for test vectors only. Never use one nonce twice under a key.
-func SealWithNonce(key, nonce, clear []byte) []byte {
-	if len(key) != 32 || len(nonce) != 12 {
-		panic("uplink: a 32-byte key and a 12-byte nonce")
+func SealWithNonce(key, nonce, clear []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, ErrBadKey
 	}
-	block, _ := aes.NewCipher(key)
-	g, _ := cipher.NewGCM(block)
-	return g.Seal(bytes.Clone(nonce), nonce, clear, aad)
+	if len(nonce) != 12 {
+		return nil, errors.New("uplink: a nonce is 12 bytes")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, ErrBadKey
+	}
+	g, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	return g.Seal(bytes.Clone(nonce), nonce, clear, aad), nil
 }
 
 // Open answers what was sealed, or nil when sealed was changed, cut short or made under another key.

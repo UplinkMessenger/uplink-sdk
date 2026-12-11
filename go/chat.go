@@ -4,9 +4,14 @@ package uplink
 // space's key, where messages, edits, deletions, the roster and moderation are said. Each packet is JSON with its kind
 // in "t".
 //
+// Who wrote what: a message, an edit, a deletion and a kick are signed by whoever says them (PROTOCOL.md, and
+// [SignPacket] here), so neither the relay nor another member can say one in someone's name. What an app that doesn't
+// sign yet writes is read as before: its writer is the one the hub says sent it.
+//
 // History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
 // joins later; coming in, a device also asks ("sync?") for what it missed, and the one there with the lowest name
-// answers ("hist"), so one copy comes back, not one from each.
+// answers ("hist"), so one copy comes back, not one from each. A signed message in an answer is read by its own
+// signature; an unsigned one only from an answerer who may manage the space.
 
 import (
 	"context"
@@ -29,17 +34,80 @@ const answerMost = 1000
 // The most bytes of messages put in one "hist" packet, so it fits the relay's 64 KB.
 const histLot = 48_000
 
+// A history's entry for a signed message carries the message's own fields too, for readers that don't know signed
+// packets, where it stays under this many bytes.
+const bothMost = 24_000
+
+// The most messages waiting for the post their thread hangs from.
+const waitingMost = 1000
+
+// PresentMost is the most people held as here.
+const PresentMost = 1000
+
+// How often one asker's catching up is answered: this many times in this long (a device coming back after a dropped
+// connection asks again).
+const (
+	answersMost = 3
+	answersIn   = 30 * time.Second
+)
+
 // ErrNothingToSend is Send's answer for words that are only spaces.
 var ErrNothingToSend = errors.New("uplink: nothing to send")
 
 // ErrNoSuchMessage is the answer for a message this chat doesn't hold.
 var ErrNoSuchMessage = errors.New("uplink: no such message")
 
+func signedMessage(room, kind string, fields []byte) []byte {
+	return append([]byte("ghost-hangout signed v1|"+room+"|"+kind+"|"), fields...)
+}
+
+// SignPacket answers a packet of kind ("msg", "edit", "del", "kick") signed by keys for the chat room room: the text said
+// in the room, {"t":"<kind>","sg":"<signature>", and then fields, with the signer's public key in "k", without its first
+// brace. What is signed is "ghost-hangout signed v1|<room>|<kind>|" and those fields as JSON.
+func SignPacket(keys *Keys, room, kind string, fields Obj) string {
+	f := slices.DeleteFunc(slices.Clone(fields), func(f Field) bool { return f.Key == "t" || f.Key == "sg" })
+	f.Set("k", keys.PublicHex())
+	body := JSON(f)
+	sig := hex.EncodeToString(keys.Sign(signedMessage(room, kind, body)))
+	return `{"t":"` + kind + `","sg":"` + sig + `",` + string(body[1:])
+}
+
+// OpenSigned reads a signed packet's text (clear) of kind said in room: its fields and the name of whoever signed it;
+// false where it is not exactly what [SignPacket] writes or its signature doesn't check out.
+func OpenSigned(clear, kind, room string) (Obj, string, bool) {
+	rest, ok := strings.CutPrefix(clear, `{"t":"`+kind+`","sg":"`)
+	if !ok || len(rest) < 128 || !isHex(rest[:128], 128) {
+		return nil, "", false
+	}
+	sig, _ := hex.DecodeString(rest[:128])
+	if rest, ok = strings.CutPrefix(rest[128:], `",`); !ok {
+		return nil, "", false
+	}
+	body := []byte("{" + rest)
+	v, err := ParseJSON(body)
+	if err != nil {
+		return nil, "", false
+	}
+	o, ok := v.(Obj)
+	if !ok || o.Has("t") || o.Has("sg") {
+		return nil, "", false
+	}
+	k, _ := o.Str("k")
+	if !isHex(k, 66) {
+		return nil, "", false
+	}
+	key, _ := hex.DecodeString(k)
+	if !Verify(key, signedMessage(room, kind, body), sig) {
+		return nil, "", false
+	}
+	return o, IDOf(key), true
+}
+
 // Message is a message in a space's chat.
 type Message struct {
 	// ID is 16 hex digits, made by its writer.
 	ID string
-	// From is its writer's name on the hub, as the hub said it.
+	// From is its writer's name on the hub: who signed it, or who the hub said where it is unsigned ([Message.Signed]).
 	From string
 	// Name is the name its writer wrote under.
 	Name string
@@ -57,6 +125,13 @@ type Message struct {
 	Embeds []Embed
 	// Raw is everything it said, for what this library doesn't read yet (files, stickers, polls…).
 	Raw Obj
+	// Signed is whether its writer signed it: From is then the name of the key that signed, whatever the relay said.
+	// Where false, From is only who the relay (or, in a history, a manager of the space) says wrote it.
+	Signed bool
+	// Packet is the signed packet it came in, to hand on in a history; "" where unsigned.
+	Packet string
+	// EditPacket is its latest signed edit's packet, handed on after it; "" where none.
+	EditPacket string
 }
 
 // JSON answers the message as said in the room: who wrote it is not in it, since the hub says who sent it.
@@ -86,8 +161,8 @@ func (m Message) JSON() Obj {
 func MessageFromJSON(j Obj, from string) (Message, bool) {
 	id, ok1 := j.Str("id")
 	x, ok2 := j.Str("x")
-	at, ok3 := j.Count("at")
-	if !ok1 || !ok2 || !ok3 {
+	at, ok3 := timeIn(j, "at")
+	if !ok1 || !ok2 || !ok3 || depthOf(j) > messageDepthMost {
 		return Message{}, false
 	}
 	embeds := EmbedsFromJSON(j.Get("em"))
@@ -100,44 +175,41 @@ func MessageFromJSON(j Obj, from string) (Message, bool) {
 	if text == "" && !extras {
 		return Message{}, false
 	}
-	m := Message{ID: id, From: from, Text: firstRunes(text, 4000), At: at, Embeds: embeds, Raw: j}
+	m := Message{ID: id, From: from, Text: firstRunes(text, WordsMost), At: at, Embeds: embeds, Raw: j}
 	if n, ok := j.Str("n"); ok {
-		m.Name = strings.TrimSpace(n)
+		m.Name = cutText(n, NameMost)
 	}
-	if ed, ok := j.Count("ed"); ok {
-		m.Edited = ed
-	}
+	m.Edited, _ = timeIn(j, "ed")
 	if rp, ok := j.Get("rp").(Obj); ok {
 		m.ReplyTo, _ = rp.Str("id")
 	}
-	if th, ok := j.Str("th"); ok && th != "" && len(th) <= 64 && th != id {
+	if th, ok := j.Str("th"); ok && th != "" && utf8.RuneCountInString(th) <= 64 && th != id {
 		m.Thread = th
 	}
 	return m, true
 }
 
-func firstRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	i := 0
-	for k := range s {
-		if i == n {
-			return s[:k]
-		}
-		i++
-	}
-	return s
-}
-
-// What's kept of a message for catching someone up: all it said, and who said it.
-func (m *Message) stored() Obj {
+// stored answers what a history says of it: a signed message by its packet (and its latest signed edit after it), with
+// its own fields beside the packet where that stays small, for readers that don't know signed packets.
+func (m *Message) stored() []Obj {
 	j := slices.Clone(m.Raw)
 	if j == nil {
 		j = m.JSON()
 	}
 	j.Set("f", m.From)
-	return j
+	if m.Packet == "" {
+		return []Obj{j}
+	}
+	j = slices.DeleteFunc(j, func(f Field) bool { return f.Key == "t" || f.Key == "sg" || f.Key == "k" })
+	j.Set("p", m.Packet)
+	if len(JSON(j)) > bothMost {
+		j = Obj{{"f", m.From}, {"p", m.Packet}}
+	}
+	out := []Obj{j}
+	if m.EditPacket != "" {
+		out = append(out, Obj{{"f", m.From}, {"p", m.EditPacket}})
+	}
+	return out
 }
 
 // Editable says whether the message's words can be edited: words only, never a poll, a sticker, a plugin's note or a
@@ -155,16 +227,31 @@ func (m *Message) setText(text string, at uint64) {
 	}
 	if m.Raw.Has("a") || m.Raw.Has("st") || m.Raw.Has("pl") || len(m.Embeds) > 0 {
 		m.Raw.Set("w", text)
+		if len(m.Embeds) > 0 {
+			m.Raw.Set("x", EmbedFallback(text, m.Embeds))
+		}
 	} else {
 		m.Raw.Set("x", text)
 	}
 	m.Raw.Set("ed", at)
 }
 
+// edit takes e, said by from, where it may change m: its writer's own word, signed where m is signed, and later than its
+// last edit. Answers whether it did.
+func (m *Message) edit(from string, signed bool, e pendingEdit) bool {
+	if from != m.From || (m.Signed && !signed) || e.at <= m.Edited || !m.Editable() {
+		return false
+	}
+	m.setText(e.text, e.at)
+	m.EditPacket = e.packet
+	return true
+}
+
 // mayDelete says whether by may take m away: its writer, the owner, or one above them with the right to manage
-// messages.
-func mayDelete(r *Roster, by string, m *Message) bool {
-	return by == m.From || r.IsOwner(by) || (r.Can(by, PermManageMessages) && r.Outranks(by, m.From))
+// messages; a signed message only by a signed word.
+func mayDelete(r *Roster, by string, signed bool, m *Message) bool {
+	return (signed || !m.Signed) &&
+		(by == m.From || r.IsOwner(by) || (r.Can(by, PermManageMessages) && r.Outranks(by, m.From)))
 }
 
 func (m *Message) copy() Message {
@@ -229,9 +316,17 @@ func nowMs() uint64 { return uint64(time.Now().UnixMilli()) }
 // The most edits and deletions held for messages not here yet.
 const pendingKept = 200
 
+// pendingKey is whose word an edit or a deletion held is: each writer's is held apart, and what they signed apart from
+// what only the hub says is theirs, so nobody's takes the place of another's.
+type pendingKey struct {
+	id, from string
+	signed   bool
+}
+
 type pendingEdit struct {
-	from, text string
-	at         uint64
+	text   string
+	at     uint64
+	packet string
 }
 
 // SpaceChat is a space's chat, open: joined on the hub, hearing and saying. Safe for use from many goroutines.
@@ -253,8 +348,13 @@ type SpaceChat struct {
 	closed   bool
 	// Edits and deletions heard before the message they change: the hub hands over what it kept in its own order, and
 	// one said live meanwhile can come first.
-	pendingEdits   map[string]pendingEdit
-	pendingDeletes map[string]string
+	pendingEdits   map[pendingKey]pendingEdit
+	pendingDeletes map[pendingKey]bool
+	// Messages in a thread whose post isn't held yet, by that post's id.
+	waiting      map[string][]*Message
+	waitingCount int
+	// When each asker's catching up was last answered.
+	answered map[string][]time.Time
 }
 
 // ChatOption is a choice made in opening a chat, such as [WithRoster].
@@ -272,20 +372,14 @@ func OpenChat(ctx context.Context, hub *Hub, space Space, name string, options .
 	for _, opt := range options {
 		opt(&o)
 	}
-	c := &SpaceChat{
-		hub:     hub,
-		space:   space,
-		room:    space.ChatRoom(),
-		me:      hub.ID(),
-		name:    name,
-		roster:  FirstRoster(space.Owner, space.Kind),
-		byID:    map[string]*Message{},
-		present: map[string]Person{},
-
-		pendingEdits:   map[string]pendingEdit{},
-		pendingDeletes: map[string]string{},
+	room := space.ChatRoom()
+	first := FirstRosterIn(space.Owner, space.Kind, room)
+	if space.Owner == "" {
+		first = FirstRoster("", space.Kind)
 	}
-	if r := o.roster; r != nil && r.Version > c.roster.Version && r.TrustedFor(space.Owner) {
+	c := newChat(space, room, hub.ID(), name, first)
+	c.hub = hub
+	if r := o.roster; r != nil && r.NewerThan(first) && r.TrustedIn(space.Owner, room) {
 		c.roster = r.Clone()
 	}
 	// Listen before joining: the room's kept packets come right after the join's answer.
@@ -297,6 +391,23 @@ func OpenChat(ctx context.Context, hub *Hub, space Space, name string, options .
 	c.greet("", true)
 	c.askSync()
 	return c, nil
+}
+
+func newChat(space Space, room, me, name string, roster *Roster) *SpaceChat {
+	return &SpaceChat{
+		space:   space,
+		room:    room,
+		me:      me,
+		name:    cutText(name, NameMost),
+		roster:  roster,
+		byID:    map[string]*Message{},
+		present: map[string]Person{},
+
+		pendingEdits:   map[pendingKey]pendingEdit{},
+		pendingDeletes: map[pendingKey]bool{},
+		waiting:        map[string][]*Message{},
+		answered:       map[string][]time.Time{},
+	}
 }
 
 // Hub answers the hub the chat is on.
@@ -388,24 +499,62 @@ func (c *SpaceChat) hubSaid(e HubEvent) {
 	}
 }
 
-// take takes m in where it belongs, and answers what that changed. A message held already that comes again edited
-// later, by its writer, has its words taken; one deleted or edited before it came has that done. Holds c.mu.
+// take takes m where the roster lets its writer write it, its thread's post held (or holds it for later where the post
+// isn't here yet), and answers what that changed: itself, and the comments that were waiting for it. One held already
+// stays as it is: only an edit changes a message. Holds c.mu.
 func (c *SpaceChat) take(m *Message) []ChatEvent {
-	if held, ok := c.byID[m.ID]; ok {
-		if m.Edited > held.Edited && held.Editable() && held.From == m.From {
-			held.setText(m.Text, m.Edited)
-			return []ChatEvent{EditedEvent{held.ID, held.Text}}
+	if _, held := c.byID[m.ID]; held || m.At > nowMs()+aheadMost {
+		return nil
+	}
+	if m.Thread == "" {
+		if !c.roster.Can(m.From, PermChat) || !c.add(m) {
+			return nil
+		}
+		out := []ChatEvent{MessageEvent{m.copy()}}
+		lot := c.waiting[m.ID]
+		delete(c.waiting, m.ID)
+		c.waitingCount -= len(lot)
+		for _, w := range lot {
+			if _, held := c.byID[w.ID]; !held && c.roster.Can(w.From, PermComment) && c.add(w) {
+				out = append(out, MessageEvent{w.copy()})
+			}
+		}
+		return out
+	}
+	post, ok := c.byID[m.Thread]
+	if !ok {
+		lot := c.waiting[m.Thread]
+		if c.waitingCount < waitingMost && !slices.ContainsFunc(lot, func(w *Message) bool { return w.ID == m.ID }) {
+			c.waiting[m.Thread] = append(lot, m)
+			c.waitingCount++
 		}
 		return nil
 	}
-	if by, ok := c.pendingDeletes[m.ID]; ok && mayDelete(c.roster, by, m) {
-		delete(c.pendingDeletes, m.ID)
+	// A thread hangs from a post, not from a comment.
+	if post.Thread != "" || !c.roster.Can(m.From, PermComment) || !c.add(m) {
 		return nil
 	}
-	if e, ok := c.pendingEdits[m.ID]; ok {
-		delete(c.pendingEdits, m.ID)
-		if m.Editable() && m.From == e.from && e.at > m.Edited {
-			m.setText(e.text, e.at)
+	return []ChatEvent{MessageEvent{m.copy()}}
+}
+
+// add puts m in its place; false where it was deleted before it came. One edited before it came has that done. Holds
+// c.mu.
+func (c *SpaceChat) add(m *Message) bool {
+	deleted := false
+	for k := range c.pendingDeletes {
+		if k.id == m.ID {
+			deleted = deleted || mayDelete(c.roster, k.from, k.signed, m)
+			delete(c.pendingDeletes, k)
+		}
+	}
+	if deleted {
+		return false
+	}
+	for _, signed := range []bool{true, false} {
+		k := pendingKey{m.ID, m.From, signed}
+		if e, ok := c.pendingEdits[k]; ok {
+			delete(c.pendingEdits, k)
+			m.edit(m.From, signed, e)
 		}
 	}
 	c.byID[m.ID] = m
@@ -419,7 +568,7 @@ func (c *SpaceChat) take(m *Message) []ChatEvent {
 		delete(c.byID, c.messages[0].ID)
 		c.messages = c.messages[1:]
 	}
-	return []ChatEvent{MessageEvent{m.copy()}}
+	return true
 }
 
 // drop takes away the message with id; false where none was held. Holds c.mu.
@@ -437,7 +586,20 @@ func (c *SpaceChat) drop(id string) bool {
 
 // say seals what and says it in the room: kept for later comers, or to one alone.
 func (c *SpaceChat) say(what Obj, keep bool, to string) error {
-	sealed := Seal(c.space.Key(), JSON(what))
+	return c.sayText(string(JSON(what)), keep, to)
+}
+
+// saySigned signs fields as a packet of kind and says it to everyone. Answers the packet's text, to hand on in a history.
+func (c *SpaceChat) saySigned(kind string, fields Obj, keep bool) (string, error) {
+	packet := SignPacket(c.hub.Keys(), c.room, kind, fields)
+	return packet, c.sayText(packet, keep, "")
+}
+
+func (c *SpaceChat) sayText(text string, keep bool, to string) error {
+	sealed, err := Seal(c.space.Key(), []byte(text))
+	if err != nil {
+		return err
+	}
 	if to != "" && !keep {
 		return c.hub.SendRoomTo(c.room, to, sealed)
 	}
@@ -454,7 +616,7 @@ func (c *SpaceChat) Name() string {
 // Rename writes under name from now on, and tells everyone here.
 func (c *SpaceChat) Rename(name string) {
 	c.mu.Lock()
-	c.name = strings.TrimSpace(name)
+	c.name = cutText(name, NameMost)
 	c.mu.Unlock()
 	c.greet("", false)
 }
@@ -475,9 +637,9 @@ func (c *SpaceChat) askSync() {
 	if n := len(c.messages); n > 0 {
 		since = c.messages[n-1].At
 	}
-	v := c.roster.Version
+	v, e := c.roster.Version, c.roster.Epoch
 	c.mu.Unlock()
-	_ = c.say(Obj{{"t", "sync?"}, {"since", since}, {"v", v}, {"av", 0}, {"pv", 0}}, false, "")
+	_ = c.say(Obj{{"t", "sync?"}, {"since", since}, {"v", v}, {"e", e}, {"av", 0}, {"pv", 0}}, false, "")
 }
 
 // SendOptions says where a message goes: as a reply, or in a thread.
@@ -509,12 +671,19 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 			return Message{}, err
 		}
 		// As every reader will read it: trimmed and cut.
-		read, _ := ParseJSON(JSON(e.JSON()))
+		read, err := ParseJSON(JSON(e.JSON()))
+		if err != nil {
+			return Message{}, fmt.Errorf("an embed no reader would read: %w", err)
+		}
 		if e, ok := EmbedFromJSON(read); ok {
 			embeds = append(embeds, e)
 		}
 	}
 	c.mu.Lock()
+	if post, ok := c.byID[o.Thread]; ok && post.Thread != "" {
+		c.mu.Unlock()
+		return Message{}, errors.New("a thread hangs from a post, not from a comment")
+	}
 	may, comments, name := c.roster.Can(c.me, PermToWrite(o.Thread != "")), c.roster.Can(c.me, PermComment), c.name
 	c.mu.Unlock()
 	if !may {
@@ -523,16 +692,20 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 		}
 		return Message{}, ErrNotAllowed("this space's roles don't let you write")
 	}
-	m := &Message{ID: hex.EncodeToString(RandomBytes(8)), From: c.me, Name: name, Text: firstRunes(t, 4000),
-		At: nowMs(), ReplyTo: o.ReplyTo, Thread: o.Thread, Embeds: embeds}
-	m.Raw = m.JSON()
-	if len(JSON(m.Raw)) > MessageMost {
+	m := &Message{ID: hex.EncodeToString(RandomBytes(8)), From: c.me, Name: name, Text: firstRunes(t, WordsMost),
+		At: nowMs(), ReplyTo: o.ReplyTo, Thread: o.Thread, Embeds: embeds, Signed: true}
+	fields := m.JSON()
+	if len(JSON(fields)) > MessageMost {
 		return Message{}, fmt.Errorf("too big: a message is %d bytes at most", MessageMost)
 	}
-	said := append(Obj{{"t", "msg"}}, m.JSON()...)
-	if err := c.say(said, true, ""); err != nil {
+	if depthOf(fields) > messageDepthMost {
+		return Message{}, fmt.Errorf("too deep: a message nests %d objects and lists at most", messageDepthMost)
+	}
+	packet, err := c.saySigned("msg", fields, true)
+	if err != nil {
 		return Message{}, err
 	}
+	m.Raw, m.Packet = fields, packet
 	c.mu.Lock()
 	c.take(m)
 	out := m.copy()
@@ -561,23 +734,29 @@ func (c *SpaceChat) Edit(id, text string) error {
 		c.mu.Unlock()
 		return ErrNothingToSend
 	}
-	at := max(nowMs(), m.Edited+1)
-	m.setText(t, at)
-	c.mu.Unlock()
-	return c.say(Obj{{"t", "edit"}, {"id", id}, {"x", t}, {"ed", at}}, true, "")
+	// Later than the last edit, or no reader would take it. Said before c.mu is let go, so that two edits at once are
+	// said in the order of their times.
+	defer c.mu.Unlock()
+	e := pendingEdit{text: firstRunes(t, WordsMost), at: max(nowMs(), m.Edited+1)}
+	var err error
+	if e.packet, err = c.saySigned("edit", Obj{{"id", id}, {"x", e.text}, {"ed", e.at}}, true); err != nil {
+		return err
+	}
+	m.edit(c.me, true, e)
+	return nil
 }
 
 // Delete takes a message away: one's own, or anyone's below one with the right to manage messages.
 func (c *SpaceChat) Delete(id string) error {
 	c.mu.Lock()
 	if m, ok := c.byID[id]; ok {
-		if !mayDelete(c.roster, c.me, m) {
+		if !mayDelete(c.roster, c.me, true, m) {
 			c.mu.Unlock()
 			return ErrNotAllowed("you can't delete that message")
 		}
 	}
 	c.mu.Unlock()
-	if err := c.say(Obj{{"t", "del"}, {"id", id}}, true, ""); err != nil {
+	if _, err := c.saySigned("del", Obj{{"id", id}}, true); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -594,18 +773,25 @@ func (c *SpaceChat) Typing(on bool) error {
 	return c.say(Obj{{"t", "typing"}, {"on", on}}, false, "")
 }
 
-// UpdateRoster signs and says a new roster, made by change from the one held. Only the owner and admins can.
+// UpdateRoster signs and says a new roster, made by change from the one held. Only the owner and admins can; the owner's
+// always replaces whatever an admin signed before it (it starts a new epoch: [Roster.NextBy]).
 func (c *SpaceChat) UpdateRoster(change func(r *Roster)) (*Roster, error) {
 	c.mu.Lock()
 	if !c.roster.CanManage(c.me) {
 		c.mu.Unlock()
 		return nil, ErrNotAllowed("only the owner and admins change the roles")
 	}
-	n := c.roster.Next()
+	held := c.roster
 	c.mu.Unlock()
+	n, err := held.NextBy(c.me)
+	if err != nil {
+		return nil, err
+	}
+	epoch, version := n.Epoch, n.Version
 	change(n)
+	n.Epoch, n.Version = epoch, version
 	signed := n.SignedBy(c.hub.Keys())
-	if !signed.TrustedFor(c.space.Owner) {
+	if !signed.TrustedIn(c.space.Owner, c.room) || !signed.NewerThan(held) {
 		return nil, ErrNotAllowed("that roster would not be believed")
 	}
 	if err := c.say(Obj{{"t", "roster"}, {"r", signed.JSON()}}, true, ""); err != nil {
@@ -621,7 +807,7 @@ func (c *SpaceChat) UpdateRoster(change func(r *Roster)) (*Roster, error) {
 func (c *SpaceChat) takeRoster(r *Roster) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r.Version <= c.roster.Version {
+	if !r.NewerThan(c.roster) {
 		return false
 	}
 	c.roster = r
@@ -645,7 +831,8 @@ func (c *SpaceChat) Ban(id string) error {
 	if _, err := c.UpdateRoster(func(r *Roster) { r.Banned[id] = true }); err != nil {
 		return err
 	}
-	return c.say(Obj{{"t", "kick"}, {"to", id}}, false, "")
+	_, err := c.saySigned("kick", Obj{{"to", id}}, false)
+	return err
 }
 
 // Unban lets id back in.
@@ -712,7 +899,8 @@ func (c *SpaceChat) Remove(id string) error {
 	if err := c.check(PermRemoveMembers, id, "remove"); err != nil {
 		return err
 	}
-	return c.say(Obj{{"t", "kick"}, {"to", id}}, false, "")
+	_, err := c.saySigned("kick", Obj{{"to", id}}, false)
+	return err
 }
 
 // Close leaves the chat's room.
@@ -740,6 +928,37 @@ func (c *SpaceChat) answers(asker string) bool {
 	return lowest == "" || c.me <= lowest
 }
 
+// mayAnswer says whether asker's catching up may be answered now: answersMost times in answersIn. Holds c.mu.
+func (c *SpaceChat) mayAnswer(asker string) bool {
+	now := time.Now()
+	old := func(t time.Time) bool { return now.Sub(t) >= answersIn }
+	if _, ok := c.answered[asker]; !ok && len(c.answered) >= PresentMost {
+		for id, times := range c.answered {
+			if !slices.ContainsFunc(times, func(t time.Time) bool { return !old(t) }) {
+				delete(c.answered, id)
+			}
+		}
+		if len(c.answered) >= PresentMost {
+			return false
+		}
+	}
+	times := slices.DeleteFunc(c.answered[asker], old)
+	may := len(times) < answersMost
+	if may {
+		times = append(times, now)
+	}
+	c.answered[asker] = times
+	return may
+}
+
+// heardOutcome is what came of a packet: what to tell, what to say, and whether this install was put out. Done once c.mu
+// is let go.
+type heardOutcome struct {
+	events  []ChatEvent
+	replies []func()
+	kicked  bool
+}
+
 func (c *SpaceChat) heard(from string, payload []byte) {
 	clear := Open(c.space.Key(), payload)
 	if clear == nil {
@@ -756,73 +975,112 @@ func (c *SpaceChat) heard(from string, payload []byte) {
 	if to, ok := m.Str("to"); ok && to != c.me {
 		return
 	}
-	t, _ := m.Str("t")
 
-	var out []ChatEvent
-	var replies []func()
-	kicked := false
-
+	var out heardOutcome
 	c.mu.Lock()
-	roster := c.roster
-	if roster.Banned[from] {
-		c.mu.Unlock()
-		return
+	if !c.roster.Banned[from] {
+		c.read(m, string(clear), from, &out)
 	}
+	c.mu.Unlock()
+
+	for _, say := range out.replies {
+		say()
+	}
+	c.emit(out.events)
+	if out.kicked {
+		_ = c.Close()
+	}
+}
+
+// read reads one packet (m, whose text is clear) that sender sent: where it is signed, its writer is who signed it and
+// its fields are the signed ones; where not, its writer is the sender. Holds c.mu.
+func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
+	t, _ := m.Str("t")
+	writer, signed, packet := sender, false, ""
+	if m.Has("sg") {
+		fields, id, ok := OpenSigned(clear, t, c.room)
+		// Someone banned isn't heard through someone else either.
+		if !ok || c.roster.Banned[id] {
+			return
+		}
+		m, writer, signed, packet = fields, id, true, clear
+	}
+	roster := c.roster
 	switch t {
 	case "typing":
-		if from != c.me {
-			out = append(out, TypingEvent{from, m.Get("on") == true})
+		if writer != c.me {
+			out.events = append(out.events, TypingEvent{writer, m.Get("on") == true})
 		}
 	case "hi":
-		if from == c.me {
+		if writer == c.me {
 			break
 		}
-		p := Person{ID: from}
-		if n, ok := m.Str("n"); ok {
-			p.Name = strings.TrimSpace(n)
+		if _, ok := c.present[writer]; !ok && len(c.present) >= PresentMost {
+			break
 		}
-		p.Username, _ = m.Str("u")
-		c.present[from] = p
-		out = append(out, HelloEvent{p})
+		p := Person{ID: writer}
+		if n, ok := m.Str("n"); ok {
+			p.Name = cutText(n, NameMost)
+		}
+		if u, ok := m.Str("u"); ok {
+			p.Username = cutText(u, NameMost)
+		}
+		c.present[writer] = p
+		out.events = append(out.events, HelloEvent{p})
 		if m.Get("q") == true {
-			replies = append(replies, func() { c.greet(from, false) })
+			out.replies = append(out.replies, func() { c.greet(writer, false) })
 		}
 	case "msg":
-		if msg, ok := MessageFromJSON(m, from); ok && roster.Can(from, PermToWrite(msg.Thread != "")) {
-			out = append(out, c.take(&msg)...)
+		if msg, ok := MessageFromJSON(m, writer); ok {
+			msg.Signed, msg.Packet = signed, packet
+			out.events = append(out.events, c.take(&msg)...)
 		}
 	case "hist":
+		fromManager := roster.CanManage(sender)
 		list, _ := m.Get("m").([]any)
 		for _, x := range list {
 			j, ok := x.(Obj)
 			if !ok {
 				continue
 			}
-			f, ok := j.Str("f")
-			if !ok {
+			if p, ok := j.Str("p"); ok {
+				// Signed: read as it would be said live, by its own signature.
+				v, err := ParseJSON([]byte(p))
+				if err != nil {
+					continue
+				}
+				inner, _ := v.(Obj)
+				if t, _ := inner.Str("t"); inner.Has("sg") && (t == "msg" || t == "edit") {
+					c.read(inner, p, sender, out)
+				}
 				continue
 			}
-			// The writer a history names is held to the roster as a live message's is.
-			if msg, ok := MessageFromJSON(j, f); ok && roster.Can(f, PermToWrite(msg.Thread != "")) {
-				out = append(out, c.take(&msg)...)
+			// Unsigned: the writer it names is only the answerer's word, taken from who may manage the space, and held to
+			// the roster as a live message's is.
+			f, ok := j.Str("f")
+			if !ok || !fromManager {
+				continue
+			}
+			if msg, ok := MessageFromJSON(j, f); ok {
+				out.events = append(out.events, c.take(&msg)...)
 			}
 		}
 	case "edit":
 		id, ok1 := m.Str("id")
 		x, ok2 := m.Str("x")
-		ed, ok3 := m.Count("ed")
-		if !ok1 || !ok2 || !ok3 {
+		ed, ok3 := timeIn(m, "ed")
+		if !ok1 || !ok2 || !ok3 || ed > nowMs()+aheadMost {
 			break
 		}
 		// Only its writer's own word: an edit from anyone else is no edit.
-		text := strings.TrimSpace(x)
+		e := pendingEdit{cutText(x, WordsMost), ed, packet}
 		if msg, ok := c.byID[id]; !ok {
-			if len(c.pendingEdits) < pendingKept {
-				c.pendingEdits[id] = pendingEdit{from, text, ed}
+			k := pendingKey{id, writer, signed}
+			if held, ok := c.pendingEdits[k]; (ok && e.at > held.at) || (!ok && len(c.pendingEdits) < pendingKept) {
+				c.pendingEdits[k] = e
 			}
-		} else if msg.Editable() && msg.From == from && ed > msg.Edited {
-			msg.setText(text, ed)
-			out = append(out, EditedEvent{id, text})
+		} else if msg.edit(writer, signed, e) {
+			out.events = append(out.events, EditedEvent{id, e.text})
 		}
 	case "del":
 		id, ok := m.Str("id")
@@ -832,35 +1090,26 @@ func (c *SpaceChat) heard(from string, payload []byte) {
 		if msg, ok := c.byID[id]; !ok {
 			// Before the message it takes away: held for it.
 			if len(c.pendingDeletes) < pendingKept {
-				c.pendingDeletes[id] = from
+				c.pendingDeletes[pendingKey{id, writer, signed}] = true
 			}
-		} else if mayDelete(roster, from, msg) {
+		} else if mayDelete(roster, writer, signed, msg) {
 			c.drop(id)
-			out = append(out, DeletedEvent{id})
+			out.events = append(out.events, DeletedEvent{id})
 		}
 	case "roster":
-		if r := RosterFromJSON(m.Get("r")); r != nil && r.Version > roster.Version && r.TrustedFor(c.space.Owner) {
+		if r := RosterFromJSON(m.Get("r")); r != nil && r.NewerThan(roster) && r.TrustedIn(c.space.Owner, c.room) {
 			c.roster = r
-			out = append(out, RosterEvent{r.Clone()})
+			out.events = append(out.events, RosterEvent{r.Clone()})
 		}
 	case "kick":
-		if to, _ := m.Str("to"); to == c.me && roster.Can(from, PermRemoveMembers) && roster.Outranks(from, c.me) {
-			out = append(out, RemovedEvent{roster.Banned[c.me]})
-			kicked = true
+		if to, _ := m.Str("to"); to == c.me && roster.Can(writer, PermRemoveMembers) && roster.Outranks(writer, c.me) {
+			out.events = append(out.events, RemovedEvent{roster.Banned[c.me]})
+			out.kicked = true
 		}
 	case "sync?":
-		if from != c.me {
-			replies = append(replies, c.answerSync(from, m, roster)...)
+		if writer != c.me && c.mayAnswer(writer) {
+			out.replies = append(out.replies, c.answerSync(writer, m, roster)...)
 		}
-	}
-	c.mu.Unlock()
-
-	for _, say := range replies {
-		say()
-	}
-	c.emit(out)
-	if kicked {
-		_ = c.Close()
 	}
 }
 
@@ -869,8 +1118,8 @@ func (c *SpaceChat) heard(from string, payload []byte) {
 func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 	var says []func()
 	if c.answers(asker) {
-		since, _ := m.Count("since")
-		fromAt, _ := m.Count("from")
+		since, _ := timeIn(m, "since")
+		fromAt, _ := timeIn(m, "from")
 		var have map[string]bool
 		if list, ok := m.Get("have").([]any); ok {
 			have = map[string]bool{}
@@ -886,7 +1135,7 @@ func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 				if x.At > since {
 					all = append(all, x)
 				}
-			} else if (x.At >= fromAt || x.At > since) && !have[x.ID[:min(12, len(x.ID))]] {
+			} else if (x.At >= fromAt || x.At > since) && !have[firstRunes(x.ID, 12)] {
 				all = append(all, x)
 			}
 		}
@@ -902,21 +1151,26 @@ func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 			lot, size = nil, 0
 		}
 		for _, x := range all {
-			j := x.stored()
-			n := len(JSON(j))
-			if size+n > histLot && len(lot) > 0 {
-				flush()
+			for _, j := range x.stored() {
+				n := len(JSON(j))
+				if size+n > histLot && len(lot) > 0 {
+					flush()
+				}
+				size += n
+				lot = append(lot, j)
 			}
-			size += n
-			lot = append(lot, j)
 		}
 		if len(lot) > 0 {
 			flush()
 		}
 	}
 	if roster.Sig != "" {
-		v, ok := m.Int("v")
-		if !ok || roster.Version > v {
+		e, _ := intIn(m, "e", 0, VersionMost)
+		v, ok := intIn(m, "v", 0, VersionMost)
+		if !ok {
+			v = -1
+		}
+		if roster.Epoch > e || (roster.Epoch == e && roster.Version > v) {
 			r := roster.JSON()
 			says = append(says, func() { _ = c.say(Obj{{"t", "roster"}, {"to", asker}, {"r", r}}, false, asker) })
 		}
