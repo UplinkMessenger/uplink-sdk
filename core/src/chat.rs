@@ -136,6 +136,9 @@ impl Message {
 
     /// From what `from` said; `None` where it is not a message.
     pub fn from_json(j: &Value, from: &str) -> Option<Message> {
+        if text::depth(j) > text::MESSAGE_DEPTH_MOST {
+            return None;
+        }
         let id = j["id"].as_str()?;
         let x = j["x"].as_str()?;
         let at = time_of(j.get("at"))?;
@@ -183,12 +186,23 @@ impl Message {
         } else {
             self.to_json()
         };
+        if let Some(at) = self.edited {
+            // The words as they stand now: what a reader that knows no packets shows.
+            let now = self.to_json();
+            j["x"] = now["x"].clone();
+            if let Some(w) = now.get("w") {
+                j["w"] = w.clone();
+            }
+            j["ed"] = at.into();
+        }
         j["f"] = self.from.clone().into();
         let Some(p) = &self.packet else {
             return vec![j];
         };
         if let Some(o) = j.as_object_mut() {
-            o.remove("k");
+            for k in ["k", "t", "sg"] {
+                o.remove(k);
+            }
             o.insert("p".into(), p.clone().into());
         }
         if j.to_string().len() > BOTH_MOST {
@@ -622,6 +636,13 @@ impl SpaceChat {
                 "too big: a message is {MESSAGE_MOST} bytes at most"
             )));
         }
+        // With its signer's key, which nests nothing.
+        if text::depth(&fields) > text::MESSAGE_DEPTH_MOST {
+            return Err(Error::Other(format!(
+                "too deep: a message nests {} objects and lists at most",
+                text::MESSAGE_DEPTH_MOST
+            )));
+        }
         let packet = self.say_signed("msg", fields, true, None)?;
         m.raw = serde_json::from_str(&packet).unwrap_or(Value::Null);
         m.packet = Some(packet);
@@ -838,6 +859,9 @@ impl SpaceChat {
         let Ok(m) = serde_json::from_str::<Value>(&clear) else {
             return;
         };
+        if text::depth(&m) > text::DEPTH_MOST {
+            return;
+        }
         if let Some(to) = m["to"].as_str() {
             if to != me {
                 return;
@@ -863,6 +887,10 @@ impl SpaceChat {
         };
         let m = &fields;
         let roster = self.roster();
+        // Banned, whoever hands on what they signed.
+        if signed && roster.banned.contains(&writer) {
+            return;
+        }
         match kind {
             "typing" if writer != me => {
                 let _ = self.events.send(ChatEvent::Typing {
@@ -1073,5 +1101,38 @@ impl SpaceChat {
         }
         times.push(now);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_history_says_the_words_as_last_edited() {
+        let said = json!({"t": "msg", "id": "a1", "x": "first", "at": 1, "n": "N"});
+        let mut m = Message::from_json(&said, "w").unwrap();
+        m.text = "second".into();
+        m.edited = Some(5);
+        let j = m.stored();
+        let back = Message::from_json(&j[0], "w").unwrap();
+        assert_eq!((back.text.as_str(), back.edited), ("second", Some(5)));
+        m.signed = true;
+        m.packet = Some("P".into());
+        m.edit_packet = Some("E".into());
+        let j = m.stored();
+        assert_eq!(
+            (j.len(), &j[0]["p"], &j[1]["p"]),
+            (2, &json!("P"), &json!("E"))
+        );
+        assert_eq!((&j[0]["x"], &j[0]["sg"]), (&json!("second"), &Value::Null));
+    }
+
+    #[test]
+    fn a_message_nests_no_deeper_than_a_history_can_carry() {
+        let deep = |n: usize| (0..n).fold(json!(1), |v, _| json!([v]));
+        let said = |n| json!({"id": "a1", "x": "x", "at": 1, "new": deep(n)});
+        assert!(Message::from_json(&said(47), "w").is_some());
+        assert!(Message::from_json(&said(48), "w").is_none());
     }
 }

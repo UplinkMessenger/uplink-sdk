@@ -13,7 +13,7 @@ follow them too; until it does, what it writes is read as below under "unsigned"
   U+2060–U+2064, U+2066–U+206F, U+FEFF, U+FFF9–U+FFFB, U+110BD, U+110CD, U+13430–U+1343F, U+1BCA0–U+1BCA3,
   U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F.
 - A message's words are trimmed and cut at 4,000 characters (Unicode scalar values); an edit's words the same.
-- A name (`n` in a message or a hello) is trimmed and cut at 64 characters.
+- A name (`n` in a message or a hello, and a hello's `u`) is trimmed and cut at 64 characters.
 
 ## Numbers
 
@@ -27,6 +27,14 @@ lies in its range. Anything else is not that number: the packet or roster that n
 | a message's `at`, an edit's `ed` | 0 … 9,007,199,254,740,991 (2^53 − 1) |
 
 A message or edit dated more than 5 minutes after the reader's clock is dropped.
+
+`-0` is not an integer.
+
+## JSON
+
+A packet is UTF-8 JSON (RFC 8259) and nothing after it; a string with half a surrogate pair (`"\ud800"`) is not JSON
+here. Objects and arrays nest at most 64 deep in a packet and at most 48 in a message (its own object counted), so that
+no message makes the history it is handed on in unreadable. Anything else is not read, and a library refuses to send it.
 
 ## Rosters
 
@@ -50,7 +58,9 @@ signature (128 hex) over `ghost-hangout epoch v2|<owner hex>|<room>|<e>`.
 `ghost-hangout admin|<owner>|<id>`, no room, epoch 0.
 
 A roster replaces the one held where it is believed and `(e, v)` is greater, compared epoch first; a form-1 roster
-never replaces a signed form-2 one.
+never replaces a signed form-2 one. In a space that already has a signed form-1 roster the libraries go on writing form 1,
+since the app made it and reads nothing else yet: such a space has no epochs and its admins' grants name no space until
+the app writes form 2 and its owner signs one.
 
 ## Signed packets
 
@@ -65,13 +75,14 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
   checks out. Its writer is the id of `k`, whatever the hub said; its fields are read from `S`. Anything else with an
   `sg` is dropped.
 - **Unsigned** packets (no `sg`) are read as before, their writer the one the hub says sent them.
+- A signed packet whose writer is banned is dropped, whoever sent it on.
 - A signed message is edited only by a signed edit from its writer, deleted only by a signed deletion.
 - An edit is taken only where its `ed` is later than the message's last edit.
 
 ## History
 
 An answer to `sync?` (`hist`) lists messages. A signed message goes as `{"f": <writer>, "p": <the signed packet's
-text>}`, with the message's own fields beside them where the entry stays under 24,000 bytes, for readers that don't
+text>}`, with the message's own fields (its words as last edited, and `ed`) beside them where the entry stays under 24,000 bytes, for readers that don't
 know `p`. A reader:
 
 - takes an entry with `p` (a signed `msg` or `edit`; nothing else) as it would that packet said live. A message that
@@ -81,6 +92,10 @@ know `p`. A reader:
 
 `sync?` carries the asker's roster epoch in `e` beside its version in `v`; a roster is sent back where the answerer's
 `(e, v)` is greater. A device answers one asker at most 3 times in 30 seconds.
+
+What this doesn't do: nobody remembers a deletion, so a deleted signed message said again by somebody who kept it is
+taken again; and catching up asks for messages newer than the last one held, so an edit to an older message is missed
+where the relay no longer keeps it.
 
 ## Threads
 

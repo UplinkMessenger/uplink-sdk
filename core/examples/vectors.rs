@@ -221,6 +221,7 @@ fn main() {
             json!(x)
         )
     };
+    let deep = |n: usize| format!(",\"new\":{}{}", "[".repeat(n), "]".repeat(n));
     let message_reads: Vec<_> = [
         (message_text("1765000000000", "words", ""), true),
         (message_text("1765000000000.0", "words", ""), false),
@@ -228,6 +229,10 @@ fn main() {
         (message_text("9007199254740991", "words", ""), true),
         (message_text("9007199254740992", "words", ""), false),
         (message_text("-1", "words", ""), false),
+        (message_text("0", "words", ""), true),
+        (message_text("-0", "words", ""), false),
+        (message_text("1765000000000", "words", &deep(47)), true),
+        (message_text("1765000000000", "words", &deep(48)), false),
         (message_text("1765000000000", "\u{85}", ""), false),
         (message_text("1765000000000", "\u{feff}", ""), true),
         (message_text("1765000000000", "\u{3000}words\u{85}", ""), true),
@@ -238,6 +243,23 @@ fn main() {
         let m = Message::from_json(&serde_json::from_str(text).unwrap(), &a.id());
         assert_eq!(m.is_some(), *reads, "{text}");
         json!({"text": text, "reads": reads, "words": m.as_ref().map(|m| m.text.clone()), "thread": m.and_then(|m| m.thread)})
+    })
+    .collect();
+    // Not JSON at all to any library: half a surrogate pair, something after the end, a leading zero.
+    let not_json: Vec<_> = [
+        "{\"x\":\"\\ud800\"}",
+        "{\"x\":\"\\udc00\\ud800\"}",
+        "{\"x\":1}]",
+        "{\"x\":01}",
+        "{\"x\":+1}",
+        "{\"x\":\"a\nb\"}",
+        "{'x':1}",
+        "{\"x\":1,}",
+    ]
+    .iter()
+    .map(|t| {
+        assert!(serde_json::from_str::<serde_json::Value>(t).is_err(), "{t}");
+        json!(t)
     })
     .collect();
     let links: Vec<_> = [
@@ -324,6 +346,7 @@ fn main() {
             "about": "JSON text as each library reads it with its own reader: `reads` says whether a roster is believed in `rosters_v2.room`, whether a message is a message (`words`, `thread`: what it reads), and whether a card may have the link",
             "rosters": roster_reads,
             "messages": message_reads,
+            "not_json": not_json,
             "links": links,
         },
     });

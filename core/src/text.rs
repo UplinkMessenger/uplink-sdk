@@ -1,6 +1,6 @@
 //! Plain text and numbers as every library reads them (`PROTOCOL.md`): what is trimmed, which characters are format
 //! characters, and which JSON numbers are numbers at all. The same rules in the TypeScript, Go and Dart libraries,
-//! held by `vectors/refuse.json`, so that no packet reads one way here and another there.
+//! held by `vectors/core.json`, so that no packet reads one way here and another there.
 
 use serde_json::Value;
 
@@ -14,6 +14,20 @@ pub const VERSION_MOST: i64 = 2_147_483_647;
 pub const TIME_MOST: u64 = 9_007_199_254_740_991;
 /// How far after the reader's clock a message or edit may be dated.
 pub const AHEAD_MOST_MS: u64 = 5 * 60 * 1000;
+
+/// How many objects and arrays deep a packet may nest.
+pub const DEPTH_MOST: usize = 64;
+/// How deep a message may: less, so that one in a history never makes the history too deep to read.
+pub const MESSAGE_DEPTH_MOST: usize = 48;
+
+/// How many objects and arrays deep `v` nests: a number is 0, `{}` is 1.
+pub fn depth(v: &Value) -> usize {
+    match v {
+        Value::Object(o) => 1 + o.values().map(depth).max().unwrap_or(0),
+        Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
 
 /// `s` with Unicode white space taken off both ends.
 pub fn trim(s: &str) -> &str {
@@ -65,6 +79,12 @@ pub fn is_hex(s: &str, n: usize) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn depth_counts_objects_and_arrays() {
+        assert_eq!(depth(&json!(1)), 0);
+        assert_eq!(depth(&json!({"a": [1, {"b": {}}], "c": []})), 4);
+    }
 
     #[test]
     fn numbers_are_integers_in_range() {

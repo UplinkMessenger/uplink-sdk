@@ -371,3 +371,46 @@ fn a_signed_packet_reads_only_as_it_was_signed() {
         "dressed up"
     );
 }
+
+#[tokio::test]
+async fn whoever_is_banned_changes_nothing_through_somebody_else() {
+    let Some(url) = hub_url() else { return };
+    let owner = Keys::generate();
+    let space = Space::create("Lobby", Some(&owner));
+    let o = Hub::connect(&url, owner, "rules").await.unwrap();
+    let chat_o = SpaceChat::open(&o, space.clone(), "Owner").await.unwrap();
+    let r = Hub::connect(&url, Keys::generate(), "rules").await.unwrap();
+    let chat_r = SpaceChat::open(&r, space.clone(), "Reader").await.unwrap();
+    let mut rx = chat_r.events();
+    let a = stranger(&url, &space).await;
+    let b = stranger(&url, &space).await;
+    let room = space.chat_room();
+    say(
+        &a,
+        &space,
+        &sign_packet(a.keys(), &room, "msg", msg(&id(1), "before", now())),
+    );
+    message(&mut rx, &id(1)).await.expect("heard");
+    chat_o.ban(&a.keys().id()).unwrap();
+    until(&mut rx, 8, |e| matches!(e, ChatEvent::Roster(_)).then_some(()))
+        .await
+        .expect("the ban");
+    // Signed by the one banned, sent by somebody who isn't.
+    let edit = json!({"id": id(1), "x": "after the ban", "ed": now() + 1});
+    say(
+        &b,
+        &space,
+        &sign_packet(a.keys(), &room, "edit", edit.as_object().unwrap().clone()),
+    );
+    say(
+        &b,
+        &space,
+        &sign_packet(b.keys(), &room, "msg", msg(&id(2), "next", now())),
+    );
+    message(&mut rx, &id(2)).await.expect("heard");
+    let held = chat_r.messages();
+    assert!(held
+        .iter()
+        .filter(|m| m.id == id(1))
+        .all(|m| m.text == "before"));
+}
