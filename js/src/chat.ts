@@ -14,6 +14,10 @@ import type { Hub, HubEvent } from './hub.ts';
 import { stringify } from './json.ts';
 import { type Perm, permToWrite, Role, Roster } from './roster.ts';
 import type { Space } from './space.ts';
+import {
+  type AutomodRules, type AutomodVerdict, AUTOMOD_DEFAULT, automodCheck, automodCheckName, automodStandIn,
+} from './automod.ts';
+import { AutomodApproval, SpaceAutomod } from './automod_signed.ts';
 
 /** The most messages kept here and handed to someone catching up. */
 export const KEEP = 5000;
@@ -47,6 +51,16 @@ export interface Message {
   embeds: Embed[];
   /** Everything it said, for what this library doesn't read yet (files, stickers, polls…). */
   raw: Json;
+  /**
+   * Where the automod held or blocked it ({@link SpaceChat.held}): why. On this install's own message, held: the others
+   * see it only once a moderator lets it through.
+   */
+  automod?: AutomodVerdict;
+}
+
+/** What the automod reads of a message: its words, and its cards' titles and lines. */
+export function automodText(m: Message): string {
+  return [m.text, ...m.embeds.flatMap((e) => [e.title, e.description, e.footer, ...e.fields.map((f) => `${f.name} ${f.value}`)])].join('\n');
 }
 
 /** A message as said in the room: who wrote it is not in it, since the hub says who sent it. */
@@ -114,6 +128,12 @@ export type ChatEvent =
   | { type: 'typing'; id: string; on: boolean }
   /** A newer roster was taken. */
   | { type: 'roster'; roster: Roster }
+  /** The automod held or blocked a message ({@link SpaceChat.held}); a moderator may let it through. */
+  | { type: 'held'; message: Message; verdict: AutomodVerdict }
+  /** A moderator let a held message through: a `message` event follows. */
+  | { type: 'released'; id: string; by: string }
+  /** The space's automod rules changed. */
+  | { type: 'automod'; rules: AutomodRules }
   /** This install was put out of the space. */
   | { type: 'removed'; banned: boolean }
   /** The relay connection closed (`code` as the hub's {@link HubEvent} said it). */
@@ -132,6 +152,12 @@ export class SpaceChat {
   #messages: Message[] = [];
   #byId = new Map<string, Message>();
   #present = new Map<string, Person>();
+  /** The space's automod rules as signed; null: none yet, so the default's. */
+  #automod: SpaceAutomod | null = null;
+  /** Messages the automod held or blocked, by id, until a moderator lets them through or takes them away. */
+  #held = new Map<string, { message: Message; verdict: AutomodVerdict }>();
+  /** Approvals heard, by message id: a message may come after its approval, and newcomers are handed them. */
+  #approvals = new Map<string, AutomodApproval>();
   #events = new Emitter<ChatEvent>();
   #off: () => void;
 
@@ -201,6 +227,104 @@ export class SpaceChat {
     this.#greet(null, false);
   }
 
+  // --- the automod (automod/README.md) ----------------------------------------------------------------------------
+
+  /** The space's automod rules: as its owner or an admin set them, else the default (on, standard). */
+  get automod(): AutomodRules {
+    return this.#automod?.rules ?? AUTOMOD_DEFAULT;
+  }
+
+  /** The messages the automod held or blocked, oldest first, with why: for a moderator to let through or take away. */
+  get held(): { message: Message; verdict: AutomodVerdict }[] {
+    return [...this.#held.values()].sort((a, b) => order(a.message, b.message));
+  }
+
+  /** Whether this install may review what the automod holds: the owner, and whoever may manage messages. */
+  get mayReview(): boolean {
+    return this.#exempt(this.#me);
+  }
+
+  /** Sets the space's automod rules for everyone in it, signed. Only the owner and admins can. */
+  setAutomod(rules: AutomodRules): void {
+    if (!this.#roster.canManage(this.#me)) throw new Error('not allowed: only the owner and admins set the automod');
+    const next = SpaceAutomod.sign(this.room, rules, (this.#automod?.version ?? 0) + 1, this.hub.keys);
+    this.#say({ t: 'automod', a: next.toJson() }, true, null);
+    this.#takeAutomod(next);
+  }
+
+  /** Lets a held or blocked message through, for everyone: the owner, or one who manages messages above its writer. */
+  approve(id: string): void {
+    const h = this.#held.get(id);
+    if (!h) throw new Error('no such held message');
+    const a = AutomodApproval.sign(this.room, id, h.message.edited ?? 0, this.hub.keys);
+    if (!a.countsFor(h.message.from, this.#roster)) throw new Error("not allowed: you can't let their messages through");
+    this.#say({ t: 'amok', a: a.toJson() }, true, null);
+    this.#takeApproval(a);
+  }
+
+  /** Whose messages the automod doesn't look at: the owner's, and those of whoever may manage messages. */
+  #exempt(id: string): boolean {
+    return this.#roster.isOwner(id) || this.#roster.can(id, 'manageMessages');
+  }
+
+  /** `name` as others are shown it: a stand-in where the automod finds it unfit. */
+  #shownName(id: string, name: string): string {
+    return id === this.#me || this.#exempt(id) || automodCheckName(name, this.automod).ok ? name : automodStandIn(id);
+  }
+
+  /** A message heard (or handed on): shown, or held for review. Answers whether it was new. */
+  #consider(msg: Message): boolean {
+    if (this.#byId.has(msg.id) || this.#held.has(msg.id)) return false;
+    msg.name = this.#shownName(msg.from, msg.name);
+    const verdict = this.#verdict(msg);
+    if (verdict) {
+      msg.automod = verdict;
+      this.#held.set(msg.id, { message: msg, verdict });
+      this.#events.emit({ type: 'held', message: msg, verdict });
+      return true;
+    }
+    if (this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+    return true;
+  }
+
+  /** Why `msg` is held or blocked; null where it is shown (its writer's own, a moderator's, let through, or fine). */
+  #verdict(msg: Message): AutomodVerdict | null {
+    if (msg.from === this.#me || this.#exempt(msg.from)) return null;
+    const a = this.#approvals.get(msg.id);
+    if (a && a.edited >= (msg.edited ?? 0) && a.countsFor(msg.from, this.#roster)) return null;
+    const v = automodCheck(automodText(msg), this.automod);
+    return v.action === 'allow' ? null : v;
+  }
+
+  #release(id: string, by: string): void {
+    const h = this.#held.get(id);
+    if (!h) return;
+    this.#held.delete(id);
+    delete h.message.automod;
+    this.#events.emit({ type: 'released', id, by });
+    if (this.#add(h.message)) this.#events.emit({ type: 'message', message: h.message });
+  }
+
+  #takeApproval(a: AutomodApproval): void {
+    const had = this.#approvals.get(a.id);
+    if (had && had.edited >= a.edited) return;
+    this.#approvals.set(a.id, a);
+    while (this.#approvals.size > KEEP) this.#approvals.delete(this.#approvals.keys().next().value!);
+    const h = this.#held.get(a.id);
+    if (h && this.#verdict(h.message) === null) this.#release(a.id, a.by);
+  }
+
+  #takeAutomod(a: SpaceAutomod): void {
+    this.#automod = a;
+    this.#events.emit({ type: 'automod', rules: a.rules });
+    // What the new rules let through is shown now.
+    for (const [id, h] of [...this.#held]) {
+      const v = this.#verdict(h.message);
+      if (v === null) this.#release(id, a.by);
+      else h.verdict = h.message.automod = v;
+    }
+  }
+
   get #me(): string {
     return this.hub.id;
   }
@@ -257,7 +381,7 @@ export class SpaceChat {
   #askSync(): void {
     const since = this.#messages.at(-1)?.at ?? 0;
     try {
-      this.#say({ t: 'sync?', since, v: this.#roster.version, av: 0, pv: 0 }, false, null);
+      this.#say({ t: 'sync?', since, v: this.#roster.version, av: 0, pv: 0, amv: this.#automod?.version ?? 0 }, false, null);
     } catch {
       // closed
     }
@@ -282,6 +406,10 @@ export class SpaceChat {
           ? "not allowed: this space's roles let you comment, not post"
           : "not allowed: this space's roles don't let you write",
       );
+    const draft: Message = { id: '', from: this.#me, name: this.#name, text: t, at: 0, edited: null, replyTo: null, thread: null, embeds, raw: {} };
+    // What the automod would block isn't sent at all; what it would hold goes, and waits for a moderator.
+    const verdict = this.#exempt(this.#me) ? null : automodCheck(automodText(draft), this.automod);
+    if (verdict?.action === 'block') throw new Error(`blocked by the automod: ${verdict.reasons[0]!.category}`);
     const m: Message = {
       id: toHex(randomBytes(8)),
       from: this.#me,
@@ -295,6 +423,7 @@ export class SpaceChat {
       raw: {},
     };
     m.raw = messageJson(m);
+    if (verdict?.action === 'hold') m.automod = verdict;
     if (utf8(stringify(m.raw)).length > MESSAGE_MOST) throw new Error(`too big: a message is ${MESSAGE_MOST} bytes at most`);
     this.#say({ t: 'msg', ...messageJson(m) }, true, null);
     this.#add(m);
@@ -398,6 +527,10 @@ export class SpaceChat {
   }
 
   #drop(id: string): void {
+    if (this.#held.delete(id)) {
+      this.#events.emit({ type: 'deleted', id });
+      return;
+    }
     const m = this.#byId.get(id);
     if (!m) return;
     this.#byId.delete(id);
@@ -441,7 +574,7 @@ export class SpaceChat {
         if (from === me) break;
         const p: Person = {
           id: from,
-          name: typeof m.n === 'string' ? m.n.trim() : '',
+          name: this.#shownName(from, typeof m.n === 'string' ? m.n.trim() : ''),
           username: typeof m.u === 'string' ? m.u : null,
         };
         this.#present.set(from, p);
@@ -451,7 +584,7 @@ export class SpaceChat {
       }
       case 'msg': {
         const msg = messageOf(m, from);
-        if (msg && can(permToWrite(msg.thread != null)) && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+        if (msg && can(permToWrite(msg.thread != null))) this.#consider(msg);
         break;
       }
       case 'hist':
@@ -459,23 +592,42 @@ export class SpaceChat {
           if (!j || typeof j !== 'object' || typeof j.f !== 'string') continue;
           // The writer a history names is held to the roster as a live message's is.
           const msg = messageOf(j, j.f);
-          if (msg && roster.can(j.f, permToWrite(msg.thread != null)) && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+          if (msg && roster.can(j.f, permToWrite(msg.thread != null))) this.#consider(msg);
         }
         break;
       case 'edit': {
         const { id, x, ed } = m;
         if (typeof id !== 'string' || typeof x !== 'string' || !isCount(ed)) break;
+        const held = this.#held.get(id);
+        if (held && held.message.from === from) {
+          // Held, and changed: let through where it is fine now.
+          held.message.text = x.trim();
+          held.message.edited = ed;
+          const v = this.#verdict(held.message);
+          if (v === null) this.#release(id, from);
+          else held.verdict = held.message.automod = v;
+          break;
+        }
         const msg = this.#byId.get(id);
         if (msg && msg.from === from) {
           msg.text = x.trim();
           msg.edited = ed;
-          this.#events.emit({ type: 'edited', id, text: x.trim() });
+          const v = this.#verdict(msg);
+          if (v) {
+            // Changed into what the automod holds: taken out of sight until a moderator lets it through.
+            this.#drop(id);
+            msg.automod = v;
+            this.#held.set(id, { message: msg, verdict: v });
+            this.#events.emit({ type: 'held', message: msg, verdict: v });
+          } else {
+            this.#events.emit({ type: 'edited', id, text: x.trim() });
+          }
         }
         break;
       }
       case 'del': {
         if (typeof m.id !== 'string') break;
-        const msg = this.#byId.get(m.id);
+        const msg = this.#byId.get(m.id) ?? this.#held.get(m.id)?.message;
         if (msg && (msg.from === from || roster.isOwner(from) || (can('manageMessages') && roster.outranks(from, msg.from))))
           this.#drop(m.id);
         break;
@@ -494,6 +646,26 @@ export class SpaceChat {
       case 'sync?':
         if (from !== me) this.#answerSync(from, m, roster);
         break;
+      case 'automod': {
+        const a = SpaceAutomod.fromJson(m.a);
+        const cur = this.#automod;
+        // Two admins writing the same version at once: the one whose signature sorts last, on every device alike.
+        if (!a || (cur && (a.version < cur.version || (a.version === cur.version && a.sig <= cur.sig)))) break;
+        if (a.trustedFor(this.room, roster)) this.#takeAutomod(a);
+        break;
+      }
+      case 'amok': {
+        const a = AutomodApproval.fromJson(m.a);
+        if (a && a.by === from && a.signedIn(this.room)) this.#takeApproval(a);
+        break;
+      }
+      case 'amoks':
+        // Approvals handed on with a history: each signed by its moderator, whoever passes it.
+        for (const j of Array.isArray(m.a) ? m.a.slice(0, ANSWER_MOST) : []) {
+          const a = AutomodApproval.fromJson(j);
+          if (a && a.signedIn(this.room)) this.#takeApproval(a);
+        }
+        break;
     }
   }
 
@@ -502,7 +674,8 @@ export class SpaceChat {
       const since = isCount(m.since) ? m.since : 0;
       const have = Array.isArray(m.have) ? new Set(m.have.filter((x): x is string => typeof x === 'string')) : null;
       const fromAt = isCount(m.from) ? m.from : 0;
-      const all = this.#messages.filter((x) =>
+      const known = [...this.#messages, ...[...this.#held.values()].map((h) => h.message)].sort(order);
+      const all = known.filter((x) =>
         have === null ? x.at > since : (x.at >= fromAt || x.at > since) && !have.has(x.id.slice(0, 12)),
       );
       const missed = all.slice(Math.max(0, all.length - ANSWER_MOST)).map(stored);
@@ -520,7 +693,13 @@ export class SpaceChat {
         lot.push(x);
       }
       if (lot.length) this.#say({ t: 'hist', to: from, m: lot }, false, from);
+      // The approvals of what was handed on, after it: an older build has no case for `amoks` and passes over it.
+      const ids = new Set(missed.map((x) => x.id as string));
+      const approvals = [...this.#approvals.values()].filter((a) => ids.has(a.id)).map((a) => a.toJson());
+      for (let i = 0; i < approvals.length; i += 200) this.#say({ t: 'amoks', to: from, a: approvals.slice(i, i + 200) }, false, from);
     }
+    const am = this.#automod;
+    if (am && (!Number.isInteger(m.amv) || am.version > (m.amv as number))) this.#say({ t: 'automod', to: from, a: am.toJson() }, false, from);
     if (roster.sig && (!Number.isInteger(m.v) || roster.version > (m.v as number)))
       this.#say({ t: 'roster', to: from, r: roster.toJson() }, false, from);
   }

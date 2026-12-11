@@ -112,3 +112,60 @@ test('a history is held to the roster as live messages are', { skip: !url }, asy
   assert.ok(!chatB.messages.some((m) => m.text === 'from the banned'), 'b took a banned writer\'s words from a history');
   for (const h of [a, f, b]) h.close();
 });
+
+test('the automod: blocked unsent, held until the owner lets it through, the approval handed to a latecomer, rules signed', { skip: !url, timeout: 30_000 }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Automod', owner);
+  const a = await Hub.connect(url!, owner, 'sdk-test');
+  const chatA = await SpaceChat.open(a, space, 'Owner');
+  const b = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatB = await SpaceChat.open(b, space, 'Member');
+  const c = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatC = await SpaceChat.open(c, space, 'Other member');
+  await sleep(500);
+
+  // What it blocks never goes out.
+  await assert.rejects(chatB.send('n1gg3r'), /blocked by the automod: slur/);
+
+  // What it holds goes out held: its writer sees it, the owner is told, another member isn't shown it.
+  const held = chatA.next((e) => (e.type === 'held' && e.message.text === 'you are a stupid bitch' ? e : undefined));
+  const sent = await chatB.send('you are a stupid bitch');
+  assert.equal(sent.automod?.action, 'hold');
+  const h = await held;
+  assert.equal(h.verdict.reasons[0]!.category, 'harassment');
+  assert.ok(chatA.mayReview && !chatC.mayReview);
+  await sleep(300);
+  assert.ok(!chatC.messages.some((m) => m.text === 'you are a stupid bitch'), 'a member is not shown what is held');
+  assert.equal(chatC.held.length, 1);
+
+  // The owner lets it through: everyone is shown it.
+  const shown = chatC.next(said('you are a stupid bitch'));
+  chatA.approve(h.message.id);
+  assert.ok(await shown, 'c was shown it once let through');
+  assert.equal(chatA.held.length, 0);
+
+  // Someone who comes later is handed the approval with the history, signed by the owner.
+  const d = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatD = await SpaceChat.open(d, space, 'Late');
+  await sleep(1500);
+  assert.ok(chatD.messages.some((m) => m.text === 'you are a stupid bitch'), 'the latecomer was shown it');
+  assert.equal(chatD.held.length, 0);
+
+  // The owner turns it off: what it would have held is shown. A member can't set it.
+  assert.throws(() => chatB.setAutomod({ ...chatB.automod, level: 'off' }), /only the owner and admins/);
+  const off = chatC.next((e) => (e.type === 'automod' && e.rules.level === 'off' ? true : undefined));
+  chatA.setAutomod({ ...chatA.automod, level: 'off' });
+  assert.ok(await off, 'c took the owner\'s rules');
+  const plain = chatC.next(said('kys'));
+  await chatB.send('kys');
+  assert.ok(await plain, 'nothing held with the automod off');
+
+  // A bad name is shown as a stand-in, once it is back on.
+  chatA.setAutomod({ ...chatA.automod, level: 'standard' });
+  await sleep(300);
+  const named = chatC.next((e) => (e.type === 'hello' && e.person.id === b.id ? e.person.name : undefined));
+  chatB.rename('xX_n1gger_Xx');
+  assert.equal(await named, `Member ${b.id.slice(0, 4)}`);
+
+  for (const x of [a, b, c, d]) x.close();
+});

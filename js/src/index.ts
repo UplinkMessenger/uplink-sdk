@@ -21,5 +21,7 @@ export * from './hub.ts';
 export * from './roster.ts';
 export * from './chat.ts';
 export * from './embed.ts';
+export * from './automod.ts';
+export * from './automod_signed.ts';
 export { Emitter } from './emitter.ts';
 export { stringify, sortedMap } from './json.ts';
