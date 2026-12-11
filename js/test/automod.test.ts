@@ -2,7 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { automodCheck, automodCheckName, automodRulesOf, automodRulesJson, AUTOMOD_DEFAULT } from '../src/index.ts';
+import { spawnSync } from 'node:child_process';
+import {
+  automodCheck, automodCheckName, automodRulesOf, automodRulesJson, AUTOMOD_DEFAULT, AutomodApproval, Keys, Roster, SpaceAutomod,
+} from '../src/index.ts';
 
 const v = JSON.parse(readFileSync(new URL('../../vectors/automod.json', import.meta.url), 'utf8'));
 
@@ -34,4 +37,25 @@ test('rules on the wire: what is missing or not understood is the default', () =
 test('a reason hides the middle of the word found', () => {
   const v = automodCheck('n1gg3r');
   assert.equal(v.reasons[0]!.match, 'n****r');
+});
+
+test('the signed rules and approval, byte for byte', () => {
+  const core = JSON.parse(readFileSync(new URL('../../vectors/core.json', import.meta.url), 'utf8'));
+  const keys = Keys.fromHex(core.keys[v.signed.key].scalar);
+  const s = v.signed;
+  const a = SpaceAutomod.fromJson(s.rules.packet)!;
+  assert.equal(new TextDecoder().decode(SpaceAutomod.signedBytes(s.room, a.rules, a.version, a.by, a.byKey)), s.rules.bytes);
+  const roster = Roster.first(keys.publicHex, 'circle');
+  assert.ok(a.trustedFor(s.room, roster));
+  assert.ok(!a.trustedFor('another-room', roster));
+  assert.deepEqual(a.toJson(), s.rules.packet);
+  const ok = AutomodApproval.fromJson(s.approval.packet)!;
+  assert.equal(new TextDecoder().decode(AutomodApproval.signedBytes(s.room, ok.id, ok.edited, ok.by, ok.byKey)), s.approval.bytes);
+  assert.ok(ok.signedIn(s.room) && !ok.signedIn('another-room'));
+  assert.deepEqual(ok.toJson(), s.approval.packet);
+});
+
+test('every copy of the lexicon is the lexicon', () => {
+  const r = spawnSync(process.execPath, [new URL('../../automod/build.mjs', import.meta.url).pathname, '--check']);
+  assert.equal(r.status, 0, String(r.stderr));
 });
