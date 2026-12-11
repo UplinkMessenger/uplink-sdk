@@ -190,8 +190,9 @@ impl Message {
             // The words as they stand now: what a reader that knows no packets shows.
             let now = self.to_json();
             j["x"] = now["x"].clone();
-            if let Some(w) = now.get("w") {
-                j["w"] = w.clone();
+            // A message with files, a sticker, a poll or cards has its words in `w` ([Message::from_json]).
+            if ["a", "st", "pl", "em"].iter().any(|k| j.get(k).is_some()) {
+                j["w"] = self.text.clone().into();
             }
             j["ed"] = at.into();
         }
@@ -1117,6 +1118,12 @@ mod tests {
         let j = m.stored();
         let back = Message::from_json(&j[0], "w").unwrap();
         assert_eq!((back.text.as_str(), back.edited), ("second", Some(5)));
+        // Words under a file are in `w`.
+        let file = json!({"id": "a2", "x": "a photo", "w": "old", "a": [{}], "at": 1, "n": "N"});
+        let mut f = Message::from_json(&file, "w").unwrap();
+        f.text = "new".into();
+        f.edited = Some(5);
+        assert_eq!(Message::from_json(&f.stored()[0], "w").unwrap().text, "new");
         m.signed = true;
         m.packet = Some("P".into());
         m.edit_packet = Some("E".into());
