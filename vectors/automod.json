@@ -1838,6 +1838,19 @@
     {
       "name": "matt_99",
       "ok": true
+    },
+    {
+      "name": "Maine Coon",
+      "ok": true
+    },
+    {
+      "name": "spic and span",
+      "ok": true
+    },
+    {
+      "name": "coon",
+      "ok": false,
+      "category": "slur"
     }
   ],
   "signed": {

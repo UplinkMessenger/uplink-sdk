@@ -14,6 +14,7 @@
 //! - [AutomodApproval]: a moderator letting one held message through, signed, so anyone catching a newcomer up can pass
 //!   it on (the hub keeps only a room's newest packets).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -303,9 +304,6 @@ struct Term {
     n: Option<String>,
     #[serde(default)]
     sx: Option<Vec<String>>,
-    /// The suffixes it may take: the lexicon's, then its own.
-    #[serde(skip)]
-    suffixes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -318,38 +316,177 @@ struct Combo {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Source {
     levels: HashMap<String, Cut>,
-    drop: Vec<(u32, u32)>,
-    breaks: Vec<(u32, u32)>,
+    hiders: String,
     symbols: String,
+    apart: String,
     leet: HashMap<String, String>,
+    leet2: HashMap<String, String>,
+    respell: Vec<(String, String)>,
+    loose: HashMap<String, String>,
     homoglyphs: HashMap<String, String>,
     suffixes: Vec<String>,
     you: Vec<String>,
     allow: Vec<String>,
+    allow_phrases: Vec<String>,
+    negations: Vec<String>,
+    negatable: Vec<String>,
     limits: Limits,
     sets: HashMap<String, Vec<String>>,
     terms: Vec<Term>,
     combos: Vec<Combo>,
     fold: HashMap<String, String>,
+    drop: Vec<(u32, u32)>,
+    breaks: Vec<(u32, u32)>,
+}
+
+/// A letter and how many times it comes in a row.
+type Run = (char, u32);
+
+/// `s`'s letters, each with how many times it comes in a row.
+fn runs_of(s: &str) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        match out.last_mut() {
+            Some(last) if last.0 == c => last.1 += 1,
+            _ => out.push((c, 1)),
+        }
+    }
+    out
+}
+
+/// A word a phrase's word may be, made ready to look for.
+struct Choice {
+    runs: Vec<Run>,
+    chars: Vec<char>,
+}
+
+impl Choice {
+    fn of(s: &str) -> Choice {
+        Choice {
+            runs: runs_of(s),
+            chars: s.chars().collect(),
+        }
+    }
+}
+
+/// The words a phrase's word may be, in order of their first characters (which is which matters nowhere: any one
+/// will do), so those starting with a given one are found at once.
+struct Options(Vec<Choice>, Heads);
+
+impl Options {
+    fn of(mut cs: Vec<Choice>) -> Options {
+        cs.sort_by_key(|c| c.chars.first().copied());
+        let mut heads = Heads::default();
+        cs.iter()
+            .filter_map(|c| c.chars.first())
+            .for_each(|&c| heads.add(c));
+        Options(cs, heads)
+    }
+
+    /// Those starting with `c`.
+    fn starting(&self, c: char) -> &[Choice] {
+        if !self.1.has(c) {
+            return &[];
+        }
+        let lo = self.0.partition_point(|o| o.chars.first() < Some(&c));
+        let hi = self.0.partition_point(|o| o.chars.first() <= Some(&c));
+        &self.0[lo..hi]
+    }
+}
+
+/// A set of characters: ASCII ones as bits, the rest listed.
+#[derive(Default)]
+struct Heads {
+    ascii: u128,
+    other: Vec<char>,
+}
+
+impl Heads {
+    fn add(&mut self, c: char) {
+        if c.is_ascii() {
+            self.ascii |= 1 << c as u32;
+        } else if !self.other.contains(&c) {
+            self.other.push(c);
+        }
+    }
+
+    fn has(&self, c: char) -> bool {
+        if c.is_ascii() {
+            self.ascii & (1 << c as u32) != 0
+        } else {
+            self.other.contains(&c)
+        }
+    }
+}
+
+/// A term made ready to look for.
+struct Ready {
+    t: String,
+    c: String,
+    s: i64,
+    x: bool,
+    /// How names are looked at for it (`sub`, `word`), where at all.
+    n: Option<String>,
+    /// The suffixes it may take: the lexicon's, then its own.
+    sx: Vec<String>,
+    runs: Vec<Run>,
+    chars: Vec<char>,
+    /// The term with its spaces taken out, as names are looked at.
+    flat: String,
+    flat_runs: Vec<Run>,
+    flat_chars: Vec<char>,
+    /// A phrase's words, each the words it may be (`None`: any one); `None` for a word.
+    pattern: Option<Vec<Option<Options>>>,
+    /// A phrase with no `*`: it may be found run together.
+    glues: bool,
+    /// The characters a phrase's first word may start with (`None`: any).
+    firsts: Option<Heads>,
+    negatable: bool,
+}
+
+/// A combo's groups of words, made ready.
+struct ComboReady {
+    all: Vec<Vec<Vec<Run>>>,
+    none: Vec<Vec<Vec<Run>>>,
+    c: String,
+    s: i64,
 }
 
 struct Lexicon {
     levels: HashMap<String, Cut>,
-    drop: Vec<(u32, u32)>,
-    breaks: Vec<(u32, u32)>,
+    hiders: Vec<char>,
     symbols: Vec<char>,
+    apart: Vec<char>,
     leet: HashMap<char, String>,
+    leet2: HashMap<char, String>,
+    respell: Vec<(String, String)>,
+    loose: HashMap<char, String>,
     homoglyphs: HashMap<char, String>,
     fold: HashMap<char, String>,
+    drop: Vec<(u32, u32)>,
+    breaks: Vec<(u32, u32)>,
+    /// No ASCII character is dropped or folded: each is only lowered (A–Z).
+    ascii_plain: bool,
+    /// Which ASCII characters a chunk is made of.
+    ascii_token: [bool; 128],
     suffixes: Vec<String>,
     you: HashSet<String>,
     allow: HashSet<String>,
+    allow_phrases: Vec<Vec<String>>,
+    negations: Vec<Vec<String>>,
     limits: Limits,
-    sets: HashMap<String, Vec<String>>,
-    terms: Vec<Term>,
-    combos: Vec<Combo>,
+    /// The terms, in the lexicon's order.
+    ready: Vec<Ready>,
+    /// One-word terms (severity above 0) by their first character, and by their length (severity 3 or more, for
+    /// starred words); those found inside words; the phrases. Each in the lexicon's order.
+    by_first: HashMap<char, Vec<usize>>,
+    by_length: HashMap<usize, Vec<usize>>,
+    holding: Vec<usize>,
+    phrases: Vec<usize>,
+    combos: Vec<ComboReady>,
 }
 
 /// A table keyed by single characters: a key of more than one could never be looked up, as in the other libraries.
@@ -370,36 +507,148 @@ fn lexicon() -> &'static Lexicon {
     LEXICON.get_or_init(|| {
         let src: Source = serde_json::from_str(include_str!("automod_lexicon.json"))
             .expect("the automod's lexicon is written by automod/build.mjs");
-        let mut terms = src.terms;
-        for t in &mut terms {
-            t.suffixes = src.suffixes.clone();
-            if let Some(sx) = &t.sx {
-                t.suffixes.extend(sx.iter().cloned());
+        let fold = by_char(src.fold);
+        let symbols: Vec<char> = src.symbols.chars().collect();
+        let hiders: Vec<char> = src.hiders.chars().collect();
+        let ascii_plain = (0u32..128).all(|cp| {
+            let c = char::from_u32(cp).unwrap_or('\0');
+            !within(cp, &src.drop) && !fold.contains_key(&c)
+        });
+        let mut ascii_token = [false; 128];
+        for (cp, t) in ascii_token.iter_mut().enumerate() {
+            let c = cp as u8 as char;
+            *t = c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+                || symbols.contains(&c)
+                || hiders.contains(&c);
+        }
+        let sets = src.sets;
+        let choices = |p: &str| -> Options {
+            Options::of(if p.starts_with('{') && p.ends_with('}') {
+                sets.get(&p[1..p.len() - 1])
+                    .map(|ws| ws.iter().map(|w| Choice::of(w)).collect())
+                    .unwrap_or_default()
+            } else {
+                p.split('|').map(Choice::of).collect()
+            })
+        };
+        let negatable: HashSet<String> = src.negatable.into_iter().collect();
+        let ready: Vec<Ready> = src
+            .terms
+            .into_iter()
+            .map(|t| {
+                let pattern: Option<Vec<Option<Options>>> = t.t.contains(' ').then(|| {
+                    t.t.split(' ')
+                        .map(|p| (p != "*").then(|| choices(p)))
+                        .collect()
+                });
+                let firsts = pattern.as_ref().and_then(|p| p[0].as_ref()).map(|ws| {
+                    let mut fs = Heads::default();
+                    ws.0.iter()
+                        .filter_map(|w| w.chars.first())
+                        .for_each(|&c| fs.add(c));
+                    fs
+                });
+                let glues = pattern
+                    .as_ref()
+                    .is_some_and(|p| p.iter().all(Option::is_some));
+                let mut sx = src.suffixes.clone();
+                sx.extend(t.sx.iter().flatten().cloned());
+                let flat: String = t.t.split(' ').collect();
+                Ready {
+                    runs: runs_of(&t.t),
+                    chars: t.t.chars().collect(),
+                    flat_runs: runs_of(&flat),
+                    flat_chars: flat.chars().collect(),
+                    flat,
+                    pattern,
+                    glues,
+                    firsts,
+                    negatable: negatable.contains(&t.c),
+                    sx,
+                    n: t.n.filter(|n| !n.is_empty()),
+                    x: t.x,
+                    s: t.s,
+                    c: t.c,
+                    t: t.t,
+                }
+            })
+            .collect();
+        let mut by_first: HashMap<char, Vec<usize>> = HashMap::new();
+        let mut by_length: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, x) in ready.iter().enumerate() {
+            if x.pattern.is_some() || x.s <= 0 {
+                continue;
+            }
+            let Some(&f) = x.chars.first() else { continue };
+            by_first.entry(f).or_default().push(i);
+            if x.s >= 3 {
+                by_length.entry(x.chars.len()).or_default().push(i);
             }
         }
+        let holding = (0..ready.len())
+            .filter(|&i| ready[i].pattern.is_none() && ready[i].x && ready[i].s > 0)
+            .collect();
+        let phrases = (0..ready.len())
+            .filter(|&i| ready[i].pattern.is_some() && ready[i].s > 0)
+            .collect();
+        let groups = |gs: &[Vec<String>]| -> Vec<Vec<Vec<Run>>> {
+            gs.iter()
+                .map(|g| g.iter().map(|w| runs_of(w)).collect())
+                .collect()
+        };
+        let combos = src
+            .combos
+            .iter()
+            .map(|c| ComboReady {
+                all: groups(&c.all),
+                none: groups(&c.none),
+                c: c.c.clone(),
+                s: c.s,
+            })
+            .collect();
+        let words = |ps: Vec<String>| -> Vec<Vec<String>> {
+            ps.iter()
+                .map(|p| p.split(' ').map(String::from).collect())
+                .collect()
+        };
         Lexicon {
             levels: src.levels,
+            apart: src.apart.chars().collect(),
+            leet: by_char(src.leet),
+            leet2: by_char(src.leet2),
+            respell: src.respell,
+            loose: by_char(src.loose),
+            homoglyphs: by_char(src.homoglyphs),
+            fold,
             drop: src.drop,
             breaks: src.breaks,
-            symbols: src.symbols.chars().collect(),
-            leet: by_char(src.leet),
-            homoglyphs: by_char(src.homoglyphs),
-            fold: by_char(src.fold),
+            ascii_plain,
+            ascii_token,
+            hiders,
+            symbols,
             suffixes: src.suffixes,
             you: src.you.into_iter().collect(),
             allow: src.allow.into_iter().collect(),
+            allow_phrases: words(src.allow_phrases),
+            negations: words(src.negations),
             limits: src.limits,
-            sets: src.sets,
-            terms,
-            combos: src.combos,
+            ready,
+            by_first,
+            by_length,
+            holding,
+            phrases,
+            combos,
         }
     })
 }
 
 // --- reading the words -------------------------------------------------------------------------------------------
 
+/// Whether `cp` is in one of `ranges` (in order, not overlapping).
 fn within(cp: u32, ranges: &[(u32, u32)]) -> bool {
-    ranges.iter().any(|&(a, b)| cp >= a && cp <= b)
+    let i = ranges.partition_point(|&(_, b)| b < cp);
+    ranges.get(i).is_some_and(|&(a, _)| a <= cp)
 }
 
 /// Lower case for A–Z, Cyrillic and Greek capitals only: nothing else is lowered.
@@ -417,193 +666,620 @@ fn lower(c: char) -> char {
     char::from_u32(l).unwrap_or(c)
 }
 
-/// Each character as it is compared: marks and invisible ones gone, wide ones narrow, accents off, lower case.
-fn mapped(text: &str) -> String {
-    let lex = lexicon();
+/// What a right-to-left override shows: what follows it, up to a pop or a new line, the other way round.
+fn unreversed(text: &str) -> String {
+    let cps: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        let mut cp = ch as u32;
-        if within(cp, &lex.drop) {
+    let mut i = 0;
+    while i < cps.len() {
+        if cps[i] != '\u{202e}' {
+            out.push(cps[i]);
+            i += 1;
             continue;
         }
-        if (0xff01..=0xff5e).contains(&cp) {
-            cp -= 0xfee0;
+        let mut j = i + 1;
+        while j < cps.len() && cps[j] != '\u{202c}' && cps[j] != '\n' {
+            j += 1;
         }
-        let c = char::from_u32(cp).unwrap_or(ch);
-        match lex.fold.get(&c) {
-            Some(s) => out.extend(s.chars().map(lower)),
-            None => out.push(lower(c)),
+        out.extend(cps[i + 1..j].iter().rev());
+        i = j;
+    }
+    out
+}
+
+/// Each character as it is compared: dropped ones gone, the rest folded, Latin letters in lower case.
+fn mapped(text: &str, reversed: bool) -> String {
+    let lex = lexicon();
+    let turned;
+    let text = if reversed && text.contains('\u{202e}') {
+        turned = unreversed(text);
+        turned.as_str()
+    } else {
+        text
+    };
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if lex.ascii_plain && ch.is_ascii() {
+            out.push(ch.to_ascii_lowercase());
+            continue;
+        }
+        if within(ch as u32, &lex.drop) {
+            continue;
+        }
+        match lex.fold.get(&ch) {
+            Some(f) => out.push_str(f),
+            None => out.push(ch.to_ascii_lowercase()),
         }
     }
     out
 }
 
-/// ASCII white space: what ends a web address.
-const SPACE: [char; 6] = [' ', '\t', '\n', '\r', '\u{c}', '\u{b}'];
-
-/// Each web address as the one word `httplink`, and how many there were.
-fn links_out(s: &str) -> (String, usize) {
-    let mut text = String::with_capacity(s.len());
-    let mut links = 0;
-    let mut rest = s;
-    while let Some(c) = rest.chars().next() {
-        if rest.starts_with("http://") || rest.starts_with("https://") || rest.starts_with("www.") {
-            let end = rest.find(SPACE).unwrap_or(rest.len());
+/// Each web address as the one word `httplink`, and the addresses. One starts a word and ends where ASCII does.
+fn links_out(s: &str) -> (String, Vec<String>) {
+    let mut text = String::with_capacity(s.len() + 8);
+    let mut links: Vec<String> = vec![];
+    let mut after_word = false;
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        if !after_word
+            && (rest.starts_with("http://")
+                || rest.starts_with("https://")
+                || rest.starts_with("www."))
+        {
+            let end = rest
+                .bytes()
+                .position(|b| !(0x21..=0x7e).contains(&b))
+                .unwrap_or(rest.len());
+            links.push(rest[..end].to_string());
             text.push_str(" httplink ");
-            links += 1;
-            rest = &rest[end..];
+            after_word = rest.as_bytes()[end - 1].is_ascii_lowercase()
+                || rest.as_bytes()[end - 1].is_ascii_digit();
+            i += end;
         } else {
+            let c = rest.chars().next().unwrap_or('\0');
             text.push(c);
-            rest = &rest[c.len_utf8()..];
+            after_word = c.is_ascii_lowercase() || c.is_ascii_digit();
+            i += c.len_utf8();
         }
     }
     (text, links)
 }
 
-fn is_latin(c: char) -> bool {
-    c.is_ascii_lowercase()
-}
-
-fn is_letter(c: char) -> bool {
-    is_latin(c) || c as u32 >= 0xc0
-}
-
 fn token_char(c: char) -> bool {
-    let cp = c as u32;
-    if is_latin(c) || c.is_ascii_digit() {
+    let lex = lexicon();
+    if c.is_ascii() {
+        return lex.ascii_token[c as usize];
+    }
+    if lex.symbols.contains(&c) || lex.hiders.contains(&c) {
         return true;
     }
-    if cp < 0x80 {
-        return lexicon().symbols.contains(&c);
-    }
-    cp >= 0xc0 && !within(cp, &lexicon().breaks)
+    c as u32 >= 0xc0 && !within(c as u32, &lex.breaks)
 }
 
-/// A text as the automod reads it.
+/// One reading of a word, looked for only among terms of severity `min` or more.
+#[derive(Clone)]
+struct Form {
+    s: String,
+    min: i64,
+    runs: Vec<Run>,
+    /// In the lexicon's `allow`: never a term.
+    allowed: bool,
+    /// Holds a `*`.
+    starry: bool,
+}
+
+impl Form {
+    fn new(s: String, min: i64) -> Form {
+        Form {
+            runs: runs_of(&s),
+            allowed: lexicon().allow.contains(&s),
+            starry: s.contains('*'),
+            s,
+            min,
+        }
+    }
+
+    fn first(&self) -> Option<char> {
+        self.runs.first().map(|r| r.0)
+    }
+}
+
+/// A word as the automod reads it: each way it may be read, the likeliest first.
+struct Word {
+    forms: Vec<Form>,
+    /// Within one of the lexicon's allowed phrases ("maine coon"): looked for in no term.
+    cleared: bool,
+    /// For a severity `s` up to 4 (`heads[s]`): the ASCII characters its forms of `min` at most `s` start with, as
+    /// bits, and whether one of them holds a `*`; `wide` where a form starts with one past ASCII (then these say
+    /// nothing).
+    heads: [u128; 5],
+    star: [bool; 5],
+    wide: bool,
+}
+
+impl Word {
+    fn new(forms: Vec<Form>) -> Word {
+        let mut heads = [0u128; 5];
+        let mut star = [false; 5];
+        let mut wide = false;
+        for f in &forms {
+            let first = f.first();
+            wide |= first.is_some_and(|c| !c.is_ascii());
+            for k in 0..5 {
+                if f.min <= k as i64 {
+                    if let Some(c) = first.filter(char::is_ascii) {
+                        heads[k] |= 1 << c as u32;
+                    }
+                    star[k] |= f.starry;
+                }
+            }
+        }
+        Word {
+            forms,
+            cleared: false,
+            heads,
+            star,
+            wide,
+        }
+    }
+
+    /// Whether one of its forms of `min` at most `s` starts with one of `firsts` or holds a `*`.
+    fn may_start(&self, firsts: &Heads, s: i64) -> bool {
+        if !self.wide {
+            let k = s.clamp(0, 4) as usize;
+            return self.heads[k] & firsts.ascii != 0 || self.star[k];
+        }
+        self.forms
+            .iter()
+            .any(|f| f.min <= s && (f.first().is_some_and(|c| firsts.has(c)) || f.starry))
+    }
+}
+
+fn lookalike(c: char) -> Option<&'static String> {
+    let h = &lexicon().homoglyphs;
+    h.get(&c).or_else(|| h.get(&lower(c)))
+}
+
+/// A character of a word of Latin letters, look-alikes, digits and symbols as the letter it shows.
+fn latin_char(c: char, leet2: bool, out: &mut String) {
+    let lex = lexicon();
+    let r = if leet2 { lex.leet2.get(&c) } else { None };
+    match r.or_else(|| lookalike(c)).or_else(|| lex.leet.get(&c)) {
+        Some(r) => out.push_str(r),
+        None => out.push(lower(c)),
+    }
+}
+
+/// A word of Latin letters, look-alikes, digits and symbols as the letters it shows.
+fn latin(s: &str, leet2: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        latin_char(c, leet2, &mut out);
+    }
+    out
+}
+
+/// Letters set apart by one symbol each ("n*i*g*g*a"): the letters, or `None`.
+fn apart_of(s: &str) -> Option<String> {
+    let apart = &lexicon().apart;
+    if !s.chars().nth(1).is_some_and(|c| apart.contains(&c)) {
+        return None;
+    }
+    let c: Vec<char> = s.chars().collect();
+    if c.len() < 5 || c.len().is_multiple_of(2) || !apart.contains(&c[1]) {
+        return None;
+    }
+    let mut out = String::with_capacity(s.len());
+    for (i, &ch) in c.iter().enumerate() {
+        if i % 2 == 1 {
+            if ch != c[1] {
+                return None;
+            }
+        } else if apart.contains(&ch) {
+            return None;
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+/// The readings of a piece of text between spaces and hidden letters: with its markup (`**`, `||`) gone and the stars
+/// and bars at its ends trimmed, the likeliest; then with only stars trimmed, and as written, for a bar may be an l and
+/// a star a hidden letter ("hei|", "*ll").
+fn word(raw: &str, min: i64) -> Option<Word> {
+    let lex = lexicon();
+    let mut forms: Vec<Form> = vec![];
+    let mut add = |t: String, m: i64| {
+        let m = m.max(min);
+        if !t.is_empty() && !forms.iter().any(|f| f.s == t && f.min <= m) {
+            forms.push(Form::new(t, m));
+        }
+    };
+    let unmarked: Cow<str> = if raw.contains("**") || raw.contains("||") {
+        Cow::Owned(raw.replace("**", "").replace("||", ""))
+    } else {
+        Cow::Borrowed(raw)
+    };
+    let variants = [
+        unmarked.trim_matches(['*', '|']),
+        raw.trim_matches('*'),
+        raw,
+    ];
+    // A variant read already reads the same again: passed over.
+    let mut done: Vec<Cow<str>> = Vec::with_capacity(variants.len());
+    for v in variants {
+        if v.is_empty() {
+            continue;
+        }
+        let s: Cow<str> = apart_of(v).map_or(Cow::Borrowed(v), Cow::Owned);
+        if done.contains(&s) {
+            continue;
+        }
+        if s.chars().any(|c| c.is_ascii_lowercase()) {
+            let plain = latin(&s, false);
+            let mut loose = String::with_capacity(plain.len());
+            for c in plain.chars() {
+                match lex.loose.get(&c) {
+                    Some(r) => loose.push_str(r),
+                    None => loose.push(c),
+                }
+            }
+            add(plain, 1);
+            if s.chars().any(|c| c.is_ascii_digit()) {
+                let mut digits = String::with_capacity(s.len());
+                for c in s.chars() {
+                    match lookalike(c) {
+                        Some(r) => digits.push_str(r),
+                        None => digits.push(lower(c)),
+                    }
+                }
+                add(digits, 1);
+            }
+            if s.contains('*') {
+                add(latin(&s.replace('*', ""), false), 3);
+            }
+            let mut second = latin(&s, true);
+            for (from, to) in &lex.respell {
+                if second.contains(from.as_str()) {
+                    second = second.replace(from.as_str(), to);
+                }
+            }
+            add(second, 3);
+            add(loose, 4);
+        } else {
+            let plain: String = s
+                .chars()
+                .filter(|c| !lex.symbols.contains(c))
+                .map(lower)
+                .collect();
+            let look = !plain.is_empty()
+                && !lex.allow.contains(&plain)
+                && s.chars().all(|c| lookalike(c).is_some());
+            add(plain, 1);
+            if look {
+                let mut l = String::with_capacity(s.len());
+                for c in s.chars() {
+                    l.extend(lookalike(c).map(String::as_str));
+                }
+                add(l, 4);
+            }
+        }
+        done.push(s);
+    }
+    (!forms.is_empty()).then(|| Word::new(forms))
+}
+
+/// A text as the automod reads it: its words, each in `words` and named by its place there, as a word may stand in
+/// more than one sequence (and an allowed phrase clears it in each).
 struct Read {
+    words: Vec<Word>,
     /// Its words, in order.
-    tokens: Vec<String>,
-    /// Letters written apart ("n i c e"), each run of three or more as one word.
-    joined: Vec<String>,
+    tokens: Vec<usize>,
+    /// The same, with each word hidden behind marks ("n-gger", "k.i.l.l") one word, and letters written apart
+    /// ("n i c e") too; only where that differs.
+    alt: Option<Vec<usize>>,
+    /// The words of its web addresses.
+    linked: Vec<usize>,
+    /// Each two words side by side run together ("nig ger"), for the worst words only.
+    pairs: Vec<usize>,
     links: usize,
     mentions: usize,
 }
 
-fn read(text: &str) -> Read {
-    let lex = lexicon();
-    let (s, links) = links_out(&mapped(text));
-    let mut raw: Vec<String> = vec![];
-    let mut cur = String::new();
-    for ch in s.chars() {
-        if token_char(ch) {
-            cur.push(ch);
-        } else if !cur.is_empty() {
-            raw.push(std::mem::take(&mut cur));
+/// The sequences of a [Read], as its words.
+struct Seqs<'a> {
+    tokens: Vec<&'a Word>,
+    alt: Option<Vec<&'a Word>>,
+    linked: Vec<&'a Word>,
+    pairs: Vec<&'a Word>,
+}
+
+impl Read {
+    fn seqs(&self) -> Seqs<'_> {
+        let of = |ids: &[usize]| -> Vec<&Word> { ids.iter().map(|&i| &self.words[i]).collect() };
+        Seqs {
+            tokens: of(&self.tokens),
+            alt: self.alt.as_deref().map(of),
+            linked: of(&self.linked),
+            pairs: of(&self.pairs),
         }
     }
-    if !cur.is_empty() {
-        raw.push(cur);
+}
+
+/// A run of one-character pieces in a row ended: three or more are one word of the other sequence, fewer each their
+/// own.
+fn close(
+    run: &mut Vec<(char, usize)>,
+    words: &mut Vec<Word>,
+    alt: &mut Vec<usize>,
+    changed: &mut bool,
+) {
+    if run.len() >= 3 {
+        let mut a = String::new();
+        for &(c, _) in run.iter() {
+            latin_char(c, false, &mut a);
+        }
+        let b: String = run.iter().map(|&(c, _)| lower(c)).collect();
+        let mut forms = vec![Form::new(a, 1)];
+        if forms[0].s != b {
+            forms.push(Form::new(b, 1));
+        }
+        words.push(Word::new(forms));
+        alt.push(words.len() - 1);
+        *changed = true;
+    } else {
+        alt.extend(run.iter().map(|&(_, i)| i));
     }
+    run.clear();
+}
+
+fn read(text: &str, reversed: bool) -> Read {
+    let lex = lexicon();
+    let (s, links) = links_out(&mapped(text, reversed));
+    let hider = |c: char| lex.hiders.contains(&c);
+    let mut words: Vec<Word> = vec![];
+    let mut tokens: Vec<usize> = vec![];
+    let mut alt: Vec<usize> = vec![];
+    let mut changed = false;
+    let mut run: Vec<(char, usize)> = vec![];
     let mut mentions = 0;
-    let mut tokens: Vec<String> = vec![];
-    for t in &raw {
-        let mut t = t.as_str();
-        if t.starts_with('@') {
-            t = t.trim_start_matches('@');
-            if t.is_empty() {
+    for chunk in s.split(|c: char| !token_char(c)) {
+        let mut c = chunk;
+        if c.is_empty() {
+            continue;
+        }
+        if c.starts_with('@') {
+            c = c.trim_start_matches('@');
+            if c.is_empty() {
                 continue;
             }
             mentions += 1;
         }
-        if t.chars().any(is_latin) {
-            let mut m = String::with_capacity(t.len());
-            for c in t.chars() {
-                match lex.homoglyphs.get(&c).or_else(|| lex.leet.get(&c)) {
-                    Some(r) => m.push_str(r),
-                    None => m.push(c),
+        let a = c.trim_matches(hider).trim_end_matches('!');
+        if a.is_empty() {
+            continue;
+        }
+        let pieces: Vec<&str> = a.split(hider).filter(|p| !p.is_empty()).collect();
+        let mut first: Option<usize> = None;
+        for (k, p) in pieces.iter().enumerate() {
+            if let Some(w) = word(p, 1) {
+                words.push(w);
+                tokens.push(words.len() - 1);
+                if k == 0 {
+                    first = Some(words.len() - 1);
                 }
             }
-            tokens.push(m);
-        } else {
-            let m: String = t.chars().filter(|c| !lex.symbols.contains(c)).collect();
-            if !m.is_empty() {
-                tokens.push(m);
+        }
+        if pieces.len() > 1 {
+            close(&mut run, &mut words, &mut alt, &mut changed);
+            let glued = word(&pieces.concat(), 3);
+            let starred: String = a
+                .chars()
+                .map(|ch| if hider(ch) { '*' } else { ch })
+                .collect();
+            let starred = word(&starred, 3);
+            let forms: Vec<Form> = glued
+                .into_iter()
+                .chain(starred)
+                .flat_map(|w| w.forms)
+                .collect();
+            if !forms.is_empty() {
+                words.push(Word::new(forms));
+                alt.push(words.len() - 1);
+            }
+            changed = true;
+        } else if let Some(i) = first {
+            let mut cs = pieces[0].chars();
+            let (ch, one) = (cs.next().unwrap_or('\0'), cs.next().is_none());
+            if one
+                && (lex.leet.contains_key(&ch)
+                    || ch.is_ascii_digit()
+                    || ch.is_ascii_lowercase()
+                    || ch as u32 >= 0xc0)
+            {
+                run.push((ch, i));
+            } else {
+                close(&mut run, &mut words, &mut alt, &mut changed);
+                alt.push(i);
             }
         }
     }
-    let mut joined: Vec<String> = vec![];
-    let mut run: Vec<&str> = vec![];
-    for t in &tokens {
-        let mut cs = t.chars();
-        let one = matches!((cs.next(), cs.next()), (Some(c), None) if is_letter(c));
-        if one {
-            run.push(t);
-        } else {
-            if run.len() >= 3 {
-                joined.push(run.concat());
+    close(&mut run, &mut words, &mut alt, &mut changed);
+    // The lexicon's allowed phrases: their words are looked for in no term.
+    for phrase in &lex.allow_phrases {
+        let mut i = 0;
+        while i + phrase.len() <= tokens.len() {
+            if phrase
+                .iter()
+                .enumerate()
+                .all(|(k, w)| words[tokens[i + k]].forms[0].s == *w)
+            {
+                for k in 0..phrase.len() {
+                    words[tokens[i + k]].cleared = true;
+                }
             }
-            run.clear();
+            i += 1;
         }
     }
-    if run.len() >= 3 {
-        joined.push(run.concat());
+    let mut linked: Vec<usize> = vec![];
+    for l in &links {
+        for piece in l.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit())) {
+            if piece.is_empty() {
+                continue;
+            }
+            if let Some(w) = word(piece, 4) {
+                words.push(w);
+                linked.push(words.len() - 1);
+            }
+        }
+    }
+    // Each two words side by side, run together.
+    let mut pairs: Vec<usize> = vec![];
+    let seqs: &[&Vec<usize>] = if changed {
+        &[&tokens, &alt]
+    } else {
+        &[&tokens]
+    };
+    let mut glued: Vec<String> = vec![];
+    for seq in seqs {
+        for k in seq.windows(2) {
+            let (a, b) = (&words[k[0]], &words[k[1]]);
+            if !a.cleared && !b.cleared {
+                glued.push(format!("{}{}", a.forms[0].s, b.forms[0].s));
+            }
+        }
+    }
+    for s in glued {
+        words.push(Word::new(vec![Form::new(s, 4)]));
+        pairs.push(words.len() - 1);
     }
     Read {
+        words,
         tokens,
-        joined,
-        links,
+        alt: changed.then_some(alt),
+        linked,
+        pairs,
+        links: links.len(),
         mentions,
     }
 }
 
 // --- matching ----------------------------------------------------------------------------------------------------
 
-type Run = (char, usize);
-
-fn runs(s: &str) -> Vec<Run> {
-    let mut out: Vec<Run> = vec![];
-    for c in s.chars() {
-        match out.last_mut() {
-            Some(last) if last.0 == c => last.1 += 1,
-            _ => out.push((c, 1)),
-        }
-    }
-    out
-}
-
+/// `mr`'s runs are `tr`'s from `at`, letter for letter, each at least as long.
 fn fits(tr: &[Run], at: usize, mr: &[Run]) -> bool {
     mr.iter()
-        .enumerate()
-        .all(|(k, &(c, n))| tr[at + k].0 == c && tr[at + k].1 >= n)
+        .zip(&tr[at..])
+        .all(|(&(c, n), &(tc, tn))| tc == c && tn >= n)
 }
 
-/// `token` is `term`, its letters repeated or not, with nothing after it but one of `suffixes`.
-fn is_word(token: &str, term: &str, suffixes: &[String]) -> bool {
-    if lexicon().allow.contains(token) {
-        return false;
+/// `rest`'s letters, written out, are `s`.
+fn spells(rest: &[Run], s: &str) -> bool {
+    let mut cs = s.chars();
+    for &(c, n) in rest {
+        for _ in 0..n {
+            if cs.next() != Some(c) {
+                return false;
+            }
+        }
     }
-    let tr = runs(token);
-    let mr = runs(term);
-    if tr.len() < mr.len() || !fits(&tr, 0, &mr) {
-        return false;
-    }
-    let rest: String = tr[mr.len()..]
-        .iter()
-        .flat_map(|&(c, n)| std::iter::repeat_n(c, n))
-        .collect();
-    rest.is_empty() || suffixes.contains(&rest)
+    cs.next().is_none()
 }
 
-/// `term` is somewhere in `token`, its letters repeated or not.
-fn holds(token: &str, term: &str) -> bool {
-    if lexicon().allow.contains(token) {
+/// `token` is the term of runs `term`, its letters repeated or not, with nothing after it but one of `suffixes`.
+fn is_word(token: &Form, term: &[Run], suffixes: &[String]) -> bool {
+    let tr = &token.runs;
+    if term.is_empty() || tr.first().map(|r| r.0) != Some(term[0].0) || token.allowed {
         return false;
     }
-    let tr = runs(token);
-    let mr = runs(term);
+    if tr.len() < term.len() || !fits(tr, 0, term) {
+        return false;
+    }
+    let rest = &tr[term.len()..];
+    rest.is_empty() || suffixes.iter().any(|sx| spells(rest, sx))
+}
+
+/// The term of runs `term` is somewhere in `token`, its letters repeated or not.
+fn holds(token: &Form, term: &[Run]) -> bool {
+    let tr = &token.runs;
+    if token.allowed || term.len() > tr.len() {
+        return false;
+    }
+    (0..=tr.len() - term.len()).any(|i| fits(tr, i, term))
+}
+
+/// `token` is `term` with some of its letters starred out ("n*gger"), two letters at least showing.
+fn starred_chars(token: &[char], term: &[char]) -> bool {
+    token.contains(&'*')
+        && token.len() == term.len()
+        && token.iter().filter(|c| **c != '*').count() >= 2
+        && token.iter().zip(term).all(|(a, b)| *a == '*' || a == b)
+}
+
+/// `form` (its characters) holds `term` with some of its letters starred out.
+fn starred_inside(form: &[char], term: &[char]) -> bool {
+    let n = term.len();
+    form.contains(&'*')
+        && n <= form.len()
+        && (0..=form.len() - n).any(|i| starred_chars(&form[i..i + n], term))
+}
+
+/// Whether the words just before `at` say the opposite ("don't", "never").
+fn negated(seq: &[&Word], at: usize) -> bool {
+    lexicon().negations.iter().any(|n| {
+        at >= n.len()
+            && n.iter()
+                .enumerate()
+                .all(|(k, w)| seq[at - n.len() + k].forms[0].s == *w)
+    })
+}
+
+/// The shortest a word run together from a phrase's words is read as that phrase.
+const GLUED_PHRASE: usize = 7;
+
+/// `form` (its characters) is the words of a phrase run together ("killyourself"), seven characters at least, with
+/// nothing after them but one of its suffixes; or, `inside`, holds them somewhere.
+fn glued_phrase(form: &[char], x: &Ready, inside: bool) -> bool {
+    let Some(pattern) = x.pattern.as_deref().filter(|_| x.glues) else {
+        return false;
+    };
+    fn go(
+        form: &[char],
+        words: &[Option<Options>],
+        sx: &[String],
+        from: usize,
+        i: usize,
+        inside: bool,
+    ) -> bool {
+        let Some((first, rest)) = words.split_first() else {
+            return i - from >= GLUED_PHRASE
+                && (inside
+                    || i == form.len()
+                    || sx.iter().any(|s| s.chars().eq(form[i..].iter().copied())));
+        };
+        let (Some(options), Some(&c)) = (first, form.get(i)) else {
+            return false;
+        };
+        options.starting(c).iter().any(|w| {
+            let n = w.chars.len();
+            i + n <= form.len()
+                && form[i..i + n] == w.chars[..]
+                && go(form, rest, sx, from, i + n, inside)
+        })
+    }
+    let starts = |c: Option<&char>| {
+        x.firsts
+            .as_ref()
+            .is_none_or(|fs| c.is_some_and(|&c| fs.has(c)))
+    };
+    if !inside {
+        return starts(form.first()) && go(form, pattern, &x.sx, 0, 0, false);
+    }
     let mut i = 0;
-    while i + mr.len() <= tr.len() {
-        if fits(&tr, i, &mr) {
+    while i + GLUED_PHRASE <= form.len() {
+        if starts(form.get(i)) && go(form, pattern, &x.sx, i, i, true) {
             return true;
         }
         i += 1;
@@ -611,46 +1287,154 @@ fn holds(token: &str, term: &str) -> bool {
     false
 }
 
-/// `token` is `term` with some of its letters starred out ("n*gger"), two letters at least showing.
-fn starred(token: &str, term: &str) -> bool {
-    if !token.contains('*') {
-        return false;
-    }
-    let a: Vec<char> = token.chars().collect();
-    let b: Vec<char> = term.chars().collect();
-    if a.len() != b.len() || a.iter().filter(|c| **c != '*').count() < 2 {
-        return false;
-    }
-    a.iter().zip(&b).all(|(x, y)| *x == '*' || x == y)
+/// How a sequence of words is looked in: a text's own (where a "don't" before takes a find back), or for the worst
+/// only.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Text,
+    Linked,
+    Pairs,
 }
 
-fn word_is(token: &str, p: &str) -> bool {
+/// Each one-word term found in `q`, by its place in the lexicon (`None`: show it hidden).
+fn words_found(q: &Seqs, hits: &mut BTreeMap<usize, Option<String>>) {
     let lex = lexicon();
-    if p == "*" {
-        return true;
+    let mut seqs: Vec<(&[&Word], Kind)> = vec![(&q.tokens, Kind::Text)];
+    if let Some(alt) = &q.alt {
+        seqs.push((alt, Kind::Text));
     }
-    if p.starts_with('{') && p.ends_with('}') {
-        let set = if p.len() >= 2 { &p[1..p.len() - 1] } else { "" };
-        return lex
-            .sets
-            .get(set)
-            .is_some_and(|ws| ws.iter().any(|w| is_word(token, w, &lex.suffixes)));
+    seqs.push((&q.linked, Kind::Linked));
+    seqs.push((&q.pairs, Kind::Pairs));
+    let may = |x: &Ready, f: &Form, kind: Kind| {
+        f.min <= x.s
+            && (kind == Kind::Text
+                || (x.s >= 4 && (kind == Kind::Linked || (x.x && x.chars.len() >= 6))))
+    };
+    for (seq, kind) in seqs {
+        for (i, w) in seq.iter().enumerate() {
+            if w.cleared {
+                continue;
+            }
+            let take = |xi: usize, hits: &mut BTreeMap<usize, Option<String>>| {
+                if kind == Kind::Text && lex.ready[xi].negatable && negated(seq, i) {
+                    return;
+                }
+                hits.insert(xi, None);
+            };
+            for f in &w.forms {
+                for &xi in f
+                    .first()
+                    .and_then(|c| lex.by_first.get(&c))
+                    .into_iter()
+                    .flatten()
+                {
+                    let x = &lex.ready[xi];
+                    if !hits.contains_key(&xi) && may(x, f, kind) && is_word(f, &x.runs, &x.sx) {
+                        take(xi, hits);
+                    }
+                }
+                if kind == Kind::Text && f.min < 4 {
+                    for &xi in &lex.holding {
+                        let x = &lex.ready[xi];
+                        if !hits.contains_key(&xi) && may(x, f, kind) && holds(f, &x.runs) {
+                            take(xi, hits);
+                        }
+                    }
+                }
+                if f.starry {
+                    let fc: Vec<char> = f.s.chars().collect();
+                    for &xi in lex.by_length.get(&fc.len()).into_iter().flatten() {
+                        let x = &lex.ready[xi];
+                        if !hits.contains_key(&xi)
+                            && may(x, f, kind)
+                            && starred_chars(&fc, &x.chars)
+                        {
+                            take(xi, hits);
+                        }
+                    }
+                }
+            }
+        }
     }
-    p.split('|').any(|alt| is_word(token, alt, &lex.suffixes))
 }
 
-/// Where the words of `pattern` follow one another in `tokens`: the words found, or `None`.
-fn phrase_at(tokens: &[String], pattern: &[&str]) -> Option<String> {
-    let mut i = 0;
-    while i + pattern.len() <= tokens.len() {
-        if pattern
-            .iter()
-            .enumerate()
-            .all(|(k, p)| word_is(&tokens[i + k], p))
-        {
-            return Some(tokens[i..i + pattern.len()].join(" "));
+/// Whether `w` may be one of `options` (`None`: any word) in a term of severity `s`.
+fn word_may(w: &Word, options: Option<&Options>, s: i64) -> bool {
+    if w.cleared {
+        return false;
+    }
+    let suffixes = &lexicon().suffixes;
+    w.forms.iter().any(|f| {
+        f.min <= s
+            && options.is_none_or(|os| {
+                // Without a `*`, only those starting as it does may be it.
+                if f.starry {
+                    let fc: Vec<char> = f.s.chars().collect();
+                    os.0.iter()
+                        .any(|o| is_word(f, &o.runs, suffixes) || starred_chars(&fc, &o.chars))
+                } else {
+                    f.first().is_some_and(|c| {
+                        os.starting(c).iter().any(|o| is_word(f, &o.runs, suffixes))
+                    })
+                }
+            })
+    })
+}
+
+/// A phrase of `q`'s, as it was found there, or `None`.
+fn phrase_found(q: &Seqs, x: &Ready) -> Option<String> {
+    let s = x.s;
+    let pattern = x.pattern.as_ref()?;
+    let none: &[&Word] = &[];
+    let seqs = [
+        (&q.tokens[..], x.negatable),
+        (q.alt.as_deref().unwrap_or(none), x.negatable),
+        (if s >= 4 { &q.linked[..] } else { none }, false),
+    ];
+    let starts = |w: &Word| x.firsts.as_ref().is_none_or(|fs| w.may_start(fs, s));
+    for &(seq, neg) in &seqs {
+        let mut i = 0;
+        while i + pattern.len() <= seq.len() {
+            if starts(seq[i])
+                && pattern
+                    .iter()
+                    .enumerate()
+                    .all(|(k, p)| word_may(seq[i + k], p.as_ref(), s))
+                && !(neg && negated(seq, i))
+            {
+                let found: Vec<&str> = seq[i..i + pattern.len()]
+                    .iter()
+                    .map(|w| w.forms[0].s.as_str())
+                    .collect();
+                return Some(found.join(" "));
+            }
+            i += 1;
         }
-        i += 1;
+    }
+    if s < 3 {
+        return None;
+    }
+    for &(seq, neg) in &seqs {
+        for (i, w) in seq.iter().enumerate() {
+            if w.cleared {
+                continue;
+            }
+            for f in &w.forms {
+                // Fewer bytes than GLUED_PHRASE is fewer characters too: never a phrase run together.
+                if f.min > s || f.s.len() < GLUED_PHRASE {
+                    continue;
+                }
+                if let Some(fs) = &x.firsts {
+                    if !f.first().is_some_and(|c| fs.has(c)) {
+                        continue;
+                    }
+                }
+                let chars: Vec<char> = f.s.chars().collect();
+                if glued_phrase(&chars, x, false) && !(neg && negated(seq, i)) {
+                    return Some(f.s.clone());
+                }
+            }
+        }
     }
     None
 }
@@ -668,47 +1452,43 @@ fn hidden(word: &str) -> String {
     out
 }
 
-/// A word or phrase of `r`'s, as it was found there, or `None`.
-fn found(r: &Read, t: &Term) -> Option<String> {
-    if t.t.contains(' ') {
-        let pattern: Vec<&str> = t.t.split(' ').collect();
-        return phrase_at(&r.tokens, &pattern);
-    }
-    for tok in r.tokens.iter().chain(&r.joined) {
-        if is_word(tok, &t.t, &t.suffixes)
-            || (t.x && holds(tok, &t.t))
-            || (t.s >= 3 && starred(tok, &t.t))
-        {
-            return Some(hidden(&t.t));
-        }
-    }
-    None
-}
-
 /// One of a space's own words or phrases, read as a message's are.
-fn own_found(r: &Read, word: &str) -> Option<String> {
+fn own_found(q: &Seqs, phrase: &str) -> Option<String> {
     let lex = lexicon();
-    let w = read(word).tokens;
+    let r = read(phrase, false);
+    let w: Vec<&str> = r
+        .tokens
+        .iter()
+        .map(|&i| r.words[i].forms[0].s.as_str())
+        .collect();
     if w.is_empty() {
         return None;
     }
-    if w.len() == 1 {
-        return r
-            .tokens
-            .iter()
-            .chain(&r.joined)
-            .any(|tok| is_word(tok, &w[0], &lex.suffixes))
-            .then(|| hidden(&w[0]));
+    let mut seqs: Vec<&[&Word]> = vec![&q.tokens];
+    if let Some(alt) = &q.alt {
+        seqs.push(alt);
     }
-    let mut i = 0;
-    while i + w.len() <= r.tokens.len() {
-        if w.iter()
-            .enumerate()
-            .all(|(k, p)| is_word(&r.tokens[i + k], p, &[]))
-        {
-            return Some(w.join(" "));
+    if w.len() == 1 {
+        let runs = runs_of(w[0]);
+        let any = seqs.iter().any(|seq| {
+            seq.iter()
+                .any(|x| x.forms.iter().any(|f| is_word(f, &runs, &lex.suffixes)))
+        });
+        return any.then(|| hidden(w[0]));
+    }
+    let runs: Vec<Vec<Run>> = w.iter().map(|p| runs_of(p)).collect();
+    for seq in seqs {
+        let mut i = 0;
+        while i + w.len() <= seq.len() {
+            if runs
+                .iter()
+                .enumerate()
+                .all(|(k, p)| seq[i + k].forms.iter().any(|f| is_word(f, p, &[])))
+            {
+                return Some(w.join(" "));
+            }
+            i += 1;
         }
-        i += 1;
     }
     None
 }
@@ -732,20 +1512,57 @@ pub fn check(text: &str, rules: &AutomodRules) -> Verdict {
             reasons: vec![],
         };
     }
+    let v = checked(&read(text, false), rules);
+    // A right-to-left override shows what follows it the other way round: read so too, and the harder verdict holds.
+    if !text.contains('\u{202e}') {
+        return v;
+    }
+    let w = checked(&read(text, true), rules);
+    if w.action > v.action || (w.action == v.action && w.severity > v.severity) {
+        w
+    } else {
+        v
+    }
+}
+
+fn checked(r: &Read, rules: &AutomodRules) -> Verdict {
     let lex = lexicon();
-    let r = read(text);
+    let q = r.seqs();
+    let plain: Vec<&Form> = q.tokens.iter().map(|w| &w.forms[0]).collect();
     let mut reasons: Vec<AutomodReason> = vec![];
-    for t in &lex.terms {
-        if t.s <= 0 {
-            continue;
-        }
-        if let Some(m) = found(&r, t) {
-            add(&mut reasons, &t.c, t.s, m);
+    let mut hits: BTreeMap<usize, Option<String>> = BTreeMap::new();
+    words_found(&q, &mut hits);
+    // A phrase is found only where some word starts as it does (or holds a `*`): what the words start with, at once.
+    let mut starts = Heads::default();
+    let mut any_star = false;
+    let alt = q.alt.as_deref().unwrap_or(&[]);
+    for w in q.tokens.iter().chain(alt).chain(&q.linked) {
+        for f in &w.forms {
+            f.first().into_iter().for_each(|c| starts.add(c));
+            any_star |= f.starry;
         }
     }
+    for &xi in &lex.phrases {
+        let x = &lex.ready[xi];
+        let may = any_star
+            || x.firsts.as_ref().is_none_or(|fs| {
+                fs.ascii & starts.ascii != 0 || fs.other.iter().any(|&c| starts.has(c))
+            });
+        if !may {
+            continue;
+        }
+        if let Some(m) = phrase_found(&q, x) {
+            hits.insert(xi, Some(m));
+        }
+    }
+    // In the lexicon's order.
+    for (xi, m) in hits {
+        let x = &lex.ready[xi];
+        add(&mut reasons, &x.c, x.s, m.unwrap_or_else(|| hidden(&x.t)));
+    }
     for combo in &lex.combos {
-        let any = |group: &Vec<String>| {
-            r.tokens
+        let any = |group: &Vec<Vec<Run>>| {
+            plain
                 .iter()
                 .any(|tok| group.iter().any(|w| is_word(tok, w, &lex.suffixes)))
         };
@@ -760,9 +1577,9 @@ pub fn check(text: &str, rules: &AutomodRules) -> Verdict {
         add(&mut reasons, "spam", 3, "mentions".into());
     }
     let mut seen: HashMap<&str, usize> = HashMap::new();
-    for tok in &r.tokens {
-        if tok.chars().count() >= 2 {
-            *seen.entry(tok.as_str()).or_default() += 1;
+    for tok in &plain {
+        if tok.s.chars().nth(1).is_some() {
+            *seen.entry(tok.s.as_str()).or_default() += 1;
         }
     }
     if seen.values().any(|n| *n >= lex.limits.repeat) {
@@ -770,13 +1587,13 @@ pub fn check(text: &str, rules: &AutomodRules) -> Verdict {
     }
     for (words, severity) in [(&rules.hold, 3), (&rules.block, 4)] {
         for w in words {
-            if let Some(m) = own_found(&r, w) {
+            if let Some(m) = own_found(&q, w) {
                 add(&mut reasons, "custom", severity, m);
             }
         }
     }
     // Abuse aimed at someone ("you", "ur", an @mention) weighs one more, up to held; never less than it was.
-    if r.mentions > 0 || r.tokens.iter().any(|t| lex.you.contains(t)) {
+    if r.mentions > 0 || plain.iter().any(|t| lex.you.contains(&t.s)) {
         for x in reasons.iter_mut().filter(|x| x.category == "harassment") {
             if x.severity < 3 {
                 x.severity += 1;
@@ -814,50 +1631,119 @@ pub fn check(text: &str, rules: &AutomodRules) -> Verdict {
 
 /// Whether `name` is one to show under `rules` ([AutomodRules::default] where a space has none of its own).
 pub fn check_name(name: &str, rules: &AutomodRules) -> NameVerdict {
+    if rules.level == AutomodLevel::Off || !rules.names {
+        return NameVerdict {
+            ok: true,
+            category: None,
+            matched: None,
+        };
+    }
+    let v = name_checked(&read(name, false), rules);
+    if v.ok && name.contains('\u{202e}') {
+        name_checked(&read(name, true), rules)
+    } else {
+        v
+    }
+}
+
+fn name_checked(r: &Read, rules: &AutomodRules) -> NameVerdict {
     let fine = NameVerdict {
         ok: true,
         category: None,
         matched: None,
     };
-    if rules.level == AutomodLevel::Off || !rules.names {
-        return fine;
-    }
-    let lex = lexicon();
-    let r = read(name);
-    let whole: String = r.tokens.concat();
-    if whole.is_empty() {
-        return fine;
-    }
-    let hit = |t: &str, how: &str, sx: &[String]| -> bool {
-        let flat: String = t.split(' ').collect();
-        if how == "sub" && flat.chars().count() >= 4 {
-            return holds(&whole, &flat) || r.tokens.iter().any(|tok| holds(tok, &flat));
-        }
-        r.tokens.iter().any(|tok| is_word(tok, &flat, sx)) || is_word(&whole, &flat, sx)
+    let unfit = |category: &str, matched: String| NameVerdict {
+        ok: false,
+        category: Some(category.to_string()),
+        matched: Some(matched),
     };
-    for t in &lex.terms {
-        let Some(how) = t.n.as_deref().filter(|n| !n.is_empty()) else {
-            continue;
-        };
-        if t.t.contains('{') || rules.kinds.get(&t.c) == Some(&AutomodAction::Allow) {
+    let q = r.seqs();
+    if q.tokens.is_empty() {
+        return fine;
+    }
+    // The name's words each way they read, and all of them run together.
+    let mut forms: Vec<Form> = vec![];
+    let mut add_form = |f: Form| {
+        if !f.s.is_empty() && !forms.iter().any(|g| g.s == f.s && g.min <= f.min) {
+            forms.push(f);
+        }
+    };
+    // A word an allowed phrase cleared ("maine coon") is left out, as in a message.
+    let alt = q.alt.as_deref().unwrap_or(&[]);
+    for w in q.tokens.iter().chain(alt).chain(&q.linked) {
+        if !w.cleared {
+            for f in &w.forms {
+                add_form(f.clone());
+            }
+        }
+    }
+    let run_together = |pick: &dyn Fn(&Word) -> Option<&Form>| -> String {
+        q.tokens
+            .iter()
+            .filter(|w| !w.cleared)
+            .map(|w| pick(w).unwrap_or(&w.forms[0]).s.as_str())
+            .collect()
+    };
+    add_form(Form::new(run_together(&|_| None), 1));
+    add_form(Form::new(
+        run_together(&|w| w.forms.iter().skip(1).find(|f| f.min <= 1)),
+        1,
+    ));
+    add_form(Form::new(
+        run_together(&|w| w.forms.iter().find(|f| f.min == 3)),
+        3,
+    ));
+    let firsts: HashSet<char> = forms.iter().filter_map(|f| f.s.chars().next()).collect();
+    let starry = forms.iter().any(|f| f.s.contains('*'));
+    let chars: Vec<Vec<char>> = forms.iter().map(|f| f.s.chars().collect()).collect();
+    let hit = |x: &Ready| -> bool {
+        let s = x.s.max(1);
+        if x.n.as_deref() == Some("sub") && x.flat_chars.len() >= 4 {
+            return forms.iter().zip(&chars).any(|(f, fc)| {
+                f.min <= s
+                    && if f.min < 4 {
+                        holds(f, &x.flat_runs) || (x.s >= 3 && starred_inside(fc, &x.flat_chars))
+                    } else {
+                        is_word(f, &x.flat_runs, &x.sx)
+                    }
+            });
+        }
+        if !x.flat_chars.first().is_some_and(|c| firsts.contains(c)) && !starry {
+            return false;
+        }
+        forms.iter().zip(&chars).any(|(f, fc)| {
+            f.min <= s
+                && (is_word(f, &x.flat_runs, &x.sx)
+                    || (x.s >= 3 && starred_chars(fc, &x.flat_chars)))
+        })
+    };
+    for x in &lexicon().ready {
+        if rules.kinds.get(&x.c) == Some(&AutomodAction::Allow) {
             continue;
         }
-        if hit(&t.t, how, &t.suffixes) {
-            return NameVerdict {
-                ok: false,
-                category: Some(t.c.clone()),
-                matched: Some(hidden(&t.t.split(' ').collect::<String>())),
-            };
+        if x.n.is_some() && !x.t.contains('{') && hit(x) {
+            return unfit(&x.c, hidden(&x.flat));
+        }
+        if x.s >= 4 && x.pattern.is_some() {
+            let found = forms
+                .iter()
+                .zip(&chars)
+                .find(|(f, cs)| f.min <= x.s && glued_phrase(cs, x, true));
+            if let Some((f, _)) = found {
+                return unfit(&x.c, hidden(&f.s));
+            }
         }
     }
     for w in &rules.block {
-        let flat: String = read(w).tokens.concat();
-        if !flat.is_empty() && hit(&flat, "sub", &lex.suffixes) {
-            return NameVerdict {
-                ok: false,
-                category: Some("custom".into()),
-                matched: Some(hidden(&flat)),
-            };
+        let b = read(w, false);
+        let flat: String = b
+            .tokens
+            .iter()
+            .map(|&i| b.words[i].forms[0].s.as_str())
+            .collect();
+        let runs = runs_of(&flat);
+        if !flat.is_empty() && forms.iter().any(|f| holds(f, &runs)) {
+            return unfit("custom", hidden(&flat));
         }
     }
     fine
@@ -1286,13 +2172,61 @@ mod tests {
             .ends_with(r#""cat":{"slur":"hold","threat":"block"}}"#));
     }
 
+    /// What build.mjs writes from the lexicon, but for what it works out from Unicode (`fold`, `drop`, `breaks`, taken
+    /// here from the copy): the lexicon's own words read as a text's are, its `letters` folded in.
     #[test]
     fn this_copy_of_the_lexicon_is_the_lexicons() {
-        let mut copy: Value = serde_json::from_str(include_str!("automod_lexicon.json")).unwrap();
+        let copy: Value = serde_json::from_str(include_str!("automod_lexicon.json")).unwrap();
         let mut source: Value =
             serde_json::from_str(include_str!("../../automod/lexicon.json")).unwrap();
-        copy.as_object_mut().unwrap().remove("fold");
-        source.as_object_mut().unwrap().remove("about");
+        let fold = copy["fold"].as_object().unwrap();
+        let drop: Vec<(u32, u32)> = serde_json::from_value(copy["drop"].clone()).unwrap();
+        let as_read = |v: &mut Value| {
+            let mut out = String::new();
+            for ch in v.as_str().unwrap().chars() {
+                if within(ch as u32, &drop) {
+                    continue;
+                }
+                match fold.get(ch.to_string().as_str()) {
+                    Some(f) => out.push_str(f.as_str().unwrap()),
+                    None => out.push(ch),
+                }
+            }
+            *v = Value::String(out);
+        };
+        let words = |v: &mut Value| v.as_array_mut().unwrap().iter_mut().for_each(as_read);
+        let o = source.as_object_mut().unwrap();
+        o.remove("about");
+        let letters = o.remove("letters").unwrap();
+        for k in letters.as_object().unwrap().keys() {
+            assert!(
+                fold.contains_key(k),
+                "{k:?} is in the lexicon's letters but not folded"
+            );
+        }
+        for k in ["allow", "allowPhrases", "negations", "you"] {
+            words(&mut o[k]);
+        }
+        o["sets"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .for_each(words);
+        for t in o["terms"].as_array_mut().unwrap() {
+            as_read(&mut t["t"]);
+            if let Some(sx) = t.get_mut("sx") {
+                words(sx);
+            }
+        }
+        for c in o["combos"].as_array_mut().unwrap() {
+            c["all"].as_array_mut().unwrap().iter_mut().for_each(words);
+            if let Some(none) = c.get_mut("none") {
+                none.as_array_mut().unwrap().iter_mut().for_each(words);
+            }
+        }
+        for k in ["fold", "drop", "breaks"] {
+            o.insert(k.into(), copy[k].clone());
+        }
         assert_eq!(copy, source, "run node automod/build.mjs");
     }
 }

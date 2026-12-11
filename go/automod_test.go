@@ -240,13 +240,13 @@ func TestAutomodReasons(t *testing.T) {
 	if len(v.Reasons) == 0 || v.Reasons[0].Match != "n****r" {
 		t.Errorf("match %+v", v.Reasons)
 	}
-	// The worst first, and those of a severity in the order found.
+	// The worst first, and those of a severity in the lexicon's order.
 	v = AutomodCheck("you are a stupid bitch, fuck", AutomodDefault())
 	var got []string
 	for _, r := range v.Reasons {
-		got = append(got, string(r.Category)+":"+strconv.Itoa(r.Severity))
+		got = append(got, string(r.Category)+":"+strconv.Itoa(r.Severity)+":"+r.Match)
 	}
-	if strings.Join(got, " ") != "harassment:3 harassment:2 profanity:2" {
+	if strings.Join(got, " ") != "harassment:3:stupid bitch harassment:2:b***h harassment:2:s****d profanity:2:f**k" {
 		t.Errorf("reasons %v", got)
 	}
 	if n := AutomodCheckName("xX_n1gger_Xx", AutomodDefault()); n.OK || n.Match != "n****r" {

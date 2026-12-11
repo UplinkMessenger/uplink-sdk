@@ -710,10 +710,12 @@ function nameChecked(r: Read, rules: AutomodRules): AutomodNameVerdict {
   const addForm = (s: string, min: number) => {
     if (s && !forms.some((f) => f.s === s && f.min <= min)) forms.push({ s, min });
   };
-  for (const w of [...r.tokens, ...(r.alt ?? []), ...r.linked]) for (const f of w.forms) addForm(f.s, f.min);
-  addForm(r.tokens.map((w) => w.forms[0]!.s).join(''), 1);
-  addForm(r.tokens.map((w) => (w.forms.find((f) => f.min <= 1 && f !== w.forms[0]) ?? w.forms[0]!).s).join(''), 1);
-  addForm(r.tokens.map((w) => (w.forms.find((f) => f.min === 3) ?? w.forms[0]!).s).join(''), 3);
+  // A word an allowed phrase cleared ("maine coon") is left out, as in a message.
+  for (const w of [...r.tokens, ...(r.alt ?? []), ...r.linked]) if (!w.cleared) for (const f of w.forms) addForm(f.s, f.min);
+  const kept = r.tokens.filter((w) => !w.cleared);
+  addForm(kept.map((w) => w.forms[0]!.s).join(''), 1);
+  addForm(kept.map((w) => (w.forms.find((f) => f.min <= 1 && f !== w.forms[0]) ?? w.forms[0]!).s).join(''), 1);
+  addForm(kept.map((w) => (w.forms.find((f) => f.min === 3) ?? w.forms[0]!).s).join(''), 3);
   const firsts = new Set(forms.map((f) => firstOf(f.s)));
   const starry = forms.some((f) => f.s.includes('*'));
   const chars = forms.map((f) => [...f.s]);

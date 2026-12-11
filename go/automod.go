@@ -298,56 +298,170 @@ func isJSSpace(r rune) bool {
 //go:embed automod_lexicon.json
 var automodLexiconJSON []byte
 
+// amRun is a run of one letter in a word: the letter, how many times it comes in a row, and the byte it starts at.
 type amRun struct {
-	c rune
-	n int
+	c  rune
+	n  int32
+	at int32
 }
 
-// amWord is a word as the automod compares it: the word, and its runs of one letter.
-type amWord struct {
-	s string
-	r []amRun
-}
-
-func wordOf(s string) amWord { return amWord{s, runsOf(s)} }
-
+// runsOf answers s's letters, each with how many times it comes in a row.
 func runsOf(s string) []amRun {
-	var out []amRun
-	for _, c := range s {
+	out := make([]amRun, 0, len(s))
+	for i, c := range s {
 		if n := len(out); n > 0 && out[n-1].c == c {
 			out[n-1].n++
 		} else {
-			out = append(out, amRun{c, 1})
+			out = append(out, amRun{c, 1, int32(i)})
 		}
 	}
 	return out
 }
 
-// amPattern is one word of a phrase: any word ("*"), or any of its alternatives ("a|b", or a "{set}"'s words).
-type amPattern struct {
-	any  bool
-	alts [][]amRun
+// amPat is a word looked for: a term, one of a phrase word's choices, a combo's word, one of a space's own words.
+type amPat struct {
+	s     string
+	r     []amRun
+	rs    []rune
+	first rune // -1 for none
 }
 
+func patOf(s string) amPat {
+	p := amPat{s: s, r: runsOf(s), rs: []rune(s), first: -1}
+	if len(p.rs) > 0 {
+		p.first = p.rs[0]
+	}
+	return p
+}
+
+// amChoice is one word of a phrase: any word ("*"), or any of its choices ("a|b", or a "{set}"'s words), put in
+// order of the character they start with (only ever asked whether any fits), and those characters.
+type amChoice struct {
+	any    bool
+	alts   []amPat
+	firsts amRuneSet
+	starts []amSpan
+}
+
+// amSpan is the choices that start with one character: alts[from:to].
+type amSpan struct {
+	first    rune
+	from, to int
+}
+
+// startingWith answers the choices that start with c.
+func (ch *amChoice) startingWith(c rune) []amPat {
+	if !ch.firsts.has(c) {
+		return nil
+	}
+	for _, sp := range ch.starts {
+		if sp.first == c {
+			return ch.alts[sp.from:sp.to]
+		}
+	}
+	return nil
+}
+
+// amRuneSet is a few characters, those below 128 in a mask.
+type amRuneSet struct {
+	low  [2]uint64
+	more []rune
+}
+
+func (s *amRuneSet) add(r rune) {
+	if r >= 0 && r < 128 {
+		s.low[r>>6] |= 1 << (r & 63)
+	} else if !slices.Contains(s.more, r) {
+		s.more = append(s.more, r)
+	}
+}
+
+func (s *amRuneSet) has(r rune) bool {
+	if r >= 0 && r < 128 {
+		return s.low[r>>6]&(1<<(r&63)) != 0
+	}
+	return slices.Contains(s.more, r)
+}
+
+// meets says whether s and t have a character in common.
+func (s *amRuneSet) meets(t *amRuneSet) bool {
+	if s.low[0]&t.low[0] != 0 || s.low[1]&t.low[1] != 0 {
+		return true
+	}
+	for _, r := range s.more {
+		if slices.Contains(t.more, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func runeSetOf(s string) amRuneSet {
+	var out amRuneSet
+	for _, r := range s {
+		out.add(r)
+	}
+	return out
+}
+
+// amRuneMap is one of the lexicon's maps of a character to what it is read as.
+type amRuneMap struct {
+	ascii [128]string
+	in    [128]bool
+	more  map[rune]string
+}
+
+func runeMapOf(m map[string]string) amRuneMap {
+	out := amRuneMap{more: map[rune]string{}}
+	for k, v := range m {
+		// Only a key of one character is ever looked up.
+		r, size := utf8.DecodeRuneInString(k)
+		if size == 0 || size != len(k) {
+			continue
+		}
+		if r < 128 {
+			out.ascii[r], out.in[r] = v, true
+		} else {
+			out.more[r] = v
+		}
+	}
+	return out
+}
+
+func (m *amRuneMap) get(r rune) (string, bool) {
+	if r >= 0 && r < 128 {
+		return m.ascii[r], m.in[r]
+	}
+	v, ok := m.more[r]
+	return v, ok
+}
+
+// amTerm is a term of the lexicon's, made ready to look for.
 type amTerm struct {
+	i      int
 	t      string
 	c      AutomodCategory
 	s      int
 	x      bool
 	n      string
 	sx     []string // the default suffixes and the term's own
-	runs   []amRun
-	phrase []amPattern // where the term has spaces
+	word   amPat
+	size   int // code points
 	hidden string
 	// For names: the term with its spaces taken out.
-	flat     []amRun
-	flatLen  int
+	flat     amPat
 	flatShow string
 	set      bool // holds a "{set}": never a name's
+	// A phrase's words (nil for a word); whether it has no "*" (so may be run together); the characters its first word
+	// may start with (nil: any).
+	phrase    []amChoice
+	glue      bool
+	firsts    *amRuneSet
+	negatable bool
 }
 
 type amCombo struct {
-	all, none [][][]amRun
+	all, none [][]amPat
 	c         AutomodCategory
 	s         int
 }
@@ -355,18 +469,24 @@ type amCombo struct {
 type amLevel struct{ hold, block int }
 
 type amLexicon struct {
-	levels       map[AutomodLevel]amLevel
-	drop, breaks [][2]rune
-	symbols      string
-	leet, glyphs map[rune]string
-	fold         map[rune]string
-	allow, you   map[string]bool
-	suffixes     []string
-	terms        []amTerm
-	combos       []amCombo
-	links        int
-	mentions     int
-	repeat       int
+	levels                  map[AutomodLevel]amLevel
+	drop, breaks            [][2]rune
+	hiders, apart           string
+	hider, symbol           amRuneSet
+	token                   [0xc0]bool // which characters below U+00C0 are a chunk's
+	fold, leet, leet2       amRuneMap
+	loose, glyphs           amRuneMap
+	respell                 [][2]string
+	allow, you              map[string]bool
+	allowPhrases, negations [][]string
+	suffixes                []string
+	terms                   []amTerm
+	byFirstASCII            [128][]*amTerm // one-word terms by their first character
+	byFirst                 map[rune][]*amTerm
+	byLength                map[int][]*amTerm // one-word terms of severity 3 or more by their length, for starred words
+	holding, phrases        []*amTerm         // one-word terms found inside words; phrases
+	combos                  []amCombo
+	links, mentions, repeat int
 }
 
 var (
@@ -381,17 +501,25 @@ func automodLexicon() *amLexicon {
 				Hold  int `json:"hold"`
 				Block int `json:"block"`
 			} `json:"levels"`
-			Drop       [][2]rune           `json:"drop"`
-			Breaks     [][2]rune           `json:"breaks"`
-			Symbols    string              `json:"symbols"`
-			Leet       map[string]string   `json:"leet"`
-			Homoglyphs map[string]string   `json:"homoglyphs"`
-			Fold       map[string]string   `json:"fold"`
-			Suffixes   []string            `json:"suffixes"`
-			You        []string            `json:"you"`
-			Allow      []string            `json:"allow"`
-			Sets       map[string][]string `json:"sets"`
-			Limits     struct {
+			Drop         [][2]rune           `json:"drop"`
+			Breaks       [][2]rune           `json:"breaks"`
+			Hiders       string              `json:"hiders"`
+			Symbols      string              `json:"symbols"`
+			Apart        string              `json:"apart"`
+			Leet         map[string]string   `json:"leet"`
+			Leet2        map[string]string   `json:"leet2"`
+			Respell      [][2]string         `json:"respell"`
+			Loose        map[string]string   `json:"loose"`
+			Homoglyphs   map[string]string   `json:"homoglyphs"`
+			Fold         map[string]string   `json:"fold"`
+			Suffixes     []string            `json:"suffixes"`
+			You          []string            `json:"you"`
+			Allow        []string            `json:"allow"`
+			AllowPhrases []string            `json:"allowPhrases"`
+			Negations    []string            `json:"negations"`
+			Negatable    []string            `json:"negatable"`
+			Sets         map[string][]string `json:"sets"`
+			Limits       struct {
 				Links    int `json:"links"`
 				Mentions int `json:"mentions"`
 				Repeat   int `json:"repeat"`
@@ -414,15 +542,6 @@ func automodLexicon() *amLexicon {
 		if err := json.Unmarshal(automodLexiconJSON, &raw); err != nil {
 			panic("uplink: the automod's lexicon: " + err.Error())
 		}
-		byChar := func(m map[string]string) map[rune]string {
-			out := make(map[rune]string, len(m))
-			for k, v := range m {
-				if r, size := utf8.DecodeRuneInString(k); size == len(k) && size > 0 {
-					out[r] = v
-				}
-			}
-			return out
-		}
 		setOf := func(l []string) map[string]bool {
 			out := make(map[string]bool, len(l))
 			for _, w := range l {
@@ -430,60 +549,122 @@ func automodLexicon() *amLexicon {
 			}
 			return out
 		}
+		splitAll := func(l []string) [][]string {
+			out := make([][]string, len(l))
+			for i, p := range l {
+				out[i] = strings.Split(p, " ")
+			}
+			return out
+		}
 		l := &amLexicon{
-			levels:   map[AutomodLevel]amLevel{},
-			drop:     raw.Drop,
-			breaks:   raw.Breaks,
-			symbols:  raw.Symbols,
-			leet:     byChar(raw.Leet),
-			glyphs:   byChar(raw.Homoglyphs),
-			fold:     byChar(raw.Fold),
-			allow:    setOf(raw.Allow),
-			you:      setOf(raw.You),
-			suffixes: raw.Suffixes,
-			links:    raw.Limits.Links,
-			mentions: raw.Limits.Mentions,
-			repeat:   raw.Limits.Repeat,
+			levels:       map[AutomodLevel]amLevel{},
+			drop:         raw.Drop,
+			breaks:       raw.Breaks,
+			hiders:       raw.Hiders,
+			apart:        raw.Apart,
+			hider:        runeSetOf(raw.Hiders),
+			symbol:       runeSetOf(raw.Symbols),
+			fold:         runeMapOf(raw.Fold),
+			leet:         runeMapOf(raw.Leet),
+			leet2:        runeMapOf(raw.Leet2),
+			loose:        runeMapOf(raw.Loose),
+			glyphs:       runeMapOf(raw.Homoglyphs),
+			respell:      raw.Respell,
+			allow:        setOf(raw.Allow),
+			you:          setOf(raw.You),
+			allowPhrases: splitAll(raw.AllowPhrases),
+			negations:    splitAll(raw.Negations),
+			suffixes:     raw.Suffixes,
+			byFirst:      map[rune][]*amTerm{},
+			byLength:     map[int][]*amTerm{},
+			links:        raw.Limits.Links,
+			mentions:     raw.Limits.Mentions,
+			repeat:       raw.Limits.Repeat,
 		}
 		for k, v := range raw.Levels {
 			l.levels[AutomodLevel(k)] = amLevel{v.Hold, v.Block}
 		}
-		pattern := func(p string) amPattern {
-			if p == "*" {
-				return amPattern{any: true}
-			}
-			var words []string
-			if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
-				words = raw.Sets[p[1:len(p)-1]]
-			} else {
-				words = strings.Split(p, "|")
-			}
-			out := amPattern{}
-			for _, w := range words {
-				out.alts = append(out.alts, runsOf(w))
-			}
-			return out
+		for c := range rune(0xc0) {
+			l.token[c] = isLatin(c) || isDigit(c) || l.symbol.has(c) || l.hider.has(c)
 		}
-		for _, t := range raw.Terms {
+		negatable := setOf(raw.Negatable)
+		choices := func(p string) []string {
+			if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
+				name := ""
+				if len(p) >= 2 {
+					name = p[1 : len(p)-1]
+				}
+				return raw.Sets[name]
+			}
+			return strings.Split(p, "|")
+		}
+		l.terms = make([]amTerm, len(raw.Terms))
+		for i, t := range raw.Terms {
 			flat := strings.Join(strings.Split(t.T, " "), "")
-			term := amTerm{t: t.T, c: AutomodCategory(t.C), s: t.S, x: t.X, n: t.N, sx: l.suffixes, runs: runsOf(t.T),
-				hidden: hidden(t.T), flat: runsOf(flat), flatLen: utf8.RuneCountInString(flat), flatShow: hidden(flat),
-				set: strings.Contains(t.T, "{")}
-			if len(t.Sx) > 0 {
-				term.sx = append(slices.Clone(l.suffixes), t.Sx...)
+			x := amTerm{i: i, t: t.T, c: AutomodCategory(t.C), s: t.S, x: t.X, n: t.N, sx: l.suffixes, word: patOf(t.T),
+				size: utf8.RuneCountInString(t.T), hidden: hidden(t.T), flat: patOf(flat), flatShow: hidden(flat),
+				set: strings.Contains(t.T, "{"), negatable: negatable[t.C]}
+			if t.Sx != nil {
+				x.sx = append(slices.Clone(l.suffixes), t.Sx...)
 			}
 			if strings.Contains(t.T, " ") {
+				x.glue = true
 				for _, p := range strings.Split(t.T, " ") {
-					term.phrase = append(term.phrase, pattern(p))
+					if p == "*" {
+						x.phrase = append(x.phrase, amChoice{any: true})
+						x.glue = false
+						continue
+					}
+					var ch amChoice
+					for _, w := range choices(p) {
+						a := patOf(w)
+						ch.alts = append(ch.alts, a)
+						if a.s != "" {
+							ch.firsts.add(a.first)
+						}
+					}
+					slices.SortStableFunc(ch.alts, func(a, b amPat) int { return int(a.first) - int(b.first) })
+					for k, a := range ch.alts {
+						if n := len(ch.starts); n > 0 && ch.starts[n-1].first == a.first {
+							ch.starts[n-1].to = k + 1
+						} else {
+							ch.starts = append(ch.starts, amSpan{a.first, k, k + 1})
+						}
+					}
+					x.phrase = append(x.phrase, ch)
+				}
+				if !x.phrase[0].any {
+					x.firsts = &x.phrase[0].firsts
 				}
 			}
-			l.terms = append(l.terms, term)
+			l.terms[i] = x
 		}
-		groups := func(gs [][]string) [][][]amRun {
-			out := make([][][]amRun, len(gs))
+		for i := range l.terms {
+			x := &l.terms[i]
+			if x.s <= 0 {
+				continue
+			}
+			if x.phrase != nil {
+				l.phrases = append(l.phrases, x)
+				continue
+			}
+			if f := x.word.first; f >= 0 && f < 128 {
+				l.byFirstASCII[f] = append(l.byFirstASCII[f], x)
+			} else {
+				l.byFirst[f] = append(l.byFirst[f], x)
+			}
+			if x.s >= 3 {
+				l.byLength[x.size] = append(l.byLength[x.size], x)
+			}
+			if x.x {
+				l.holding = append(l.holding, x)
+			}
+		}
+		groups := func(gs [][]string) [][]amPat {
+			out := make([][]amPat, len(gs))
 			for i, g := range gs {
 				for _, w := range g {
-					out[i] = append(out[i], runsOf(w))
+					out[i] = append(out[i], patOf(w))
 				}
 			}
 			return out
@@ -496,11 +677,29 @@ func automodLexicon() *amLexicon {
 	return lex
 }
 
+// byFirstOf answers the one-word terms that start with c.
+func (l *amLexicon) byFirstOf(c rune) []*amTerm {
+	if c >= 0 && c < 128 {
+		return l.byFirstASCII[c]
+	}
+	return l.byFirst[c]
+}
+
 // --- reading the words ---------------------------------------------------------------------------------------------
 
-func withinRanges(cp rune, ranges [][2]rune) bool {
-	for _, r := range ranges {
-		if cp >= r[0] && cp <= r[1] {
+// inRanges says whether cp is in one of ranges (in order, not overlapping).
+func inRanges(cp rune, ranges [][2]rune) bool {
+	if len(ranges) == 0 || cp < ranges[0][0] {
+		return false
+	}
+	lo, hi := 0, len(ranges)-1
+	for lo <= hi {
+		mid := (lo + hi) >> 1
+		if cp < ranges[mid][0] {
+			hi = mid - 1
+		} else if cp > ranges[mid][1] {
+			lo = mid + 1
+		} else {
 			return true
 		}
 	}
@@ -522,265 +721,828 @@ func lower(cp rune) rune {
 	return cp
 }
 
-// mapped answers each character as it is compared: marks and invisible ones gone, wide ones narrow, accents off,
-// lower case.
-func (l *amLexicon) mapped(text string) []rune {
-	out := make([]rune, 0, len(text))
-	for _, cp := range text {
-		if withinRanges(cp, l.drop) {
+func isLatin(cp rune) bool { return cp >= 'a' && cp <= 'z' }
+func isDigit(cp rune) bool { return cp >= '0' && cp <= '9' }
+
+func hasLatin(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'a' && s[i] <= 'z' {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	rlOverride = '\u202e'
+	popDir     = '\u202c'
+)
+
+// unreversed answers what a right-to-left override shows: what follows it, up to a pop or a new line, the other way
+// round.
+func unreversed(text string) string {
+	if !strings.ContainsRune(text, rlOverride) {
+		return text
+	}
+	cps := []rune(text)
+	out := make([]rune, 0, len(cps))
+	for i := 0; i < len(cps); {
+		if cps[i] != rlOverride {
+			out = append(out, cps[i])
+			i++
 			continue
 		}
-		if cp >= 0xff01 && cp <= 0xff5e {
-			cp -= 0xfee0
+		j := i + 1
+		for j < len(cps) && cps[j] != popDir && cps[j] != '\n' {
+			j++
 		}
-		if f, ok := l.fold[cp]; ok {
-			for _, c := range f {
-				out = append(out, lower(c))
-			}
-		} else {
-			out = append(out, lower(cp))
+		for k := j - 1; k > i; k-- {
+			out = append(out, cps[k])
 		}
+		i = j
 	}
-	return out
+	return string(out)
 }
 
-func asciiSpace(c rune) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
-}
-
-func runesStartWith(s []rune, at int, prefix string) bool {
-	for _, c := range prefix {
-		if at >= len(s) || s[at] != c {
-			return false
-		}
-		at++
+// mapped answers each character as it is compared: dropped ones gone, the rest folded, Latin letters in lower case.
+func (l *amLexicon) mapped(text string, reversed bool) string {
+	if reversed {
+		text = unreversed(text)
 	}
-	return true
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, c := range text {
+		if inRanges(c, l.drop) {
+			continue
+		}
+		if f, ok := l.fold.get(c); ok {
+			b.WriteString(f)
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 0x20
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
-// linksOut answers s with each web address as the one word "httplink", and how many there were.
-func linksOut(s []rune) ([]rune, int) {
-	out := make([]rune, 0, len(s))
-	links := 0
+func asciiWordByte(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+
+// linksOut answers s with each web address as the one word "httplink", and the addresses. One starts a word and ends
+// where ASCII does.
+func linksOut(s string) (string, []string) {
+	if !strings.Contains(s, "http://") && !strings.Contains(s, "https://") && !strings.Contains(s, "www.") {
+		return s, nil
+	}
+	var b strings.Builder
+	var links []string
 	for i := 0; i < len(s); {
-		if runesStartWith(s, i, "http://") || runesStartWith(s, i, "https://") || runesStartWith(s, i, "www.") {
+		rest := s[i:]
+		if (i == 0 || !asciiWordByte(s[i-1])) && (strings.HasPrefix(rest, "http://") || strings.HasPrefix(rest, "https://") ||
+			strings.HasPrefix(rest, "www.")) {
 			j := i
-			for j < len(s) && !asciiSpace(s[j]) {
+			for j < len(s) && s[j] >= 0x21 && s[j] <= 0x7e {
 				j++
 			}
-			out = append(out, []rune(" httplink ")...)
-			links++
+			links = append(links, s[i:j])
+			b.WriteString(" httplink ")
 			i = j
 		} else {
-			out = append(out, s[i])
+			b.WriteByte(s[i])
 			i++
 		}
 	}
-	return out, links
+	return b.String(), links
 }
 
-func isLatin(cp rune) bool  { return cp >= 'a' && cp <= 'z' }
-func isLetter(cp rune) bool { return isLatin(cp) || cp >= 0xc0 }
+func (l *amLexicon) tokenChar(c rune) bool {
+	if c >= 0 && c < 0xc0 {
+		return l.token[c]
+	}
+	return l.symbol.has(c) || l.hider.has(c) || !inRanges(c, l.breaks)
+}
 
-func (l *amLexicon) tokenChar(cp rune) bool {
-	if isLatin(cp) || (cp >= '0' && cp <= '9') {
-		return true
+// amForm is one reading of a word, looked for only among terms of severity min or more.
+type amForm struct {
+	s       string
+	min     int
+	first   rune // -1 for none
+	size    int  // code points
+	star    bool // holds a '*'
+	allowed bool // in the lexicon's allow
+	r       []amRun
+	rs      []rune
+	set     *amRuneSet
+}
+
+func (l *amLexicon) form(s string, min int) amForm {
+	f := amForm{s: s, min: min, first: -1, size: utf8.RuneCountInString(s), star: strings.IndexByte(s, '*') >= 0,
+		allowed: l.allow[s]}
+	if s != "" {
+		f.first, _ = utf8.DecodeRuneInString(s)
 	}
-	if cp < 0x80 {
-		return strings.ContainsRune(l.symbols, cp)
+	return f
+}
+
+// runs answers the form's letters, each with how many times it comes in a row (worked out once).
+func (f *amForm) runs() []amRun {
+	if f.r == nil {
+		f.r = runsOf(f.s)
 	}
-	return cp >= 0xc0 && !withinRanges(cp, l.breaks)
+	return f.r
+}
+
+func (f *amForm) runes() []rune {
+	if f.rs == nil {
+		f.rs = []rune(f.s)
+	}
+	return f.rs
+}
+
+// chars answers the characters in the form.
+func (f *amForm) chars() *amRuneSet {
+	if f.set == nil {
+		set := runeSetOf(f.s)
+		f.set = &set
+	}
+	return f.set
+}
+
+// amWord is a word as the automod reads it: each way it may be read, the likeliest (its plain form) first.
+type amWord struct {
+	forms []amForm
+	// cleared is whether it is within one of the lexicon's allowed phrases ("maine coon"): looked for in no term.
+	cleared bool
+}
+
+func (w *amWord) plain() string { return w.forms[0].s }
+
+func (l *amLexicon) lookalike(c rune) (string, bool) {
+	if v, ok := l.glyphs.get(c); ok {
+		return v, true
+	}
+	if lc := lower(c); lc != c {
+		return l.glyphs.get(lc)
+	}
+	return "", false
+}
+
+// latin answers a word of Latin letters, look-alikes, digits and symbols as the letters it shows.
+func (l *amLexicon) latin(s string, leet2 bool) string {
+	// a–z are no look-alike, leet or capital: as they are.
+	plain := true
+	for i := 0; i < len(s) && plain; i++ {
+		plain = s[i] >= 'a' && s[i] <= 'z'
+	}
+	if plain {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, c := range s {
+		if leet2 {
+			if v, ok := l.leet2.get(c); ok {
+				b.WriteString(v)
+				continue
+			}
+		}
+		if v, ok := l.lookalike(c); ok {
+			b.WriteString(v)
+		} else if v, ok := l.leet.get(c); ok {
+			b.WriteString(v)
+		} else {
+			b.WriteRune(lower(c))
+		}
+	}
+	return b.String()
+}
+
+// loosened answers s with each of the lexicon's loose letters replaced.
+func (l *amLexicon) loosened(s string) string {
+	any := false
+	for _, c := range s {
+		if _, ok := l.loose.get(c); ok {
+			any = true
+			break
+		}
+	}
+	if !any {
+		return s
+	}
+	var b strings.Builder
+	for _, c := range s {
+		if v, ok := l.loose.get(c); ok {
+			b.WriteString(v)
+		} else {
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// apartOf answers letters set apart by one symbol each ("n*i*g*g*a"): the letters.
+func (l *amLexicon) apartOf(s string) (string, bool) {
+	if len(s) < 5 {
+		return "", false
+	}
+	_, n := utf8.DecodeRuneInString(s)
+	if c1, _ := utf8.DecodeRuneInString(s[n:]); !strings.ContainsRune(l.apart, c1) {
+		return "", false
+	}
+	c := []rune(s)
+	if len(c) < 5 || len(c)%2 == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for i, ch := range c {
+		if i%2 == 1 {
+			if ch != c[1] {
+				return "", false
+			}
+		} else {
+			if strings.ContainsRune(l.apart, ch) {
+				return "", false
+			}
+			b.WriteRune(ch)
+		}
+	}
+	return b.String(), true
+}
+
+// word answers the readings of a piece of text between spaces and hidden letters: with its markup ("**", "||") gone
+// and the stars and bars at its ends trimmed, the likeliest; then with only stars trimmed, and as written, for a bar
+// may be an l and a star a hidden letter ("hei|", "*ll"). nil where it reads as nothing.
+func (l *amLexicon) word(raw string, min int) *amWord {
+	forms := make([]amForm, 0, 3)
+	add := func(t string, m int) {
+		m = max(m, min)
+		if t == "" {
+			return
+		}
+		for i := range forms {
+			if forms[i].s == t && forms[i].min <= m {
+				return
+			}
+		}
+		forms = append(forms, l.form(t, m))
+	}
+	variants := [3]string{strings.Trim(strings.ReplaceAll(strings.ReplaceAll(raw, "**", ""), "||", ""), "*|"),
+		strings.Trim(raw, "*"), raw}
+	for k, v := range variants {
+		// A variant read already adds nothing.
+		if v == "" || slices.Contains(variants[:k], v) {
+			continue
+		}
+		s := v
+		if a, ok := l.apartOf(v); ok {
+			s = a
+		}
+		if hasLatin(s) {
+			plain := l.latin(s, false)
+			add(plain, 1)
+			if hasDigit(s) {
+				var b strings.Builder
+				for _, c := range s {
+					if g, ok := l.lookalike(c); ok {
+						b.WriteString(g)
+					} else {
+						b.WriteRune(lower(c))
+					}
+				}
+				add(b.String(), 1)
+			}
+			if strings.IndexByte(s, '*') >= 0 {
+				add(l.latin(strings.ReplaceAll(s, "*", ""), false), 3)
+			}
+			second := l.latin(s, true)
+			for _, p := range l.respell {
+				second = strings.ReplaceAll(second, p[0], p[1])
+			}
+			add(second, 3)
+			add(l.loosened(plain), 4)
+		} else {
+			var b strings.Builder
+			for _, c := range s {
+				if !l.symbol.has(c) {
+					b.WriteRune(lower(c))
+				}
+			}
+			plain := b.String()
+			add(plain, 1)
+			if plain != "" && !l.allow[plain] {
+				var g strings.Builder
+				all := true
+				for _, c := range s {
+					v, ok := l.lookalike(c)
+					if !ok {
+						all = false
+						break
+					}
+					g.WriteString(v)
+				}
+				if all {
+					add(g.String(), 4)
+				}
+			}
+		}
+	}
+	if len(forms) == 0 {
+		return nil
+	}
+	return &amWord{forms: forms}
 }
 
 // amRead is a text as the automod reads it.
 type amRead struct {
 	// tokens are its words, in order.
-	tokens []amWord
-	// joined are letters written apart ("n i c e"), each run of three or more as one word.
-	joined   []amWord
+	tokens []*amWord
+	// alt is the same, with each word hidden behind marks ("n-gger", "k.i.l.l") one word, and letters written apart
+	// ("n i c e") too; nil where it is no different. Its words that are the text's own are the same *amWord.
+	alt []*amWord
+	// linked are the words of its web addresses.
+	linked []*amWord
+	// pairs are each two words side by side run together ("nig ger"), for the worst words only.
+	pairs    []*amWord
 	links    int
 	mentions int
+	// What the forms of its words, other sequence and linked words start with; those of seven characters or more; and
+	// whether any is starred.
+	firsts, longFirsts amRuneSet
+	starry             bool
 }
 
-// all answers its words and then its joined words.
-func (r *amRead) all() []amWord { return append(slices.Clip(r.tokens), r.joined...) }
+type amRunItem struct {
+	c rune
+	w *amWord
+}
 
-func (l *amLexicon) read(text string) amRead {
-	s, links := linksOut(l.mapped(text))
-	var raw [][]rune
-	var cur []rune
-	for _, cp := range s {
-		if l.tokenChar(cp) {
-			cur = append(cur, cp)
-		} else if len(cur) > 0 {
-			raw = append(raw, cur)
-			cur = nil
-		}
-	}
-	if len(cur) > 0 {
-		raw = append(raw, cur)
-	}
-	mentions := 0
-	var tokens []string
-	for _, t := range raw {
-		if t[0] == '@' {
-			for len(t) > 0 && t[0] == '@' {
-				t = t[1:]
-			}
-			if len(t) == 0 {
-				continue
-			}
-			mentions++
-		}
-		var b strings.Builder
-		if slices.ContainsFunc(t, isLatin) {
-			for _, c := range t {
-				if g, ok := l.glyphs[c]; ok {
-					b.WriteString(g)
-				} else if x, ok := l.leet[c]; ok {
-					b.WriteString(x)
-				} else {
-					b.WriteRune(c)
-				}
-			}
-			tokens = append(tokens, b.String())
-		} else {
-			for _, c := range t {
-				if !strings.ContainsRune(l.symbols, c) {
-					b.WriteRune(c)
-				}
-			}
-			if b.Len() > 0 {
-				tokens = append(tokens, b.String())
-			}
-		}
-	}
-	r := amRead{links: links, mentions: mentions}
-	for _, t := range tokens {
-		r.tokens = append(r.tokens, wordOf(t))
-	}
-	var run []string
+func (l *amLexicon) read(text string, reversed bool) *amRead {
+	s, links := linksOut(l.mapped(text, reversed))
+	r := &amRead{links: len(links)}
+	var alt []*amWord
+	changed := false
+	var run []amRunItem
+	var pieces []string
+	var words []*amWord
 	closeRun := func() {
 		if len(run) >= 3 {
-			r.joined = append(r.joined, wordOf(strings.Join(run, "")))
-		}
-		run = nil
-	}
-	for _, t := range tokens {
-		if c, size := utf8.DecodeRuneInString(t); size == len(t) && isLetter(c) {
-			run = append(run, t)
+			var a, b strings.Builder
+			for _, x := range run {
+				a.WriteString(l.latin(string(x.c), false))
+				b.WriteRune(lower(x.c))
+			}
+			w := &amWord{forms: []amForm{l.form(a.String(), 1)}}
+			if b.String() != a.String() {
+				w.forms = append(w.forms, l.form(b.String(), 1))
+			}
+			alt = append(alt, w)
+			changed = true
 		} else {
-			closeRun()
+			for _, x := range run {
+				alt = append(alt, x.w)
+			}
 		}
+		run = run[:0]
+	}
+	chunk := func(c string) {
+		if c[0] == '@' {
+			c = strings.TrimLeft(c, "@")
+			if c == "" {
+				return
+			}
+			r.mentions++
+		}
+		a := strings.TrimRight(strings.Trim(c, l.hiders), "!")
+		if a == "" {
+			return
+		}
+		pieces = pieces[:0]
+		from := -1
+		for i, ch := range a {
+			if l.hider.has(ch) {
+				if from >= 0 {
+					pieces = append(pieces, a[from:i])
+				}
+				from = -1
+			} else if from < 0 {
+				from = i
+			}
+		}
+		if from >= 0 {
+			pieces = append(pieces, a[from:])
+		}
+		if len(pieces) == 0 {
+			return
+		}
+		words = words[:0]
+		for _, p := range pieces {
+			w := l.word(p, 1)
+			words = append(words, w)
+			if w != nil {
+				r.tokens = append(r.tokens, w)
+			}
+		}
+		if len(pieces) > 1 {
+			closeRun()
+			var forms []amForm
+			if g := l.word(strings.Join(pieces, ""), 3); g != nil {
+				forms = append(forms, g.forms...)
+			}
+			starred := strings.Map(func(ch rune) rune {
+				if l.hider.has(ch) {
+					return '*'
+				}
+				return ch
+			}, a)
+			if st := l.word(starred, 3); st != nil {
+				forms = append(forms, st.forms...)
+			}
+			if len(forms) > 0 {
+				alt = append(alt, &amWord{forms: forms})
+			}
+			changed = true
+		} else if words[0] != nil {
+			one := pieces[0]
+			c0, size := utf8.DecodeRuneInString(one)
+			_, leet := l.leet.get(c0)
+			if size == len(one) && (leet || isDigit(c0) || isLatin(c0) || c0 >= 0xc0) {
+				run = append(run, amRunItem{c0, words[0]})
+			} else {
+				closeRun()
+				alt = append(alt, words[0])
+			}
+		}
+	}
+	start := -1
+	for i, ch := range s {
+		if l.tokenChar(ch) {
+			if start < 0 {
+				start = i
+			}
+		} else if start >= 0 {
+			chunk(s[start:i])
+			start = -1
+		}
+	}
+	if start >= 0 {
+		chunk(s[start:])
 	}
 	closeRun()
+	// The lexicon's allowed phrases: their words are looked for in no term.
+	for _, phrase := range l.allowPhrases {
+		for i := 0; i+len(phrase) <= len(r.tokens); i++ {
+			if wordsAre(r.tokens[i:i+len(phrase)], phrase) {
+				for k := range phrase {
+					r.tokens[i+k].cleared = true
+				}
+			}
+		}
+	}
+	for _, link := range links {
+		for _, piece := range strings.FieldsFunc(link, func(c rune) bool { return !isLatin(c) && !isDigit(c) }) {
+			if w := l.word(piece, 4); w != nil {
+				r.linked = append(r.linked, w)
+			}
+		}
+	}
+	// Each two words side by side, run together.
+	seqs := [][]*amWord{r.tokens}
+	if changed {
+		r.alt = alt
+		seqs = append(seqs, alt)
+	}
+	for _, seq := range [][]*amWord{r.tokens, r.alt, r.linked} {
+		for _, w := range seq {
+			for k := range w.forms {
+				f := &w.forms[k]
+				r.firsts.add(f.first)
+				if f.size >= gluedPhrase {
+					r.longFirsts.add(f.first)
+				}
+				r.starry = r.starry || f.star
+			}
+		}
+	}
+	for _, seq := range seqs {
+		for i := 0; i+1 < len(seq); i++ {
+			if !seq[i].cleared && !seq[i+1].cleared {
+				r.pairs = append(r.pairs, &amWord{forms: []amForm{l.form(seq[i].plain()+seq[i+1].plain(), 4)}})
+			}
+		}
+	}
 	return r
+}
+
+// wordsAre says whether the plain forms of ws are words.
+func wordsAre(ws []*amWord, words []string) bool {
+	for k, w := range words {
+		if ws[k].plain() != w {
+			return false
+		}
+	}
+	return true
 }
 
 // --- matching ------------------------------------------------------------------------------------------------------
 
 func fits(tr []amRun, at int, mr []amRun) bool {
 	for k, m := range mr {
-		if tr[at+k].c != m.c || tr[at+k].n < m.n {
+		if t := tr[at+k]; t.c != m.c || t.n < m.n {
 			return false
 		}
 	}
 	return true
 }
 
-func runsString(rs []amRun) string {
-	var b strings.Builder
-	for _, r := range rs {
-		for range r.n {
-			b.WriteRune(r.c)
-		}
+// isWord says whether f is p, its letters repeated or not, with nothing after it but one of suffixes.
+func isWord(f *amForm, p *amPat, suffixes []string) bool {
+	if f.first != p.first || p.s == "" || f.allowed {
+		return false
 	}
-	return b.String()
+	tr, mr := f.runs(), p.r
+	if len(tr) < len(mr) || !fits(tr, 0, mr) {
+		return false
+	}
+	return len(tr) == len(mr) || slices.Contains(suffixes, f.s[tr[len(mr)].at:])
 }
 
-// isWord says whether w is the term, its letters repeated or not, with nothing after it but one of suffixes.
-func (l *amLexicon) isWord(w amWord, term []amRun, suffixes []string) bool {
-	if l.allow[w.s] {
+// holds says whether p is somewhere in f, its letters repeated or not.
+func holds(f *amForm, p *amPat) bool {
+	if f.allowed {
 		return false
 	}
-	if len(w.r) < len(term) || !fits(w.r, 0, term) {
-		return false
-	}
-	rest := runsString(w.r[len(term):])
-	return rest == "" || slices.Contains(suffixes, rest)
-}
-
-// holds says whether the term is somewhere in w, its letters repeated or not.
-func (l *amLexicon) holds(w amWord, term []amRun) bool {
-	if l.allow[w.s] {
-		return false
-	}
-	for i := 0; i+len(term) <= len(w.r); i++ {
-		if fits(w.r, i, term) {
+	tr, mr := f.runs(), p.r
+	for i := 0; i+len(mr) <= len(tr); i++ {
+		if fits(tr, i, mr) {
 			return true
 		}
 	}
 	return false
 }
 
-// starred says whether w is term with some of its letters starred out ("n*gger"), two letters at least showing.
-func starred(w amWord, term string) bool {
-	if !strings.ContainsRune(w.s, '*') {
-		return false
-	}
-	a, b := []rune(w.s), []rune(term)
+// starredRunes says whether a is b with some of its letters starred out ("n*gger"), two letters at least showing.
+func starredRunes(a, b []rune) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	shown := 0
-	for _, c := range a {
-		if c != '*' {
-			shown++
-		}
-	}
-	if shown < 2 {
-		return false
-	}
+	shown, star := 0, false
 	for i, c := range a {
-		if c != '*' && c != b[i] {
+		if c == '*' {
+			star = true
+			continue
+		}
+		if c != b[i] {
 			return false
 		}
+		shown++
 	}
-	return true
+	return star && shown >= 2
 }
 
-func (l *amLexicon) wordIs(w amWord, p amPattern) bool {
-	if p.any {
-		return true
+func starred(f *amForm, p *amPat) bool {
+	return f.star && f.size == len(p.rs) && starredRunes(f.runes(), p.rs)
+}
+
+// starredInside says whether f holds p with some of its letters starred out.
+func starredInside(f *amForm, p *amPat) bool {
+	if !f.star {
+		return false
 	}
-	for _, alt := range p.alts {
-		if l.isWord(w, alt, l.suffixes) {
+	fr, n := f.runes(), len(p.rs)
+	for i := 0; i+n <= len(fr); i++ {
+		if starredRunes(fr[i:i+n], p.rs) {
 			return true
 		}
 	}
 	return false
 }
 
-func joinWords(ws []amWord) string {
-	s := make([]string, len(ws))
-	for i, w := range ws {
-		s[i] = w.s
+// negated says whether the words just before at say the opposite ("don't", "never").
+func (l *amLexicon) negated(seq []*amWord, at int) bool {
+	for _, n := range l.negations {
+		if at >= len(n) && wordsAre(seq[at-len(n):at], n) {
+			return true
+		}
 	}
-	return strings.Join(s, " ")
+	return false
 }
 
-// phraseAt answers the words where those of pattern follow one another in tokens.
-func (l *amLexicon) phraseAt(tokens []amWord, pattern []amPattern) (string, bool) {
-	for i := 0; i+len(pattern) <= len(tokens); i++ {
-		ok := true
-		for k, p := range pattern {
-			if !l.wordIs(tokens[i+k], p) {
-				ok = false
-				break
+// gluedPhraseFrom: form, from its code point i, holds x's words k onward run together; the phrase from from to its end
+// seven code points at least and, unless inside, followed by nothing but one of x's suffixes.
+func gluedPhraseFrom(form []rune, x *amTerm, inside bool, from, i, k int) bool {
+	if k == len(x.phrase) {
+		return i-from >= gluedPhrase && (inside || i == len(form) || slices.Contains(x.sx, string(form[i:])))
+	}
+	// Each choice that may come here starts with form[i].
+	if i >= len(form) {
+		return false
+	}
+	for _, w := range x.phrase[k].startingWith(form[i]) {
+		if n := len(w.rs); n > 0 && i+n <= len(form) && slices.Equal(form[i:i+n], w.rs) &&
+			gluedPhraseFrom(form, x, inside, from, i+n, k+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// gluedPhrase is the shortest a word run together from a phrase's words is read as that phrase.
+const gluedPhrase = 7
+
+// isGluedPhrase says whether form is the words of phrase x run together ("killyourself"), with nothing after them but
+// one of its suffixes; or, inside, holds them somewhere.
+func isGluedPhrase(form []rune, x *amTerm, inside bool) bool {
+	if !x.glue {
+		return false
+	}
+	if !inside {
+		return len(form) > 0 && (x.firsts == nil || x.firsts.has(form[0])) && gluedPhraseFrom(form, x, false, 0, 0, 0)
+	}
+	for i := 0; i+gluedPhrase <= len(form); i++ {
+		if (x.firsts == nil || x.firsts.has(form[i])) && gluedPhraseFrom(form, x, true, i, i, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// How a sequence of words is looked in: a text's own (where a "don't" before takes a find back), or for the worst only.
+const (
+	amText = iota
+	amLinked
+	amPairs
+)
+
+type amSeq struct {
+	ws   []*amWord
+	kind int
+}
+
+// amHits are the terms found in a text, each with what to show for it.
+type amHits struct {
+	found []uint64 // by the term's place in the lexicon
+	list  []amHit
+}
+
+type amHit struct {
+	i int
+	m string
+}
+
+func (h *amHits) has(i int) bool { return h.found[i>>6]&(1<<(i&63)) != 0 }
+
+func (h *amHits) set(i int, m string) {
+	h.found[i>>6] |= 1 << (i & 63)
+	h.list = append(h.list, amHit{i, m})
+}
+
+// wordsFound adds to hit each one-word term found in r, with what to show for it.
+func (l *amLexicon) wordsFound(r *amRead, hit *amHits) {
+	seqs := [4]amSeq{{r.tokens, amText}, {r.alt, amText}, {r.linked, amLinked}, {r.pairs, amPairs}}
+	for _, q := range seqs {
+		kind := q.kind
+		may := func(x *amTerm, f *amForm) bool {
+			return !hit.has(x.i) && f.min <= x.s &&
+				(kind == amText || (x.s >= 4 && (kind == amLinked || (x.x && x.size >= 6))))
+		}
+		for i, w := range q.ws {
+			if w.cleared {
+				continue
+			}
+			take := func(x *amTerm) {
+				if kind == amText && x.negatable && l.negated(q.ws, i) {
+					return
+				}
+				hit.set(x.i, x.hidden)
+			}
+			for k := range w.forms {
+				f := &w.forms[k]
+				for _, x := range l.byFirstOf(f.first) {
+					if may(x, f) && isWord(f, &x.word, x.sx) {
+						take(x)
+					}
+				}
+				if kind == amText && f.min < 4 {
+					for _, x := range l.holding {
+						if may(x, f) && holds(f, &x.word) {
+							take(x)
+						}
+					}
+				}
+				if f.star {
+					for _, x := range l.byLength[f.size] {
+						if may(x, f) && starred(f, &x.word) {
+							take(x)
+						}
+					}
+				}
 			}
 		}
-		if ok {
-			return joinWords(tokens[i : i+len(pattern)]), true
+	}
+}
+
+// wordMay says whether w may be one of c's choices in a term of severity s.
+func (l *amLexicon) wordMay(w *amWord, c *amChoice, s int) bool {
+	if w.cleared {
+		return false
+	}
+	for k := range w.forms {
+		f := &w.forms[k]
+		if f.min > s {
+			continue
+		}
+		if c.any {
+			return true
+		}
+		// A choice is only ever this word where it starts as the word does, or the word is starred.
+		alts := c.alts
+		if !f.star {
+			alts = c.startingWith(f.first)
+		}
+		for a := range alts {
+			if isWord(f, &alts[a], l.suffixes) || starred(f, &alts[a]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// phraseFound answers phrase x in r, as it was found there.
+func (l *amLexicon) phraseFound(r *amRead, x *amTerm) (string, bool) {
+	// A phrase can only start at a word one of whose forms starts as its first word may, or is starred; and is only
+	// read run together from a form of seven characters or more.
+	if x.firsts != nil && !r.starry && !x.firsts.meets(&r.firsts) {
+		return "", false
+	}
+	s := x.s
+	type seqOf struct {
+		ws  []*amWord
+		neg bool
+	}
+	seqs := [3]seqOf{{r.tokens, x.negatable}, {r.alt, x.negatable}}
+	if s >= 4 {
+		seqs[2] = seqOf{r.linked, false}
+	}
+	starts := func(w *amWord) bool {
+		if x.firsts == nil {
+			return true
+		}
+		for k := range w.forms {
+			if f := &w.forms[k]; f.min <= s && (x.firsts.has(f.first) || f.star) {
+				return true
+			}
+		}
+		return false
+	}
+	n := len(x.phrase)
+	for _, q := range seqs {
+		for i := 0; i+n <= len(q.ws); i++ {
+			if !starts(q.ws[i]) {
+				continue
+			}
+			all := true
+			for k := 0; k < n && all; k++ {
+				all = l.wordMay(q.ws[i+k], &x.phrase[k], s)
+			}
+			if !all || (q.neg && l.negated(q.ws, i)) {
+				continue
+			}
+			words := make([]string, n)
+			for k := range words {
+				words[k] = q.ws[i+k].plain()
+			}
+			return strings.Join(words, " "), true
+		}
+	}
+	if s < 3 || !x.glue || (x.firsts != nil && !x.firsts.meets(&r.longFirsts)) {
+		return "", false
+	}
+	for _, q := range seqs {
+		for i, w := range q.ws {
+			if w.cleared {
+				continue
+			}
+			for k := range w.forms {
+				f := &w.forms[k]
+				// (The JavaScript counts UTF-16 units here, only to pass over forms too short; it comes to the same.)
+				if f.min > s || f.size < gluedPhrase || (x.firsts != nil && !x.firsts.has(f.first)) {
+					continue
+				}
+				if isGluedPhrase(f.runes(), x, false) && !(q.neg && l.negated(q.ws, i)) {
+					return f.s, true
+				}
+			}
 		}
 	}
 	return "", false
@@ -795,43 +1557,51 @@ func hidden(word string) string {
 	return string(c[0]) + strings.Repeat("*", len(c)-2) + string(c[len(c)-1])
 }
 
-// found answers the word or phrase of t's in r, as it was found there.
-func (l *amLexicon) found(r *amRead, t *amTerm) (string, bool) {
-	if t.phrase != nil {
-		return l.phraseAt(r.tokens, t.phrase)
-	}
-	for _, w := range r.all() {
-		if l.isWord(w, t.runs, t.sx) || (t.x && l.holds(w, t.runs)) || (t.s >= 3 && starred(w, t.t)) {
-			return t.hidden, true
-		}
-	}
-	return "", false
-}
-
 // ownFound answers one of a space's own words or phrases in r, read as a message's are.
-func (l *amLexicon) ownFound(r *amRead, word string) (string, bool) {
-	w := l.read(word).tokens
-	switch len(w) {
-	case 0:
+func (l *amLexicon) ownFound(r *amRead, phrase string) (string, bool) {
+	tokens := l.read(phrase, false).tokens
+	if len(tokens) == 0 {
 		return "", false
-	case 1:
-		for _, tok := range r.all() {
-			if l.isWord(tok, w[0].r, l.suffixes) {
-				return hidden(w[0].s), true
+	}
+	w := make([]amPat, len(tokens))
+	for i, t := range tokens {
+		w[i] = patOf(t.plain())
+	}
+	seqs := [][]*amWord{r.tokens}
+	if r.alt != nil {
+		seqs = append(seqs, r.alt)
+	}
+	anyForm := func(x *amWord, p *amPat, suffixes []string) bool {
+		for k := range x.forms {
+			if isWord(&x.forms[k], p, suffixes) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(w) == 1 {
+		for _, seq := range seqs {
+			for _, x := range seq {
+				if anyForm(x, &w[0], l.suffixes) {
+					return hidden(w[0].s), true
+				}
 			}
 		}
 		return "", false
 	}
-	for i := 0; i+len(w) <= len(r.tokens); i++ {
-		ok := true
-		for k, p := range w {
-			if !l.isWord(r.tokens[i+k], p.r, nil) {
-				ok = false
-				break
+	for _, seq := range seqs {
+		for i := 0; i+len(w) <= len(seq); i++ {
+			all := true
+			for k := 0; k < len(w) && all; k++ {
+				all = anyForm(seq[i+k], &w[k], nil)
 			}
-		}
-		if ok {
-			return joinWords(w), true
+			if all {
+				words := make([]string, len(w))
+				for k := range w {
+					words[k] = w[k].s
+				}
+				return strings.Join(words, " "), true
+			}
 		}
 	}
 	return "", false
@@ -843,26 +1613,41 @@ func AutomodCheck(text string, rules AutomodRules) AutomodVerdict {
 		return AutomodVerdict{Action: AutomodAllow}
 	}
 	l := automodLexicon()
-	r := l.read(text)
+	v := l.checked(l.read(text, false), rules)
+	// A right-to-left override shows what follows it the other way round: read so too, and the harder verdict holds.
+	if !strings.ContainsRune(text, rlOverride) {
+		return v
+	}
+	w := l.checked(l.read(text, true), rules)
+	if actionRank(w.Action) > actionRank(v.Action) || (w.Action == v.Action && w.Severity > v.Severity) {
+		return w
+	}
+	return v
+}
+
+func (l *amLexicon) checked(r *amRead, rules AutomodRules) AutomodVerdict {
 	var reasons []AutomodReason
 	add := func(category AutomodCategory, severity int, match string) {
 		if severity > 0 {
 			reasons = append(reasons, AutomodReason{category, severity, match})
 		}
 	}
-	for i := range l.terms {
-		t := &l.terms[i]
-		if t.s <= 0 {
-			continue
-		}
-		if m, ok := l.found(&r, t); ok {
-			add(t.c, t.s, m)
+	// Each term found, with what to show for it, added in the lexicon's order.
+	hit := &amHits{found: make([]uint64, (len(l.terms)+63)/64)}
+	l.wordsFound(r, hit)
+	for _, x := range l.phrases {
+		if m, ok := l.phraseFound(r, x); ok {
+			hit.set(x.i, m)
 		}
 	}
-	anyOf := func(group [][]amRun) bool {
-		for _, tok := range r.tokens {
-			for _, w := range group {
-				if l.isWord(tok, w, l.suffixes) {
+	slices.SortFunc(hit.list, func(a, b amHit) int { return a.i - b.i })
+	for _, h := range hit.list {
+		add(l.terms[h.i].c, l.terms[h.i].s, h.m)
+	}
+	anyOf := func(group []amPat) bool {
+		for _, w := range r.tokens {
+			for k := range group {
+				if isWord(&w.forms[0], &group[k], l.suffixes) {
 					return true
 				}
 			}
@@ -870,7 +1655,7 @@ func AutomodCheck(text string, rules AutomodRules) AutomodVerdict {
 		return false
 	}
 	for _, combo := range l.combos {
-		if !slices.ContainsFunc(combo.all, func(g [][]amRun) bool { return !anyOf(g) }) &&
+		if !slices.ContainsFunc(combo.all, func(g []amPat) bool { return !anyOf(g) }) &&
 			!slices.ContainsFunc(combo.none, anyOf) {
 			add(combo.c, combo.s, "scam")
 		}
@@ -882,9 +1667,9 @@ func AutomodCheck(text string, rules AutomodRules) AutomodVerdict {
 		add(AutomodSpam, 3, "mentions")
 	}
 	seen := map[string]int{}
-	for _, tok := range r.tokens {
-		if utf8.RuneCountInString(tok.s) >= 2 {
-			seen[tok.s]++
+	for _, w := range r.tokens {
+		if w.forms[0].size >= 2 {
+			seen[w.plain()]++
 		}
 	}
 	for _, n := range seen {
@@ -898,13 +1683,13 @@ func AutomodCheck(text string, rules AutomodRules) AutomodVerdict {
 		severity int
 	}{{rules.Hold, 3}, {rules.Block, 4}} {
 		for _, w := range own.words {
-			if m, ok := l.ownFound(&r, w); ok {
+			if m, ok := l.ownFound(r, w); ok {
 				add(AutomodCustom, own.severity, m)
 			}
 		}
 	}
 	// Abuse aimed at someone ("you", "ur", an @mention) weighs one more, up to held; never less.
-	if r.mentions > 0 || slices.ContainsFunc(r.tokens, func(t amWord) bool { return l.you[t.s] }) {
+	if r.mentions > 0 || slices.ContainsFunc(r.tokens, func(w *amWord) bool { return l.you[w.plain()] }) {
 		for i := range reasons {
 			if reasons[i].Category == AutomodHarassment {
 				reasons[i].Severity = max(reasons[i].Severity, min(reasons[i].Severity+1, 3))
@@ -947,40 +1732,131 @@ func AutomodCheckName(name string, rules AutomodRules) AutomodNameVerdict {
 		return fine
 	}
 	l := automodLexicon()
-	r := l.read(name)
-	parts := make([]string, len(r.tokens))
-	for i, t := range r.tokens {
-		parts[i] = t.s
+	v := l.nameChecked(l.read(name, false), rules)
+	if v.OK && strings.ContainsRune(name, rlOverride) {
+		return l.nameChecked(l.read(name, true), rules)
 	}
-	whole := wordOf(strings.Join(parts, ""))
-	if whole.s == "" {
+	return v
+}
+
+func (l *amLexicon) nameChecked(r *amRead, rules AutomodRules) AutomodNameVerdict {
+	fine := AutomodNameVerdict{OK: true}
+	if len(r.tokens) == 0 {
 		return fine
 	}
-	hit := func(flat []amRun, flatLen int, how string, sx []string) bool {
-		if how == "sub" && flatLen >= 4 {
-			return l.holds(whole, flat) || slices.ContainsFunc(r.tokens, func(t amWord) bool { return l.holds(t, flat) })
+	// The name's words each way they read, and all of them run together.
+	var forms []amForm
+	addForm := func(f amForm) {
+		if f.s == "" {
+			return
 		}
-		return slices.ContainsFunc(r.tokens, func(t amWord) bool { return l.isWord(t, flat, sx) }) ||
-			l.isWord(whole, flat, sx)
+		for i := range forms {
+			if forms[i].s == f.s && forms[i].min <= f.min {
+				return
+			}
+		}
+		forms = append(forms, f)
+	}
+	// A word an allowed phrase cleared ("maine coon") is left out, as in a message.
+	for _, seq := range [][]*amWord{r.tokens, r.alt, r.linked} {
+		for _, w := range seq {
+			if w.cleared {
+				continue
+			}
+			for _, f := range w.forms {
+				addForm(f)
+			}
+		}
+	}
+	joined := func(pick func(w *amWord) *amForm) string {
+		var b strings.Builder
+		for _, w := range r.tokens {
+			if !w.cleared {
+				b.WriteString(pick(w).s)
+			}
+		}
+		return b.String()
+	}
+	addForm(l.form(joined(func(w *amWord) *amForm { return &w.forms[0] }), 1))
+	addForm(l.form(joined(func(w *amWord) *amForm {
+		for k := 1; k < len(w.forms); k++ {
+			if w.forms[k].min <= 1 {
+				return &w.forms[k]
+			}
+		}
+		return &w.forms[0]
+	}), 1))
+	addForm(l.form(joined(func(w *amWord) *amForm {
+		for k := range w.forms {
+			if w.forms[k].min == 3 {
+				return &w.forms[k]
+			}
+		}
+		return &w.forms[0]
+	}), 3))
+	var firsts amRuneSet
+	starry := false
+	for i := range forms {
+		firsts.add(forms[i].first)
+		starry = starry || forms[i].star
+	}
+	hit := func(x *amTerm) bool {
+		s := max(x.s, 1)
+		if x.n == "sub" && len(x.flat.rs) >= 4 {
+			for i := range forms {
+				f := &forms[i]
+				if f.min > s {
+					continue
+				}
+				if f.min < 4 {
+					if holds(f, &x.flat) || (x.s >= 3 && starredInside(f, &x.flat)) {
+						return true
+					}
+				} else if isWord(f, &x.flat, x.sx) {
+					return true
+				}
+			}
+			return false
+		}
+		if !firsts.has(x.flat.first) && !starry {
+			return false
+		}
+		for i := range forms {
+			f := &forms[i]
+			if f.min <= s && (isWord(f, &x.flat, x.sx) || (x.s >= 3 && starred(f, &x.flat))) {
+				return true
+			}
+		}
+		return false
 	}
 	for i := range l.terms {
-		t := &l.terms[i]
-		if t.n == "" || t.set || rules.Kinds[t.c] == AutomodAllow {
+		x := &l.terms[i]
+		if rules.Kinds[x.c] == AutomodAllow {
 			continue
 		}
-		if hit(t.flat, t.flatLen, t.n, t.sx) {
-			return AutomodNameVerdict{Category: t.c, Match: t.flatShow}
+		if x.n != "" && !x.set && hit(x) {
+			return AutomodNameVerdict{Category: x.c, Match: x.flatShow}
+		}
+		if x.s >= 4 && x.phrase != nil && x.glue {
+			for k := range forms {
+				if f := &forms[k]; f.min <= x.s && f.size >= gluedPhrase && f.chars().meets(x.firsts) &&
+					isGluedPhrase(f.runes(), x, true) {
+					return AutomodNameVerdict{Category: x.c, Match: hidden(f.s)}
+				}
+			}
 		}
 	}
 	for _, w := range rules.Block {
-		tokens := l.read(w).tokens
 		var b strings.Builder
-		for _, t := range tokens {
-			b.WriteString(t.s)
+		for _, t := range l.read(w, false).tokens {
+			b.WriteString(t.plain())
 		}
-		flat := b.String()
-		if flat != "" && hit(runsOf(flat), utf8.RuneCountInString(flat), "sub", l.suffixes) {
-			return AutomodNameVerdict{Category: AutomodCustom, Match: hidden(flat)}
+		if flat := patOf(b.String()); flat.s != "" {
+			for i := range forms {
+				if holds(&forms[i], &flat) {
+					return AutomodNameVerdict{Category: AutomodCustom, Match: hidden(flat.s)}
+				}
+			}
 		}
 	}
 	return fine

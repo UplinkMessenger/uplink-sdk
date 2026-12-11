@@ -127,7 +127,7 @@ fit `nigger`).
 A name is read as a text is (both ways, where it holds U+202E), and its **forms** are every form of its words, of the
 other sequence and of its linked words, and three more: the plain forms run together (`min` 1); each word's first other
 form of `min` 1 (else its plain one) run together (1); each word's first form of `min` 3 (else its plain one) run
-together (3). Going through the terms in the lexicon's order, the first that matches makes the name unfit, with its
+together (3). A word an allowed phrase cleared ("maine coon") is left out of all of them, as it is in a message. Going through the terms in the lexicon's order, the first that matches makes the name unfit, with its
 kind (a kind set to `allow` is passed over; a term of severity 0 is looked at as if 1):
 
 - a term with `n` and no `{set}`, spaces taken out: where it is `sub` and four code points or more, inside a form of
