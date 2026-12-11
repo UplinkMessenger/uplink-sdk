@@ -222,3 +222,25 @@ func TestMessageFromJSON(t *testing.T) {
 		t.Errorf("cut to %d", len([]rune(m.Text)))
 	}
 }
+
+// A history's writers are held to the roster as a live message's writer is: whoever answers a newcomer's catching up
+// can't slip in words from someone banned, or a post where only leaders post.
+func TestAHistoryIsHeldToTheRoster(t *testing.T) {
+	owner, _ := GenerateKeys()
+	space := CreateSpace("Held", owner)
+	r := FirstRoster(owner.ID(), KindText)
+	r.Banned["bad"] = true
+	c := bareChat("me", r)
+	c.space = space
+	hist := Obj{{"t", "hist"}, {"to", "me"}, {"m", []any{
+		Obj{{"id", "aaaaaaaaaaaaaaaa"}, {"x", "from the banned"}, {"at", uint64(1)}, {"f", "bad"}},
+		Obj{{"id", "bbbbbbbbbbbbbbbb"}, {"x", "from a member"}, {"at", uint64(2)}, {"f", "member"}},
+	}}}
+	c.heard("answerer", Seal(space.Key(), JSON(hist)))
+	if _, ok := c.Message("aaaaaaaaaaaaaaaa"); ok {
+		t.Error("a banned writer's words taken from a history")
+	}
+	if _, ok := c.Message("bbbbbbbbbbbbbbbb"); !ok {
+		t.Error("a member's words not taken from a history")
+	}
+}

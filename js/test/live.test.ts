@@ -2,7 +2,7 @@
 // A relay of your own for it: `dart run bin/relay.dart --port 8787` in github.com/UplinkMessenger/uplink-relay.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type ChatEvent, Hub, Keys, Roster, Space, SpaceChat } from '../src/index.ts';
+import { type ChatEvent, Hub, Keys, Roster, Space, SpaceChat, seal } from '../src/index.ts';
 
 const url = process.env.UPLINK_TEST_HUB;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -86,4 +86,29 @@ test('a roster held from before is believed where the owner signed it; a close s
   } finally {
     for (const h of hubs) h.close();
   }
+});
+
+test('a history is held to the roster as live messages are', { skip: !url }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Held to the roster', owner);
+  const a = await Hub.connect(url!, owner, 'sdk-test');
+  const chatA = await SpaceChat.open(a, space, 'Owner');
+  const bannedId = Keys.generate().id;
+  chatA.ban(bannedId);
+
+  // Someone answering a newcomer's catching up names a banned writer beside an ordinary one.
+  const f = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  await SpaceChat.open(f, space, 'Forger');
+  const b = await Hub.connect(url!, Keys.generate(), 'sdk-test');
+  const chatB = await SpaceChat.open(b, space, 'Newcomer');
+  await sleep(1000);
+  assert.ok(chatB.roster.banned.has(bannedId), 'b took the owner\'s roster');
+  const member = chatB.next(said('from a member'));
+  f.sendRoomTo(space.chatRoom, b.id, seal(space.key, JSON.stringify({ t: 'hist', to: b.id, m: [
+    { id: 'aaaaaaaaaaaaaaaa', x: 'from the banned', at: 1, n: 'Banned', f: bannedId },
+    { id: 'bbbbbbbbbbbbbbbb', x: 'from a member', at: 2, n: 'Member', f: '0123456789abcdef0123456789abcdef' },
+  ] })));
+  assert.ok(await member, 'b took the member\'s words');
+  assert.ok(!chatB.messages.some((m) => m.text === 'from the banned'), 'b took a banned writer\'s words from a history');
+  for (const h of [a, f, b]) h.close();
 });

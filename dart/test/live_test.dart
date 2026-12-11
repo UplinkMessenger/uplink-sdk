@@ -123,4 +123,32 @@ void main() {
       }
     }
   }, skip: skip);
+
+  test('a history is held to the roster as live messages are', () async {
+    final owner = Keys.generate();
+    final space = Space.create('Held to the roster', owner);
+    final a = await Hub.connect(url!, owner, 'sdk-test');
+    final chatA = await SpaceChat.open(a, space, 'Owner');
+    final bannedId = Keys.generate().id;
+    chatA.ban(bannedId);
+
+    // Someone answering a newcomer's catching up names a banned writer beside an ordinary one.
+    final f = await Hub.connect(url, Keys.generate(), 'sdk-test');
+    await SpaceChat.open(f, space, 'Forger');
+    final b = await Hub.connect(url, Keys.generate(), 'sdk-test');
+    final chatB = await SpaceChat.open(b, space, 'Newcomer');
+    await sleep(1000);
+    expect(chatB.roster.banned, contains(bannedId));
+    final member = chatB.next((e) => said(e, 'from a member'));
+    f.sendRoomTo(space.chatRoom, b.id, seal(space.key, jsonEncode({'t': 'hist', 'to': b.id, 'm': [
+      {'id': 'aaaaaaaaaaaaaaaa', 'x': 'from the banned', 'at': 1, 'n': 'Banned', 'f': bannedId},
+      {'id': 'bbbbbbbbbbbbbbbb', 'x': 'from a member', 'at': 2, 'n': 'Member', 'f': '0123456789abcdef0123456789abcdef'},
+    ]})));
+    expect(await member, isTrue);
+    expect(chatB.messages.map((m) => m.text), isNot(contains('from the banned')),
+        reason: 'a banned writer\'s words taken from a history');
+    for (final h in [a, f, b]) {
+      await h.close();
+    }
+  }, skip: skip);
 }

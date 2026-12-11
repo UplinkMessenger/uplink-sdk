@@ -700,8 +700,11 @@ impl SpaceChat {
             "hist" => {
                 for j in m["m"].as_array().into_iter().flatten() {
                     let Some(f) = j["f"].as_str() else { continue };
+                    // The writer a history names is held to the roster as a live message's is: the one answering
+                    // could otherwise slip in words from someone banned, or a post where only leaders post.
                     if let Some(msg) = Message::from_json(j, f) {
-                        if self.state.lock().unwrap().add(msg.clone()) {
+                        let may = roster.can(f, Perm::to_write(msg.thread.is_some()));
+                        if may && self.state.lock().unwrap().add(msg.clone()) {
                             let _ = self.events.send(ChatEvent::Message(msg));
                         }
                     }

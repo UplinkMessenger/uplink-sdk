@@ -802,7 +802,8 @@ func (c *SpaceChat) heard(from string, payload []byte) {
 			if !ok {
 				continue
 			}
-			if msg, ok := MessageFromJSON(j, f); ok {
+			// The writer a history names is held to the roster as a live message's is.
+			if msg, ok := MessageFromJSON(j, f); ok && roster.Can(f, PermToWrite(msg.Thread != "")) {
 				out = append(out, c.take(&msg)...)
 			}
 		}

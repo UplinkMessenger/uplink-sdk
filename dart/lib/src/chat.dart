@@ -518,8 +518,9 @@ class SpaceChat {
         final list = m['m'];
         for (final j in list is List ? list : const []) {
           if (j is! Map<String, Object?> || j['f'] is! String) continue;
+          // The writer a history names is held to the roster as a live message's is.
           final msg = Message.fromJson(j, j['f'] as String);
-          if (msg != null && _add(msg)) _emit(MessageEvent(msg));
+          if (msg != null && roster.can(j['f'] as String, Perm.toWrite(inThread: msg.thread != null)) && _add(msg)) _emit(MessageEvent(msg));
         }
       case 'edit':
         final id = m['id'], x = m['x'], ed = m['ed'];

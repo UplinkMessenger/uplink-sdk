@@ -457,8 +457,9 @@ export class SpaceChat {
       case 'hist':
         for (const j of Array.isArray(m.m) ? m.m : []) {
           if (!j || typeof j !== 'object' || typeof j.f !== 'string') continue;
+          // The writer a history names is held to the roster as a live message's is.
           const msg = messageOf(j, j.f);
-          if (msg && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+          if (msg && roster.can(j.f, permToWrite(msg.thread != null)) && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
         }
         break;
       case 'edit': {
