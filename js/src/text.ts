@@ -29,8 +29,9 @@ export function depth(v: unknown): number {
 
 // Every White_Space character is one UTF-16 unit, so a string is looked at unit by unit.
 const SPACE = /^\p{White_Space}$/u;
+// Escapes alone: the characters themselves would be read as others on a page that doesn't say it is UTF-8.
 const FORMAT =
-  /^[­؀-؅؜۝܏࢐-࢑࣢᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻\u{110BD}\u{110CD}\u{13430}-\u{1343F}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]$/u;
+  /^[\u{AD}\u{600}-\u{605}\u{61C}\u{6DD}\u{70F}\u{890}-\u{891}\u{8E2}\u{180E}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{206F}\u{FEFF}\u{FFF9}-\u{FFFB}\u{110BD}\u{110CD}\u{13430}-\u{1343F}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]$/u;
 
 /**
  * `s` with Unicode white space taken off both ends. Not `String.trim`, which takes U+FEFF for white space and U+0085
