@@ -38,6 +38,10 @@ const histLot = 48_000
 // packets, where it stays under this many bytes.
 const bothMost = 24_000
 
+// The most bytes in one entry of a history: with more it fits no packet, and the hub closes whoever sends it. A signed
+// message full of quotes can grow past it, its packet being written as a string in the entry.
+const entryMost = 64_000
+
 // The most messages waiting for the post their thread hangs from.
 const waitingMost = 1000
 
@@ -197,8 +201,9 @@ func (m *Message) stored() []Obj {
 		j = m.JSON()
 	}
 	j.Set("f", m.From)
+	tooBig := func(j Obj) bool { return len(JSON(j)) > entryMost }
 	if m.Packet == "" {
-		return []Obj{j}
+		return slices.DeleteFunc([]Obj{j}, tooBig)
 	}
 	j = slices.DeleteFunc(j, func(f Field) bool { return f.Key == "t" || f.Key == "sg" || f.Key == "k" })
 	j.Set("p", m.Packet)
@@ -209,7 +214,7 @@ func (m *Message) stored() []Obj {
 	if m.EditPacket != "" {
 		out = append(out, Obj{{"f", m.From}, {"p", m.EditPacket}})
 	}
-	return out
+	return slices.DeleteFunc(out, tooBig)
 }
 
 // Editable says whether the message's words can be edited: words only, never a poll, a sticker, a plugin's note or a

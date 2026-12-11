@@ -33,6 +33,9 @@ pub const MESSAGE_MOST: usize = 48_000;
 /// A history's entry for a signed message carries the message's own fields too, for readers that don't know signed
 /// packets, where it stays under this many bytes.
 const BOTH_MOST: usize = 24_000;
+/// The most bytes in one entry of a history: with more it fits no packet, and the hub closes whoever sends it. A signed
+/// message full of quotes can grow past it, its packet being written as a string in the entry.
+const ENTRY_MOST: usize = 64_000;
 /// The most messages waiting for the post their thread hangs from.
 const WAITING_MOST: usize = 1000;
 /// The most people held as here.
@@ -197,8 +200,9 @@ impl Message {
             j["ed"] = at.into();
         }
         j["f"] = self.from.clone().into();
+        let fits = |j: &Value| j.to_string().len() <= ENTRY_MOST;
         let Some(p) = &self.packet else {
-            return vec![j];
+            return if fits(&j) { vec![j] } else { vec![] };
         };
         if let Some(o) = j.as_object_mut() {
             for k in ["k", "t", "sg"] {
@@ -213,6 +217,7 @@ impl Message {
         if let Some(e) = &self.edit_packet {
             out.push(json!({"f": self.from, "p": e}));
         }
+        out.retain(fits);
         out
     }
 }
@@ -315,10 +320,12 @@ impl State {
                     }
                 }
                 None => {
-                    let lot = self.waiting.entry(post.clone()).or_default();
-                    if self.waiting_count < WAITING_MOST && lot.iter().all(|w| w.id != m.id) {
-                        self.waiting_count += 1;
-                        lot.push(m);
+                    if self.waiting_count < WAITING_MOST {
+                        let lot = self.waiting.entry(post.clone()).or_default();
+                        if lot.iter().all(|w| w.id != m.id) {
+                            self.waiting_count += 1;
+                            lot.push(m);
+                        }
                     }
                     vec![]
                 }
@@ -1133,6 +1140,21 @@ mod tests {
             (2, &json!("P"), &json!("E"))
         );
         assert_eq!((&j[0]["x"], &j[0]["sg"]), (&json!("second"), &Value::Null));
+    }
+
+    #[test]
+    fn what_is_too_big_to_hand_on_is_left_out_of_a_history() {
+        let keys = crypto::Keys::generate();
+        let room = "ab".repeat(16);
+        let fields = json!({"id": "a1", "x": "\"".repeat(20_000), "at": 1, "n": "N"});
+        let packet = sign_packet(&keys, &room, "msg", fields.as_object().unwrap().clone());
+        assert!(packet.len() < MESSAGE_MOST, "it was said all the same");
+        let mut m = Message::from_json(&fields, "w").unwrap();
+        m.signed = true;
+        m.packet = Some(packet);
+        assert!(m.stored().is_empty());
+        m.packet = Some("P".into());
+        assert_eq!(m.stored().len(), 1);
     }
 
     #[test]

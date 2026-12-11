@@ -74,6 +74,7 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
   hex>",`, the rest after a `{` is `S`, `S` is an object with no `t` or `sg` and a `k` that is a key, and the signature
   checks out. Its writer is the id of `k`, whatever the hub said; its fields are read from `S`. Anything else with an
   `sg` is dropped.
+- A library signs these four kinds; a packet of another kind with an `sg` is held to the same check.
 - **Unsigned** packets (no `sg`) are read as before, their writer the one the hub says sent them.
 - A signed packet whose writer is banned is dropped, whoever sent it on.
 - A signed message is edited only by a signed edit from its writer, deleted only by a signed deletion.
@@ -90,12 +91,16 @@ know `p`. A reader:
 - takes an entry without `p` (unsigned) only from an answerer who may manage the space (its owner or an admin): from
   anyone else the writer it names is only that answerer's word.
 
+An entry over 64,000 bytes is left out (a packet grows when it is written as a string in `p`, and the hub closes whoever
+sends more than it takes).
+
 `sync?` carries the asker's roster epoch in `e` beside its version in `v`; a roster is sent back where the answerer's
 `(e, v)` is greater. A device answers one asker at most 3 times in 30 seconds.
 
 What this doesn't do: nobody remembers a deletion, so a deleted signed message said again by somebody who kept it is
 taken again; and catching up asks for messages newer than the last one held, so an edit to an older message is missed
-where the relay no longer keeps it.
+where the relay no longer keeps it. Comments waiting for a post (below) wait as long as the chat is open, so somebody who
+fills the 1,000 places keeps later early comments out until then.
 
 ## Threads
 

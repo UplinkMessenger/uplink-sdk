@@ -579,3 +579,21 @@ func TestARosterIsReadStrictly(t *testing.T) {
 		}
 	}
 }
+
+// A signed message grows when its packet is written in a history: one too big for a packet of the hub's, which closes
+// whoever sends it, is left out.
+func TestWhatIsTooBigToHandOnIsLeftOut(t *testing.T) {
+	keys, _ := GenerateKeys()
+	packet := SignPacket(keys, strings.Repeat("ab", 16), "msg", Obj{{"id", "m1"}, {"x", strings.Repeat(`"`, 20_000)}, {"at", 1}})
+	if len(packet) > MessageMost {
+		t.Fatal("it was said all the same")
+	}
+	m := &Message{ID: "m1", From: keys.ID(), Text: "x", At: 1, Signed: true, Packet: packet}
+	if st := m.stored(); len(st) != 0 {
+		t.Errorf("handed on: %d bytes", len(JSON(st[0])))
+	}
+	m.Packet = "P"
+	if st := m.stored(); len(st) != 1 {
+		t.Errorf("%d entries of a small one", len(st))
+	}
+}
