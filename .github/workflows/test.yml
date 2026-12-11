@@ -1,0 +1,117 @@
+# Every library against the shared vectors, and against each other on a relay of the run's own. Nothing here has a
+# secret or may write to the repository; each action is pinned to a commit.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --workspace --locked
+      - name: The vectors are what the Rust core writes
+        run: cargo run -q --locked -p uplink-core --example vectors | diff - vectors/core.json
+      - name: No crate with a known vulnerability
+        run: cargo install cargo-audit --locked && cargo audit
+
+  js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts && npm test && npx tsc -p . --noEmit && npm audit
+        working-directory: js
+      - name: The web chat and the dashboard
+        run: npm ci && npm run check && npm test && npm run build && npm audit
+        working-directory: web
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+        working-directory: go
+      - name: No known vulnerability the library reaches
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        working-directory: go
+
+  dart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - run: dart pub get && dart analyze && dart test
+        working-directory: dart
+
+  # The live tests: the four libraries and the web chat on a relay started here, from the relay's public source.
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UPLINK_TEST_HUB: ws://127.0.0.1:18787/hub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: UplinkMessenger/uplink-relay
+          path: relay
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: A relay of our own, offering the sign-in that names the hub
+        working-directory: relay
+        env:
+          GHOST_HUB_NAMES: 127.0.0.1:18787
+          GHOST_FED: "off"
+          GHOST_USAGE: "off"
+          GHOST_CHAIN: "off"
+        run: |
+          dart pub get
+          dart run bin/relay.dart --host 127.0.0.1 --port 18787 --data "$RUNNER_TEMP/relay-data" > "$RUNNER_TEMP/relay.log" 2>&1 &
+          for i in $(seq 60); do grep -q listening "$RUNNER_TEMP/relay.log" && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/relay.log"; exit 1
+      - run: cargo build --locked -p uplink-core --example chat && cargo test --workspace --locked
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: js
+      - run: go test ./...
+        working-directory: go
+      - run: dart pub get && dart test
+        working-directory: dart
+      - run: npm ci && npm run test:browser
+        working-directory: web
