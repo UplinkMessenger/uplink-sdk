@@ -141,11 +141,34 @@ class HubException implements Exception {
   String toString() => 'HubException: $message';
 }
 
-/// The host a v2 sign-in names: lower case, with its port only where it is not 80 or 443.
+/// The fewest bytes a hub's number may have: with fewer, a signature over it could be used twice.
+const _nonceLeast = 16;
+
+/// The host a v2 sign-in names: lower case, with its port where it is not the scheme's own (`ws` 80, `wss` 443). Throws
+/// [HubException] where it is longer than 255 bytes.
 String hostOf(String url) {
   final u = Uri.parse(url);
-  final host = u.host.toLowerCase();
-  return u.hasPort && u.port != 443 && u.port != 80 ? '$host:${u.port}' : host;
+  final own = switch (u.scheme) { 'wss' || 'https' => 443, 'ws' || 'http' => 80, _ => null };
+  var host = u.host.toLowerCase();
+  if (host.contains(':')) host = '[$host]';
+  if (u.hasPort && u.port != own) host = '$host:${u.port}';
+  if (utf8.encode(host).length > 255) throw const HubException("a hub's host is 255 bytes at most");
+  return host;
+}
+
+/// Whether [host] (as [Uri.host] gives it) is this machine: where `ws://` is taken without asking.
+bool _isLocal(String host) {
+  final h = host.toLowerCase().replaceFirst(RegExp(r'\.+$'), '');
+  if (h == 'localhost' || h.endsWith('.localhost')) return true;
+  try {
+    if (host.contains(':')) {
+      final b = Uri.parseIPv6Address(host);
+      return b.last == 1 && b.take(15).every((x) => x == 0);
+    }
+    return Uri.parseIPv4Address(host).first == 127;
+  } on FormatException {
+    return false;
+  }
 }
 
 /// What an install signs to sign in: `ghost-hub v1 ` and the hub's number, or with a host (v2) the host bound in.
@@ -219,13 +242,28 @@ class Hub {
 
   /// Opens [url] (`wss://satellite.im/hub`, or `ws://127.0.0.1:8787/hub` for a relay of your own) and signs in as
   /// [keys], as the device [device] (64 characters at most; one name may be signed in from 8 devices at once).
+  ///
+  /// [allowV1] signs in to a hub that offers only the v1 sign-in, which names no hub: a hub answering it could sign in
+  /// with the answer, as this install, at any other v1 hub. [allowInsecure] takes `ws://` (no TLS) for a host that isn't
+  /// this machine. Both are refused unless asked for.
   static Future<Hub> connect(
     String url,
     Keys keys,
     String device, {
     Duration timeout = const Duration(seconds: 10),
+    bool allowV1 = false,
+    bool allowInsecure = false,
   }) async {
-    final ws = WebSocketChannel.connect(Uri.parse(url));
+    final address = Uri.parse(url);
+    // Only these two: some platforms would take http:// for ws://.
+    if (address.scheme != 'wss' && address.scheme != 'ws') {
+      throw const HubException("a hub's address is wss://, or ws:// on this machine");
+    }
+    if (address.scheme == 'ws' && !allowInsecure && !_isLocal(address.host)) {
+      throw const HubException('ws:// (no TLS) is taken only for this machine: use wss://, or allowInsecure');
+    }
+    final host = hostOf(url);
+    final ws = WebSocketChannel.connect(address);
     // Until signed in, text frames are read in turn; anything else waits.
     final texts = <Map<String, Object?>>[];
     final early = <Object?>[];
@@ -272,9 +310,18 @@ class Hub {
       final hello = await nextText();
       final nonceHex = hello['hello'];
       if (nonceHex is! String) throw const HubException('no hello');
-      final nonce = _hexOrThrow(nonceHex, 'hello');
+      final Uint8List nonce;
+      try {
+        nonce = fromHex(nonceHex);
+      } on FormatException {
+        throw const HubException('no hello');
+      }
+      if (nonce.length < _nonceLeast) throw const HubException("the hub's number is too short to sign");
       final v2 = hello['v2'] == true;
-      final host = hostOf(url);
+      if (!v2 && !allowV1) {
+        throw const HubException('the relay refused: this hub offers only the v1 sign-in, which another hub could answer '
+            'as this install (allowV1 takes it)');
+      }
       final sig = keys.sign(signInMessage(nonce, v2 ? host : null));
       ws.sink.add(
         jsonEncode({

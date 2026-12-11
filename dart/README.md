@@ -47,6 +47,10 @@ await chat.send('anyone there?');
 final reply = await heard; // the first message after next(), or a HubException after ten seconds
 ```
 
+A space's messages, edits, deletions and kicks are signed by their writers (`Message.signed`), and its rosters name
+their space: what a library believes is in [`../PROTOCOL.md`](../PROTOCOL.md). `Hub.connect` takes `ws://` only for this
+machine and refuses a hub with only the old sign-in, unless told `allowInsecure: true` or `allowV1: true`.
+
 ## What is in it
 
 | | |
@@ -57,6 +61,7 @@ final reply = await heard; // the first message after next(), or a HubException 
 | `Roster`, `Role`, `Perm` | A space's signed roles: who may write (or only comment, under posts), moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
 | `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`send(text, embeds: […])`): title, facts, buttons, a link and the app's own data |
+| `signPacket`, `openSigned`, `readJson` | A signed packet written and read by hand, and JSON read strictly: `1.0` is no integer, in a browser too |
 
 Events are Dart 3 sealed classes (`HubEvent`, `ChatEvent`), so a `switch` over them is checked for every case.
 

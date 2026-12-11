@@ -8,6 +8,15 @@ import 'dart:typed_data';
 
 import 'crypto.dart';
 import 'space.dart';
+import 'text.dart';
+
+/// Something this install's roles don't allow.
+class NotAllowed implements Exception {
+  const NotAllowed(this.message);
+  final String message;
+  @override
+  String toString() => 'not allowed: $message';
+}
 
 /// What a role lets someone do. The order is the app's, and is the order a role's list is written in.
 enum Perm {
@@ -125,8 +134,8 @@ class Role {
 
   static Role? fromJson(Object? j) {
     if (j is! Map<String, Object?>) return null;
-    final id = j['id'], n = j['n'], r = j['r'], p = j['p'];
-    if (id is! String || n is! String || r is! int || p is! List) return null;
+    final id = j['id'], n = j['n'], r = intIn(j['r'], -2147483648, 2147483647), p = j['p'];
+    if (id is! String || n is! String || r == null || p is! List) return null;
     final names = [for (final x in p) x is String ? x : jsonEncode(x)];
     final c = j['c'];
     return Role(
@@ -160,6 +169,9 @@ class Roster {
     this.by,
     this.byKey,
     this.sig,
+    this.room,
+    this.epoch = 0,
+    this.epochSig,
   })  : roles = roles ?? [],
         assigned = assigned ?? {},
         adminGrants = adminGrants ?? {},
@@ -169,7 +181,7 @@ class Roster {
   /// The owner's public key (33 bytes as hex); empty for a space with no owner.
   String owner;
 
-  /// Only a higher version replaces one held.
+  /// Only a higher version replaces one held, in one epoch ([newerThan]).
   int version;
   List<Role> roles;
 
@@ -187,8 +199,21 @@ class Roster {
   String? byKey;
   String? sig;
 
+  /// The space's chat room, in a roster of form 2 (`PROTOCOL.md`): what binds it, and its grants, to one space. Null in
+  /// form 1, the app's, which any space of the same owner would believe.
+  String? room;
+
+  /// Form 2's epoch: only the owner starts one, and a roster of a later epoch replaces any of an earlier one.
+  int epoch;
+
+  /// The owner's signature over the epoch (128 hex), where the epoch is above 0.
+  String? epochSig;
+
   /// A new space's roster: the default roles, nobody assigned.
   factory Roster.first(String owner, SpaceKind kind) => Roster(owner: owner, roles: Role.defaultsFor(kind));
+
+  /// A new space's roster in form 2, bound to its chat [room]: what every library writes from now on.
+  factory Roster.firstIn(String owner, SpaceKind kind, String room) => Roster.first(owner, kind)..room = room;
 
   String get _ownerId {
     try {
@@ -211,17 +236,33 @@ class Roster {
     return null;
   }
 
-  /// The message an owner signs to name [id] an admin.
+  /// The message an owner signs to name [id] an admin, in form 1 (good in every space of the owner's).
   static Uint8List grantMessage(String owner, String id) => utf8Bytes('ghost-hangout admin|$owner|$id');
 
-  bool _granted(String id) {
-    final g = adminGrants[id];
-    if (g == null || !hasOwner) return false;
+  /// The message an owner signs to name [id] an admin of the space whose chat room is [room] (form 2).
+  static Uint8List grantMessageIn(String owner, String room, String id) =>
+      utf8Bytes('ghost-hangout admin v2|$owner|$room|$id');
+
+  /// The message an owner signs to start [epoch] of the roster of the space whose chat room is [room].
+  static Uint8List epochMessage(String owner, String room, int epoch) =>
+      utf8Bytes('ghost-hangout epoch v2|$owner|$room|$epoch');
+
+  Uint8List _grantBytes(String id) => switch (room) {
+        final String room => grantMessageIn(owner, room, id),
+        null => grantMessage(owner, id),
+      };
+
+  bool _byOwner(String sig, Uint8List message) {
     try {
-      return verify(fromHex(owner), grantMessage(owner, id), fromHex(g));
+      return verify(fromHex(owner), message, fromHex(sig));
     } on FormatException {
       return false;
     }
+  }
+
+  bool _granted(String id) {
+    final g = adminGrants[id];
+    return g != null && hasOwner && _byOwner(g, _grantBytes(id));
   }
 
   /// The role [id] holds.
@@ -262,44 +303,122 @@ class Roster {
         'b': banned.toList()..sort(),
         'm': muted.toList()..sort(),
         'n': newcomer,
+        if (room != null) ...{
+          'rm': room,
+          'sv': 2,
+          'e': epoch,
+          if (epoch > 0) 'es': epochSig,
+        },
         'by': by,
         'k': byKey,
       };
 
-  /// What is signed: `ghost-hangout roster|` and the roster as JSON, its signer in it.
-  Uint8List signedBytes() => utf8Bytes('ghost-hangout roster|${jsonEncode(_body())}');
+  /// What is signed: `ghost-hangout roster|` (form 1) or `ghost-hangout roster v2|` (form 2) and the roster as JSON, its
+  /// signer in it.
+  Uint8List signedBytes() =>
+      utf8Bytes('${room == null ? 'ghost-hangout roster|' : 'ghost-hangout roster v2|'}${jsonEncode(_body())}');
 
   /// As said in a space's chat.
   Map<String, Object?> toJson() => {..._body(), 's': sig};
 
+  /// A roster from its JSON, read strictly (`PROTOCOL.md`): every id 32 lowercase hex digits, every number an integer in
+  /// its range, every role whole. Null for anything else. Its text is read with `readJson`, which tells `1` from `1.0`
+  /// in a browser too.
   static Roster? fromJson(Object? j) {
     if (j is! Map<String, Object?>) return null;
-    final o = j['o'], v = j['v'];
-    if (o is! String || v is! int) return null;
-    String str(Object? x) => x is String ? x : jsonEncode(x);
-    Map<String, String> strs(Object? x) =>
-        x is Map<String, Object?> ? {for (final e in x.entries) e.key: str(e.value)} : {};
-    Set<String> set(Object? x) => x is List ? {for (final e in x) str(e)} : {};
-    String? opt(Object? x) => x is String ? x : null;
-    final roles = j['roles'];
+    final o = j['o'], v = intIn(j['v'], 0, versionMost);
+    if (o is! String || !(o.isEmpty || isHex(o, 66)) || v == null) return null;
+
+    final roles = <Role>[];
+    if (j.containsKey('roles')) {
+      final l = j['roles'];
+      if (l is! List) return null;
+      for (final x in l) {
+        final r = Role.fromJson(x);
+        if (r == null) return null;
+        roles.add(r);
+      }
+    }
+    Map<String, String>? strs(String key) {
+      if (!j.containsKey(key)) return {};
+      final m = j[key];
+      if (m is! Map<String, Object?>) return null;
+      final out = <String, String>{};
+      for (final e in m.entries) {
+        final v = e.value;
+        if (!isId(e.key) || v is! String) return null;
+        out[e.key] = v;
+      }
+      return out;
+    }
+
+    Set<String>? set(String key) {
+      if (!j.containsKey(key)) return {};
+      final l = j[key];
+      if (l is! List) return null;
+      final out = <String>{};
+      for (final x in l) {
+        if (x is! String || !isId(x)) return null;
+        out.add(x);
+      }
+      return out;
+    }
+
+    final assigned = strs('a'), adminGrants = strs('g'), banned = set('b'), muted = set('m');
+    if (assigned == null || adminGrants == null || banned == null || muted == null) return null;
+    final newcomer = j.containsKey('n') ? j['n'] : Role.member;
+    if (newcomer is! String) return null;
+    final by = j['by'], byKey = j['k'], sig = j['s'];
+    if (by is! String? || byKey is! String? || sig is! String?) return null;
+
+    // Form 2 says so with `sv`; form 1 has none of its fields.
+    String? room, epochSig;
+    var epoch = 0;
+    if (j.containsKey('sv')) {
+      final rm = j['rm'], e = intIn(j['e'], 0, versionMost), es = j['es'];
+      if (intIn(j['sv'], 2, 2) == null || rm is! String || !isHex(rm, 32) || e == null) return null;
+      if (e > 0 ? es is! String || !isHex(es, 128) : j.containsKey('es')) return null;
+      room = rm;
+      epoch = e;
+      epochSig = es as String?;
+    } else if (const ['rm', 'e', 'es'].any(j.containsKey)) {
+      return null;
+    }
     return Roster(
       owner: o,
       version: v,
-      roles: roles is List ? roles.map(Role.fromJson).whereType<Role>().toList() : [],
-      assigned: strs(j['a']),
-      adminGrants: strs(j['g']),
-      banned: set(j['b']),
-      muted: set(j['m']),
-      newcomer: opt(j['n']) ?? Role.member,
-      by: opt(j['by']),
-      byKey: opt(j['k']),
-      sig: opt(j['s']),
+      roles: roles,
+      assigned: assigned,
+      adminGrants: adminGrants,
+      banned: banned,
+      muted: muted,
+      newcomer: newcomer,
+      by: by,
+      byKey: byKey,
+      sig: sig,
+      room: room,
+      epoch: epoch,
+      epochSig: epochSig,
     );
   }
 
-  /// Whether this roster is to be believed for a space owned by [spaceOwner].
-  bool trustedFor(String spaceOwner) {
+  /// Whether this roster, in form 1, is to be believed for a space owned by [spaceOwner]. A roster of form 2 is believed
+  /// only in its space: [trustedIn].
+  bool trustedFor(String spaceOwner) => room == null && _believed(spaceOwner);
+
+  /// Whether this roster is to be believed in the space owned by [spaceOwner] whose chat room is [chatRoom]: form 1 as
+  /// [trustedFor], form 2 only where it names this room and its epoch is the owner's.
+  bool trustedIn(String spaceOwner, String chatRoom) {
+    if (room == null) return _believed(spaceOwner);
+    if (room != chatRoom) return false;
+    final es = epochSig;
+    final epochOk = es == null ? epoch == 0 : epoch > 0 && _byOwner(es, epochMessage(owner, chatRoom, epoch));
+    return epochOk && _believed(spaceOwner);
+  }
+
+  bool _believed(String spaceOwner) {
     if (spaceOwner.isEmpty || owner != spaceOwner) return false;
+    if (version < 0 || version > versionMost || epoch < 0 || epoch > versionMost) return false;
     final by = this.by, byKey = this.byKey, sig = this.sig;
     if (by == null || byKey == null || sig == null) return false;
     Uint8List k, s;
@@ -318,6 +437,13 @@ class Roster {
     return roleById(Role.admin) != null && roleById(newcomer) != null && newcomer != Role.admin;
   }
 
+  /// Whether this roster replaces [held]: its epoch and then its version are greater, and it is not form 1 where a signed
+  /// roster of form 2 is held. Both are taken to be believed already.
+  bool newerThan(Roster held) {
+    if (held.room != null && held.sig != null && room == null) return false;
+    return epoch != held.epoch ? epoch > held.epoch : version > held.version;
+  }
+
   Roster clone() => Roster(
         owner: owner,
         version: version,
@@ -330,28 +456,52 @@ class Roster {
         by: by,
         byKey: byKey,
         sig: sig,
+        room: room,
+        epoch: epoch,
+        epochSig: epochSig,
       );
 
-  /// The next version, unsigned: change what you like, then [signedBy].
+  /// The next version, unsigned: change what you like, then [signedBy]. Stays at [versionMost] there: [nextBy] says
+  /// whether going on is allowed.
   Roster next() => clone()
-    ..version = version + 1
+    ..version = version >= versionMost ? versionMost : version + 1
     ..by = null
     ..byKey = null
     ..sig = null;
 
-  /// This roster signed by [keys].
+  /// The next roster as [signer] (an id) may make it. In form 2 the owner always starts a new epoch, so the owner's
+  /// roster replaces whatever an admin signed before it, at any version; an admin can't go past the ceiling. Throws
+  /// [NotAllowed] where there is no going on.
+  Roster nextBy(String signer) {
+    if (room != null && isOwner(signer)) {
+      if (epoch >= versionMost) throw const NotAllowed("the roster's epoch is at its ceiling");
+      return next()
+        ..epoch = epoch + 1
+        ..epochSig = null
+        ..version = version >= versionMost ? 1 : version + 1;
+    }
+    if (version >= versionMost) {
+      throw const NotAllowed("the roster's version is at its ceiling: only the owner can go on");
+    }
+    return next();
+  }
+
+  /// This roster signed by [keys]; in form 2, signed by the owner, its epoch signed too.
   Roster signedBy(Keys keys) {
     final r = clone()
       ..by = keys.id
       ..byKey = keys.publicHex
       ..sig = null;
+    if (room case final String room when keys.publicHex == owner) {
+      r.epochSig = epoch > 0 ? toHex(keys.sign(epochMessage(owner, room, epoch))) : null;
+    }
     r.sig = toHex(keys.sign(r.signedBytes()));
     return r;
   }
 
   /// Names [id] an admin: only the owner can.
   void grantAdmin(Keys ownerKeys, String id) {
-    adminGrants[id] = toHex(ownerKeys.sign(grantMessage(owner, id)));
+    adminGrants[id] = toHex(ownerKeys.sign(_grantBytes(id)));
     assigned[id] = Role.admin;
   }
 }

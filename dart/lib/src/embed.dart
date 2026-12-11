@@ -6,8 +6,9 @@
 ///
 /// - `k`, its kind: the app's own word for what it is, `[a-z0-9][a-z0-9_.-]{0,31}`; anything else reads as `card`.
 /// - `ti` title (120 characters at most), `ds` words (1000), `ft` a footer (120): trimmed, cut where longer.
-/// - `u`, the link the card opens, and an action's `u`: `https://` only, 1024 characters at most, no spaces or control
-///   characters; anything else is left off. Nothing in a card can start another program on the reader's device.
+/// - `u`, the link the card opens, and an action's `u`: `https://` only, 1024 characters at most, no white space, control
+///   or format characters, and no `@` in its host; anything else is left off. Nothing in a card can start another
+///   program on the reader's device.
 /// - `c`, an accent colour, `#rrggbb` (written in small letters).
 /// - `fl`, facts: the first 8 with words in `v` (200), each with a name `n` (40).
 /// - `ac`, buttons: the first 3 with a label `l` (40) and a link `u` or an id `id` (`[A-Za-z0-9_.:-]{1,64}`) for the
@@ -20,6 +21,9 @@
 library;
 
 import 'dart:convert';
+
+import 'json.dart';
+import 'text.dart';
 
 /// A fact on a card: "Entry", "64,200".
 class EmbedField {
@@ -75,30 +79,35 @@ class Embed {
   static final _kind = RegExp(r'^[a-z0-9][a-z0-9_.-]{0,31}$');
   static final _actionId = RegExp(r'^[A-Za-z0-9_.:-]{1,64}$');
   static final _color = RegExp(r'^#[0-9a-fA-F]{6}$');
-  static final _badInLink = RegExp(r'[\s\x00-\x1f\x7f-\x9f]');
-
-  static String _cut(String s, int most) {
-    final runes = s.trim().runes;
-    return runes.length <= most ? s.trim() : String.fromCharCodes(runes.take(most));
-  }
+  static final _hostEnd = RegExp('[/?#]');
 
   static String _text(Object? j, String key, int most) {
     final v = j is Map ? j[key] : null;
-    return v is String ? _cut(v, most) : '';
+    return v is String ? cutText(v, most) : '';
   }
 
-  /// [s] where it may be a card's link: `https://` and something after, short enough, no spaces or control characters.
+  /// [s] where it may be a card's link: `https://` and something after, short enough, no white space, control or format
+  /// characters, a host with no `@` in it (`https://bank.example@evil.example/` opens evil.example), and no `\`. The
+  /// host is there: a browser skips more slashes, so `https:///bank.example@evil.example/` opens evil.example too.
   static String? linkOf(Object? s) {
     if (s is! String) return null;
-    final t = s.trim();
-    final ok = t.length > 8 && t.substring(0, 8).toLowerCase() == 'https://' && t.runes.length <= linkMost && !_badInLink.hasMatch(t);
+    final t = trimText(s);
+    final host = t.length > 8 ? t.substring(8).split(_hostEnd).first : '';
+    final ok = host.isNotEmpty &&
+        !host.contains('@') &&
+        !t.contains(r'\') &&
+        t.substring(0, 8).toLowerCase() == 'https://' &&
+        t.runes.length <= linkMost &&
+        !t.runes.any((c) => isWhiteSpace(c) || isControl(c) || isFormat(c));
     return ok ? t : null;
   }
 
   static String? _colorOf(Object? s) => s is String && _color.hasMatch(s) ? s.toLowerCase() : null;
 
   static Map<String, Object?>? _dataOf(Object? v) =>
-      v is Map<String, Object?> && utf8.encode(jsonEncode(v)).length <= dataMost ? v : null;
+      v is Map<String, Object?> && utf8.encode(jsonEncode(v)).length <= dataMost
+          ? plainJson(v) as Map<String, Object?>
+          : null;
 
   /// A card from what came, as much of it as a card may hold; null where it is not one.
   static Embed? fromJson(Object? j) {
@@ -163,16 +172,16 @@ class Embed {
     if (link != null && linkOf(link) == null) throw ArgumentError("an embed's link is https:// only, 1024 characters at most: $link");
     if (color != null && _colorOf(color) == null) throw ArgumentError("an embed's colour is #rrggbb, not $color");
     if (fields.length > fieldsMost) throw ArgumentError('an embed has $fieldsMost fields at most');
-    if (fields.any((f) => f.value.trim().isEmpty)) throw ArgumentError("an embed's field needs a value");
+    if (fields.any((f) => trimText(f.value).isEmpty)) throw ArgumentError("an embed's field needs a value");
     if (actions.length > actionsMost) throw ArgumentError('an embed has $actionsMost actions at most');
     for (final a in actions) {
-      if (a.label.trim().isEmpty) throw ArgumentError("an embed's action needs a label");
+      if (trimText(a.label).isEmpty) throw ArgumentError("an embed's action needs a label");
       if (a.link == null && a.id == null) throw ArgumentError("an embed's action needs a link or an id");
       if (a.link != null && linkOf(a.link) == null) throw ArgumentError("an embed action's link is https:// only, 1024 characters at most");
       if (a.id != null && !_actionId.hasMatch(a.id!)) throw ArgumentError("an embed action's id is [A-Za-z0-9_.:-], 64 at most");
     }
     if (data != null && _dataOf(data) == null) throw ArgumentError("an embed's data is a JSON object of $dataMost bytes at most");
-    if (title.trim().isEmpty && description.trim().isEmpty && fields.isEmpty && link == null) {
+    if (trimText(title).isEmpty && trimText(description).isEmpty && fields.isEmpty && link == null) {
       throw ArgumentError('an embed needs a title, a description, a field or a link');
     }
   }

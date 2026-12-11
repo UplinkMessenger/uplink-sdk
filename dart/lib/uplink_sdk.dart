@@ -3,7 +3,8 @@
 /// The Uplink protocol in Dart, for Flutter and for servers, held byte for byte to the app and to the Rust core by the
 /// same test vectors: an install's keys and name, signing in to a relay's hub, rooms, a space's room, token and key
 /// made from its seed, and the space's chat with its roles, all sealed end to end. The relay carries bytes it cannot
-/// read.
+/// read. What a space's chat believes is in the repository's `PROTOCOL.md`: messages, edits and deletions are signed by
+/// their writers, rosters by the space's owner or an admin, each bound to its space.
 ///
 /// ```dart
 /// final keys = Keys.generate();
@@ -21,5 +22,7 @@ export 'src/chat.dart';
 export 'src/crypto.dart';
 export 'src/embed.dart';
 export 'src/hub.dart';
+export 'src/json.dart';
 export 'src/roster.dart';
 export 'src/space.dart';
+export 'src/text.dart';

@@ -1,4 +1,7 @@
 // Every library reproduces ../vectors/core.json, written by the Rust core and checked against the app's own code.
+@TestOn('vm')
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -137,6 +140,64 @@ void main() {
       Embed('trade', title: 'x', data: {'a': 'x' * 2048}),
     ]) {
       expect(bad.check, throwsArgumentError);
+    }
+  });
+
+  test('signed packets: the same bytes, and read only as they were signed', () {
+    final s = v['signed_packets'] as Map<String, Object?>;
+    final room = s['room'] as String;
+    for (final c in (s['packets'] as List).cast<Map<String, Object?>>()) {
+      final kind = c['kind'] as String, fields = c['fields'] as Map<String, Object?>;
+      expect(signPacket(keys[0], room, kind, fields), c['packet'], reason: kind);
+      final read = openSigned(c['packet'] as String, kind, room)!;
+      expect(read.writer, c['writer'], reason: kind);
+      expect(read.fields, {...fields, 'k': keys[0].publicHex}, reason: kind);
+    }
+    for (final (i, c) in (s['reads'] as List).cast<Map<String, Object?>>().indexed) {
+      final read = openSigned(c['packet'] as String, c['kind'] as String, c['room'] as String);
+      expect(read != null, c['reads'], reason: 'signed packet $i');
+    }
+  });
+
+  test('rosters of form 2: the same bytes, believed in their own space alone', () {
+    final s = v['rosters_v2'] as Map<String, Object?>;
+    final owner = s['owner'] as String, room = s['room'] as String;
+    final read = <Roster>[];
+    for (final (i, c) in (s['rosters'] as List).cast<Map<String, Object?>>().indexed) {
+      final r = Roster.fromJson(c['json'])!;
+      expect(utf8.decode(r.signedBytes()), c['signed']);
+      expect((r.epoch, r.version), (c['epoch'], c['version']));
+      expect(jsonEncode(r.toJson()), jsonEncode(c['json']));
+      expect(r.trustedIn(owner, room), isTrue);
+      expect(r.trustedIn(owner, 'cd' * 16), isFalse);
+      expect(r.trustedFor(owner), isFalse);
+      expect((r.clone()..sig = null).signedBy(keys[i]).toJson(), c['json'], reason: 'RFC 6979: the same signatures');
+      read.add(r);
+    }
+    expect(read[1].newerThan(read[0]), isTrue);
+    expect(read[0].newerThan(read[1]), isFalse);
+  });
+
+  test('JSON text read as every library reads it: rosters, messages and links', () {
+    final s = v['reads'] as Map<String, Object?>;
+    final two = v['rosters_v2'] as Map<String, Object?>;
+    List<Map<String, Object?>> cases(String set) => (s[set] as List).cast<Map<String, Object?>>();
+    for (final (i, c) in cases('rosters').indexed) {
+      final r = Roster.fromJson(readJson(c['text'] as String));
+      final believed = r != null && r.trustedIn(two['owner'] as String, two['room'] as String);
+      expect(believed, c['reads'], reason: 'roster $i');
+    }
+    for (final c in cases('messages')) {
+      final m = Message.fromJson(readJson(c['text'] as String) as Map<String, Object?>, keys[0].id);
+      expect(m != null, c['reads'], reason: '${c['text']}');
+      expect(m?.text, c['words'], reason: '${c['text']}');
+      expect(m?.thread, c['thread'], reason: '${c['text']}');
+    }
+    for (final t in s['not_json'] as List) {
+      expect(() => readJson(t as String), throwsFormatException, reason: '$t');
+    }
+    for (final c in cases('links')) {
+      expect(Embed.linkOf(c['link']) != null, c['ok'], reason: '${c['link']}');
     }
   });
 }

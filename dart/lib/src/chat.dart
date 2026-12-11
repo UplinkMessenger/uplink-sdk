@@ -2,9 +2,14 @@
 /// space's key, where messages, edits, deletions, the roster and moderation are said. Each packet is JSON with its
 /// kind in `t`.
 ///
+/// Who wrote what: a message, an edit, a deletion and a kick are signed by whoever says them (`PROTOCOL.md`, and
+/// [signPacket] here), so neither the relay nor another member can say one in someone's name. What an app that doesn't
+/// sign yet writes is read as before: its writer is the one the hub says sent it.
+///
 /// History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
 /// joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
-/// answers (`hist`), so one copy comes back, not one from each.
+/// answers (`hist`), so one copy comes back, not one from each. A signed message in an answer is read by its own
+/// signature; an unsigned one only from an answerer who may manage the space.
 library;
 
 import 'dart:async';
@@ -14,8 +19,10 @@ import 'dart:typed_data';
 import 'crypto.dart';
 import 'embed.dart';
 import 'hub.dart';
+import 'json.dart';
 import 'roster.dart';
 import 'space.dart';
+import 'text.dart';
 
 /// The most messages kept here and handed to someone catching up.
 const keepMessages = 5000;
@@ -24,11 +31,64 @@ const keepMessages = 5000;
 const messageMost = 48000;
 const _answerMost = 1000;
 
-bool _isCount(Object? v) => v is int && v >= 0;
+/// A history's entry for a signed message carries the message's own fields too, for readers that don't know signed
+/// packets, where it stays under this many bytes.
+const _bothMost = 24000;
 
-String _cut(String s, int most) {
-  final runes = s.runes;
-  return runes.length <= most ? s : String.fromCharCodes(runes.take(most));
+/// The most bytes in one entry of a history: with more it fits no packet, and the hub closes whoever sends it. A signed
+/// message full of quotes can grow past it, its packet being written as a string in the entry.
+const _entryMost = 64000;
+
+/// The most messages waiting for the post their thread hangs from.
+const _waitingMost = 1000;
+
+/// The most people held as here.
+const presentMost = 1000;
+
+/// How often one asker's catching up is answered: this many times in this long (a device coming back after a dropped
+/// connection asks again).
+const _answersMost = 3;
+const _answersIn = Duration(seconds: 30);
+
+int _now() => DateTime.now().millisecondsSinceEpoch;
+
+int _bytesOf(Object? j) => utf8.encode(jsonEncode(j)).length;
+
+/// What a signed packet signs: `ghost-hangout signed v1|<chat room>|<kind>|` and [fields], the packet's fields as a
+/// compact JSON object with the signer's public key in `k` (and no `t` or `sg`).
+Uint8List signedMessage(String room, String kind, String fields) =>
+    utf8Bytes('ghost-hangout signed v1|$room|$kind|$fields');
+
+/// A packet of [kind] (`msg`, `edit`, `del`, `kick`) signed by [keys] for the chat room [room]: the text said in the
+/// room, `{"t":"<kind>","sg":"<signature>",` and then [fields] (with `k` added) without its first brace.
+String signPacket(Keys keys, String room, String kind, Map<String, Object?> fields) {
+  final body = jsonEncode({...fields, 'k': keys.publicHex}
+    ..remove('t')
+    ..remove('sg'));
+  final sig = toHex(keys.sign(signedMessage(room, kind, body)));
+  return '{"t":"$kind","sg":"$sig",${body.substring(1)}';
+}
+
+/// Reads a signed packet's text ([clear]) of [kind] said in [room]: its fields and the name of whoever signed it, or
+/// null where it is not exactly what [signPacket] writes or its signature doesn't check out.
+({Map<String, Object?> fields, String writer})? openSigned(String clear, String kind, String room) {
+  final head = '{"t":"$kind","sg":"';
+  final sigEnd = head.length + 128;
+  if (!clear.startsWith(head) || !clear.startsWith('",', sigEnd)) return null;
+  final sig = clear.substring(head.length, sigEnd);
+  if (!isHex(sig, 128)) return null;
+  final body = '{${clear.substring(sigEnd + 2)}';
+  final Object? fields;
+  try {
+    fields = readJson(body);
+  } on FormatException {
+    return null;
+  }
+  if (fields is! Map<String, Object?> || fields.containsKey('t') || fields.containsKey('sg')) return null;
+  final k = fields['k'];
+  if (k is! String || !isHex(k, 66)) return null;
+  final key = fromHex(k);
+  return verify(key, signedMessage(room, kind, body), fromHex(sig)) ? (fields: fields, writer: idOf(key)) : null;
 }
 
 /// A message in a space's chat.
@@ -44,6 +104,9 @@ class Message {
     this.thread,
     this.embeds = const [],
     Map<String, Object?>? raw,
+    this.signed = false,
+    this.packet,
+    this.editPacket,
   }) : raw = raw ?? {};
 
   /// 16 hex digits, made by its writer.
@@ -76,6 +139,16 @@ class Message {
   /// Everything it said, for what this library doesn't read yet (files, stickers, polls…).
   Map<String, Object?> raw;
 
+  /// Whether its writer signed it: [from] is then the name of the key that signed, whatever the relay said. Where false,
+  /// [from] is only who the relay (or, in a history, a manager of the space) says wrote it.
+  bool signed;
+
+  /// The signed packet it came in, to hand on in a history.
+  String? packet;
+
+  /// Its latest signed edit's packet, handed on after it.
+  String? editPacket;
+
   /// The message as said in the room: who wrote it is not in it, since the hub says who sent it.
   Map<String, Object?> toJson() => {
         'id': id,
@@ -91,32 +164,60 @@ class Message {
 
   /// A message from what [from] said; null where it is not one.
   static Message? fromJson(Map<String, Object?> j, String from) {
-    final id = j['id'], x = j['x'], at = j['at'];
-    if (id is! String || x is! String || !_isCount(at)) return null;
+    if (depthOf(j) > messageDepthMost) return null;
+    final id = j['id'], x = j['x'], at = timeOf(j['at']);
+    if (id is! String || x is! String || at == null) return null;
     final embeds = Embed.listFromJson(j['em']);
     final extras = j.containsKey('a') || j.containsKey('st') || j.containsKey('pl') || embeds.isNotEmpty;
     final w = j['w'];
-    final text = (extras ? (w is String ? w : '') : x).trim();
+    final text = cutText(extras ? (w is String ? w : '') : x, wordsMost);
     if (text.isEmpty && !extras) return null;
     final th = j['th'];
     final rp = j['rp'];
     final n = j['n'];
-    final ed = j['ed'];
     return Message(
       id: id,
       from: from,
-      name: n is String ? n.trim() : '',
-      text: _cut(text, 4000),
-      at: at as int,
-      edited: _isCount(ed) ? ed as int : null,
+      name: n is String ? cutText(n, nameMost) : '',
+      text: text,
+      at: at,
+      edited: timeOf(j['ed']),
       replyTo: rp is Map && rp['id'] is String ? rp['id'] as String : null,
-      thread: th is String && th.isNotEmpty && th.length <= 64 && th != id ? th : null,
+      thread: th is String && th.isNotEmpty && th.runes.length <= 64 && th != id ? th : null,
       embeds: embeds,
-      raw: j,
+      raw: plainJson(j) as Map<String, Object?>,
     );
   }
 
-  Map<String, Object?> _stored() => {...(raw.isNotEmpty ? raw : toJson()), 'f': from};
+  /// What a history says of it: a signed message by its packet (and its latest signed edit after it), with its own
+  /// fields (the words as last edited) beside the packet where that stays small, for readers that don't know signed
+  /// packets.
+  /// What fits none of the hub's packets is left out.
+  List<Map<String, Object?>> stored() {
+    final now = toJson();
+    final both = {
+      ...(raw.isNotEmpty ? raw : now),
+      if (edited != null) ...{
+        // The words as they stand now: what a reader that knows no packets shows.
+        'x': now['x'],
+        // A message with files, a sticker, a poll or cards has its words in `w` ([fromJson]).
+        if (const ['a', 'st', 'pl', 'em'].any(raw.containsKey) || embeds.isNotEmpty) 'w': text,
+        'ed': edited,
+      },
+      'f': from,
+    };
+    final p = packet;
+    if (p == null) return [if (_bytesOf(both) <= _entryMost) both];
+    both
+      ..remove('k')
+      ..remove('t')
+      ..remove('sg')
+      ..['p'] = p;
+    return [
+      _bytesOf(both) > _bothMost ? {'f': from, 'p': p} : both,
+      if (editPacket != null) {'f': from, 'p': editPacket},
+    ].where((j) => _bytesOf(j) <= _entryMost).toList();
+  }
 
   @override
   String toString() => 'Message($name: $text)';
@@ -193,14 +294,6 @@ final class ChatClosed extends ChatEvent {
   final int? code;
 }
 
-/// Something this install's roles don't allow.
-class NotAllowed implements Exception {
-  const NotAllowed(this.message);
-  final String message;
-  @override
-  String toString() => 'not allowed: $message';
-}
-
 int _order(Message a, Message b) {
   final d = a.at - b.at;
   return d != 0 ? d : a.id.compareTo(b.id);
@@ -210,7 +303,9 @@ int _order(Message a, Message b) {
 class SpaceChat {
   SpaceChat._(this.hub, this.space, this._name)
       : room = space.chatRoom,
-        _roster = Roster.first(space.owner, space.kind) {
+        _roster = space.owner.isEmpty
+            ? Roster.first('', space.kind)
+            : Roster.firstIn(space.owner, space.kind, space.chatRoom) {
     // Listen before joining: the room's kept packets come right after the join's answer.
     _sub = hub.events.listen(_hubSaid);
   }
@@ -225,6 +320,14 @@ class SpaceChat {
   final _messages = <Message>[];
   final _byId = <String, Message>{};
   final _present = <String, Person>{};
+
+  /// Messages in a thread whose post isn't held yet, by that post's id.
+  final _waiting = <String, List<Message>>{};
+  var _waitingCount = 0;
+
+  /// When each asker's catching up was last answered, by [_clock].
+  final _answered = <String, List<Duration>>{};
+  final _clock = Stopwatch()..start();
   final _events = StreamController<ChatEvent>.broadcast(sync: true);
   late final StreamSubscription<HubEvent> _sub;
 
@@ -234,7 +337,7 @@ class SpaceChat {
   /// owner: the hub keeps only a room's newest packets, so a roster said long ago may no longer be among them.
   static Future<SpaceChat> open(Hub hub, Space space, String name, {Roster? roster}) async {
     final chat = SpaceChat._(hub, space, name);
-    if (roster != null && roster.version > chat._roster.version && roster.trustedFor(space.owner)) {
+    if (roster != null && roster.newerThan(chat._roster) && roster.trustedIn(space.owner, chat.room)) {
       chat._roster = roster.clone();
     }
     try {
@@ -303,8 +406,55 @@ class SpaceChat {
     return true;
   }
 
-  void _say(Map<String, Object?> what, {bool keep = false, String? to}) {
-    final sealed = seal(space.key, utf8Bytes(jsonEncode(what)));
+  /// Takes [m] where the roster lets its writer write it, its thread's post held (or held for later where the post isn't
+  /// here yet). Answers what was added: itself, and the comments that were waiting for it.
+  List<Message> _take(Message m) {
+    if (_byId.containsKey(m.id) || m.at > _now() + aheadMostMs) return const [];
+    final thread = m.thread;
+    if (thread == null) {
+      if (!_roster.can(m.from, Perm.chat) || !_add(m)) return const [];
+      final lot = _waiting.remove(m.id) ?? const <Message>[];
+      _waitingCount -= lot.length;
+      return [
+        m,
+        for (final c in lot)
+          if (_roster.can(c.from, Perm.comment) && _add(c)) c,
+      ];
+    }
+    final post = _byId[thread];
+    if (post != null) {
+      // A thread hangs from a post, not from a comment.
+      return post.thread == null && _roster.can(m.from, Perm.comment) && _add(m) ? [m] : const [];
+    }
+    // Where they are full, nothing is kept of it, its post's id either.
+    if (_waitingCount < _waitingMost) {
+      final lot = _waiting[thread] ??= [];
+      if (lot.every((w) => w.id != m.id)) {
+        lot.add(m);
+        _waitingCount++;
+      }
+    }
+    return const [];
+  }
+
+  /// Takes a message where the roster and its thread let it in, and tells of it (and of the comments it let in).
+  void _takeMessage(Message m) {
+    for (final x in _take(m)) {
+      _emit(MessageEvent(x));
+    }
+  }
+
+  void _say(Map<String, Object?> what, {bool keep = false, String? to}) => _sayText(jsonEncode(what), keep: keep, to: to);
+
+  /// Signs [fields] as a packet of [kind] and says it. Answers the packet's text, to hand on in a history.
+  String _saySigned(String kind, Map<String, Object?> fields, {bool keep = false}) {
+    final packet = signPacket(hub.keys, room, kind, fields);
+    _sayText(packet, keep: keep);
+    return packet;
+  }
+
+  void _sayText(String text, {bool keep = false, String? to}) {
+    final sealed = seal(space.key, utf8Bytes(text));
     if (to != null && !keep) {
       hub.sendRoomTo(room, to, sealed);
     } else {
@@ -322,7 +472,14 @@ class SpaceChat {
 
   void _askSync() {
     try {
-      _say({'t': 'sync?', 'since': _messages.isEmpty ? 0 : _messages.last.at, 'v': _roster.version, 'av': 0, 'pv': 0});
+      _say({
+        't': 'sync?',
+        'since': _messages.isEmpty ? 0 : _messages.last.at,
+        'v': _roster.version,
+        'e': _roster.epoch,
+        'av': 0,
+        'pv': 0,
+      });
     } on HubException {
       // closed
     }
@@ -333,31 +490,41 @@ class SpaceChat {
   /// [embeds] are cards under the words ([Embed]); with them [text] may be empty. A card a reader would leave off is
   /// refused, as is a message too big for one of the hub's packets.
   Future<Message> send(String text, {String? replyTo, String? thread, List<Embed> embeds = const []}) async {
-    final t = text.trim();
+    final t = cutText(text, wordsMost);
     if (t.isEmpty && embeds.isEmpty) throw ArgumentError('nothing to send');
     if (embeds.length > Embed.most) throw ArgumentError('a message has ${Embed.most} embeds at most');
     for (final e in embeds) {
       e.check();
+      // In a message, its card is in a list in an object.
+      if (depthOf(e.toJson()) + 2 > messageDepthMost) {
+        throw ArgumentError('too deep: a message nests $messageDepthMost objects and lists at most');
+      }
     }
     // As every reader will read them: trimmed and cut.
-    final read = [for (final e in embeds) Embed.fromJson(jsonDecode(jsonEncode(e.toJson())))].whereType<Embed>().toList();
+    final read = [for (final e in embeds) Embed.fromJson(readJson(jsonEncode(e.toJson())))].whereType<Embed>().toList();
+    if (thread != null && _byId[thread]?.thread != null) {
+      throw ArgumentError('a thread hangs from a post, not from a comment');
+    }
     if (!_roster.can(_me, Perm.toWrite(inThread: thread != null))) {
       throw NotAllowed(_roster.can(_me, Perm.comment) ? "this space's roles let you comment, not post" : "this space's roles don't let you write");
     }
     final m = Message(
       id: toHex(randomBytes(8)),
       from: _me,
-      name: _name,
-      text: _cut(t, 4000),
-      at: DateTime.now().millisecondsSinceEpoch,
+      name: cutText(_name, nameMost),
+      text: t,
+      at: _now(),
       replyTo: replyTo,
       thread: thread,
       embeds: read,
+      signed: true,
     );
-    m.raw = m.toJson();
-    if (utf8.encode(jsonEncode(m.raw)).length > messageMost) throw ArgumentError('too big: a message is $messageMost bytes at most');
-    _say({'t': 'msg', ...m.toJson()}, keep: true);
-    _add(m);
+    final fields = m.toJson();
+    if (_bytesOf(fields) > messageMost) throw ArgumentError('too big: a message is $messageMost bytes at most');
+    m
+      ..packet = _saySigned('msg', fields, keep: true)
+      ..raw = {...fields, 'k': hub.keys.publicHex};
+    _take(m);
     return m;
   }
 
@@ -366,11 +533,15 @@ class SpaceChat {
     final m = _byId[id];
     if (m == null) throw ArgumentError('no such message');
     if (m.from != _me) throw const NotAllowed('only its writer edits a message');
-    final at = DateTime.now().millisecondsSinceEpoch;
+    final words = cutText(text, wordsMost);
+    // Later than the last edit, or no reader would take it.
+    final now = _now(), after = (m.edited ?? -1) + 1;
+    final at = now > after ? now : after;
+    final packet = _saySigned('edit', {'id': id, 'x': words, 'ed': at}, keep: true);
     m
-      ..text = text.trim()
-      ..edited = at;
-    _say({'t': 'edit', 'id': id, 'x': text.trim(), 'ed': at}, keep: true);
+      ..text = words
+      ..edited = at
+      ..editPacket = packet;
   }
 
   /// Takes a message away: one's own, or anyone's below one with the right to manage messages.
@@ -381,20 +552,25 @@ class SpaceChat {
         !(m.from == _me || r.isOwner(_me) || (r.can(_me, Perm.manageMessages) && r.outranks(_me, m.from)))) {
       throw const NotAllowed("you can't delete that message");
     }
-    _say({'t': 'del', 'id': id}, keep: true);
+    _saySigned('del', {'id': id}, keep: true);
     _drop(id);
   }
 
   /// Says this install is typing, or stopped.
   void typing(bool on) => _say({'t': 'typing', 'on': on});
 
-  /// Signs and says a new roster, made by [change] from the one held. Only the owner and admins can.
+  /// Signs and says a new roster, made by [change] from the one held. Only the owner and admins can; the owner's always
+  /// replaces whatever an admin signed before it (it starts a new epoch: [Roster.nextBy]).
   Roster updateRoster(void Function(Roster r) change) {
     if (!_roster.canManage(_me)) throw const NotAllowed('only the owner and admins change the roles');
-    final n = _roster.next();
+    final n = _roster.nextBy(_me);
+    final epoch = n.epoch, version = n.version;
     change(n);
+    n
+      ..epoch = epoch
+      ..version = version;
     final signed = n.signedBy(hub.keys);
-    if (!signed.trustedFor(space.owner)) throw const NotAllowed('that roster would not be believed');
+    if (!signed.trustedIn(space.owner, room) || !signed.newerThan(_roster)) throw const NotAllowed('that roster would not be believed');
     _say({'t': 'roster', 'r': signed.toJson()}, keep: true);
     _takeRoster(signed);
     return signed;
@@ -404,7 +580,7 @@ class SpaceChat {
   void ban(String id) {
     if (!_roster.can(_me, Perm.ban) || !_roster.outranks(_me, id)) throw const NotAllowed("you can't ban them");
     updateRoster((r) => r.banned.add(id));
-    _say({'t': 'kick', 'to': id});
+    _saySigned('kick', {'to': id});
   }
 
   /// Lets [id] back in.
@@ -422,7 +598,7 @@ class SpaceChat {
 
   /// Writes under [name] from now on, and tells everyone here.
   void rename(String name) {
-    _name = name.trim();
+    _name = cutText(name, nameMost);
     _greet(null);
   }
 
@@ -454,7 +630,7 @@ class SpaceChat {
     if (!_roster.can(_me, Perm.removeMembers) || !_roster.outranks(_me, id)) {
       throw const NotAllowed("you can't remove them");
     }
-    _say({'t': 'kick', 'to': id});
+    _saySigned('kick', {'to': id});
   }
 
   /// Leaves the chat's room.
@@ -485,94 +661,159 @@ class SpaceChat {
     return lowest == null || _me.compareTo(lowest) <= 0;
   }
 
+  /// Whether [asker]'s catching up may be answered now: [_answersMost] times in [_answersIn].
+  bool _mayAnswer(String asker) {
+    final now = _clock.elapsed;
+    if (!_answered.containsKey(asker) && _answered.length >= presentMost) {
+      _answered.removeWhere((_, times) => times.every((t) => now - t >= _answersIn));
+      if (_answered.length >= presentMost) return false;
+    }
+    final times = (_answered[asker] ??= [])..removeWhere((t) => now - t >= _answersIn);
+    if (times.length >= _answersMost) return false;
+    times.add(now);
+    return true;
+  }
+
   void _heard(String from, Uint8List payload) {
-    final clear = _openSealed(space.key, payload);
-    if (clear == null) return;
-    Map<String, Object?> m;
+    final bytes = _openSealed(space.key, payload);
+    if (bytes == null) return;
+    // Dart's UTF-8 reader takes a byte order mark off without a word; it is not JSON.
+    if (bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) return;
+    final String clear;
+    final Object? m;
     try {
-      final v = jsonDecode(utf8.decode(clear));
-      if (v is! Map<String, Object?>) return;
-      m = v;
+      clear = utf8.decode(bytes);
+      m = readJson(clear);
     } on FormatException {
       return;
     }
+    if (m is! Map<String, Object?>) return;
+    if (m['to'] is String && m['to'] != _me) return;
+    if (_roster.banned.contains(from)) return;
+    _readPacket(m, clear, from);
+  }
+
+  /// Reads one packet ([packet], whose text is [clear]) that [sender] sent: where it is signed, its writer is who signed
+  /// it and its fields are the signed ones; where not, its writer is [sender] (or, in a history, who it names).
+  void _readPacket(Map<String, Object?> packet, String clear, String sender) {
+    final t = packet['t'];
+    final kind = t is String ? t : '';
+    final signed = packet.containsKey('sg');
+    var m = packet;
+    var writer = sender;
+    if (signed) {
+      final s = openSigned(clear, kind, room);
+      if (s == null) return;
+      (fields: m, :writer) = s;
+    }
     final me = _me;
-    if (m['to'] is String && m['to'] != me) return;
     final roster = _roster;
-    if (roster.banned.contains(from)) return;
-    bool can(Perm p) => roster.can(from, p);
-    switch (m['t']) {
+    // Banned, whoever hands on what they signed.
+    if (signed && roster.banned.contains(writer)) return;
+    switch (kind) {
       case 'typing':
-        if (from != me) _emit(TypingEvent(from, m['on'] == true));
+        if (writer != me) _emit(TypingEvent(writer, m['on'] == true));
       case 'hi':
-        if (from == me) break;
+        if (writer == me) break;
+        if (_present.length >= presentMost && !_present.containsKey(writer)) break;
         final n = m['n'], u = m['u'];
-        final p = Person(id: from, name: n is String ? n.trim() : '', username: u is String ? u : null);
-        _present[from] = p;
+        final p = Person(
+          id: writer,
+          name: n is String ? cutText(n, nameMost) : '',
+          username: u is String ? cutText(u, nameMost) : null,
+        );
+        _present[writer] = p;
         _emit(HelloEvent(p));
-        if (m['q'] == true) _greet(from);
+        if (m['q'] == true) _greet(writer);
       case 'msg':
-        final msg = Message.fromJson(m, from);
-        if (msg != null && can(Perm.toWrite(inThread: msg.thread != null)) && _add(msg)) _emit(MessageEvent(msg));
+        final msg = Message.fromJson(m, writer);
+        if (msg == null) break;
+        if (signed) {
+          msg
+            ..signed = true
+            ..packet = clear;
+        }
+        _takeMessage(msg);
       case 'hist':
+        final fromManager = roster.canManage(sender);
         final list = m['m'];
         for (final j in list is List ? list : const []) {
-          if (j is! Map<String, Object?> || j['f'] is! String) continue;
-          // The writer a history names is held to the roster as a live message's is.
-          final msg = Message.fromJson(j, j['f'] as String);
-          if (msg != null && roster.can(j['f'] as String, Perm.toWrite(inThread: msg.thread != null)) && _add(msg)) _emit(MessageEvent(msg));
+          if (j is! Map<String, Object?>) continue;
+          final p = j['p'], f = j['f'];
+          if (p is String) {
+            // Signed: read as it would be said live, by its own signature.
+            final Object? inner;
+            try {
+              inner = readJson(p);
+            } on FormatException {
+              continue;
+            }
+            if (inner is Map<String, Object?> &&
+                inner.containsKey('sg') &&
+                (inner['t'] == 'msg' || inner['t'] == 'edit')) {
+              _readPacket(inner, p, sender);
+            }
+            continue;
+          }
+          // Unsigned: the writer it names is only the answerer's word, taken from who may manage the space.
+          if (!fromManager || f is! String) continue;
+          final msg = Message.fromJson(j, f);
+          if (msg != null) _takeMessage(msg);
         }
       case 'edit':
-        final id = m['id'], x = m['x'], ed = m['ed'];
-        if (id is! String || x is! String || !_isCount(ed)) break;
+        final id = m['id'], x = m['x'], at = timeOf(m['ed']);
+        if (id is! String || x is! String || at == null || at > _now() + aheadMostMs) break;
         final msg = _byId[id];
-        if (msg != null && msg.from == from) {
+        if (msg != null && msg.from == writer && (signed || !msg.signed) && at > (msg.edited ?? 0)) {
+          final text = cutText(x, wordsMost);
           msg
-            ..text = x.trim()
-            ..edited = ed as int;
-          _emit(EditedEvent(id, x.trim()));
+            ..text = text
+            ..edited = at
+            ..editPacket = signed ? clear : null;
+          _emit(EditedEvent(id, text));
         }
       case 'del':
         final id = m['id'];
         if (id is! String) break;
         final msg = _byId[id];
         if (msg != null &&
-            (msg.from == from ||
-                roster.isOwner(from) ||
-                (can(Perm.manageMessages) && roster.outranks(from, msg.from)))) {
+            (signed || !msg.signed) &&
+            (msg.from == writer ||
+                roster.isOwner(writer) ||
+                (roster.can(writer, Perm.manageMessages) && roster.outranks(writer, msg.from)))) {
           _drop(id);
         }
       case 'roster':
         final r = Roster.fromJson(m['r']);
-        if (r != null && r.version > roster.version && r.trustedFor(space.owner)) _takeRoster(r);
+        if (r != null && r.newerThan(roster) && r.trustedIn(space.owner, room)) _takeRoster(r);
       case 'kick':
-        if (m['to'] == me && can(Perm.removeMembers) && roster.outranks(from, me)) {
+        if (m['to'] == me && roster.can(writer, Perm.removeMembers) && roster.outranks(writer, me)) {
           _emit(RemovedEvent(banned: roster.banned.contains(me)));
           close();
         }
       case 'sync?':
-        if (from != me) _answerSync(from, m, roster);
+        if (writer != me && _mayAnswer(writer)) _answerSync(writer, m, roster);
     }
   }
 
   void _answerSync(String from, Map<String, Object?> m, Roster roster) {
     if (_answers(from)) {
-      final since = _isCount(m['since']) ? m['since'] as int : 0;
+      final since = timeOf(m['since']) ?? 0;
       final haveList = m['have'];
       final have = haveList is List ? haveList.whereType<String>().toSet() : null;
-      final fromAt = _isCount(m['from']) ? m['from'] as int : 0;
+      final fromAt = timeOf(m['from']) ?? 0;
       final all = _messages
           .where((x) => have == null
               ? x.at > since
               : (x.at >= fromAt || x.at > since) &&
-                  !have.contains(x.id.substring(0, x.id.length < 12 ? x.id.length : 12)))
+                  !have.contains(String.fromCharCodes(x.id.runes.take(12))))
           .toList();
-      final missed = all.skip(all.length > _answerMost ? all.length - _answerMost : 0).map((x) => x._stored());
+      final missed = all.skip(all.length > _answerMost ? all.length - _answerMost : 0).expand((x) => x.stored());
       // In lots that fit one packet of the relay's 64 KB.
       var lot = <Map<String, Object?>>[];
       var size = 0;
       for (final x in missed) {
-        final n = utf8.encode(jsonEncode(x)).length;
+        final n = _bytesOf(x);
         if (size + n > 48000 && lot.isNotEmpty) {
           _say({'t': 'hist', 'to': from, 'm': lot}, to: from);
           lot = [];
@@ -583,8 +824,8 @@ class SpaceChat {
       }
       if (lot.isNotEmpty) _say({'t': 'hist', 'to': from, 'm': lot}, to: from);
     }
-    final v = m['v'];
-    if (roster.sig != null && (v is! int || roster.version > v)) {
+    final e = intIn(m['e'], 0, versionMost) ?? 0, v = intIn(m['v'], 0, versionMost) ?? -1;
+    if (roster.sig != null && (roster.epoch != e ? roster.epoch > e : roster.version > v)) {
       _say({'t': 'roster', 'to': from, 'r': roster.toJson()}, to: from);
     }
   }

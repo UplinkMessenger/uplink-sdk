@@ -1,5 +1,8 @@
 // Every library refuses what is in ../vectors/refuse.json: keys, points, signatures and sealed packets that are not
 // what they should be. One wrong answer here is two libraries reading one input two ways.
+@TestOn('vm')
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
