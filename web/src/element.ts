@@ -12,7 +12,10 @@
  * comments a click away), `header` (`off` to leave out the top). A message's thread opens under it in every mode but
  * `live`; in a feed a post's thread is its comments, and a role with the `comment` permission (not `chat`) writes
  * there and nowhere else: leaders post, everyone comments. Each visitor gets a key of their own, kept in this site's storage, so a ban holds on them and their messages
- * stay theirs to edit; a page that knows its users can hand one in through the `keys` property instead.
+ * stay theirs to edit; a page that knows its users can hand one in by setting the `keys` property instead.
+ *
+ * The page is trusted with its visitors: its scripts can write as them and reach the key this site keeps. Put the chat
+ * only on a page whose every script you trust.
  *
  * Events: `uplink-ready` (`detail: { id, space }`), `uplink-message` (`detail: { message }`), `uplink-error`
  * (`detail: { error }`), and `uplink-embed` (`detail: { message, embed, index, action, link }`) when a card in a message
@@ -153,11 +156,10 @@ export class UplinkChat extends HTMLElement {
     return this.#chat;
   }
 
-  /** The key this visitor writes as: one kept in this site's storage unless the page hands one in. */
-  get keys(): Keys | null {
-    return this.#keys;
-  }
-
+  /**
+   * The key this visitor writes as, handed in by the page; one kept in this site's storage otherwise. It is set, never
+   * read back from here: who a visitor is, is in `uplink-ready`'s `id`.
+   */
   set keys(k: Keys | string | null) {
     const keys = typeof k === 'string' ? Keys.fromHex(k.trim()) : k;
     if (keys?.id === this.#keys?.id) return;
@@ -410,7 +412,7 @@ export class UplinkChat extends HTMLElement {
   /** Whether `m` is in what the list shows now: the open thread, or the list. */
   #inView(m: Message): boolean {
     if (this.#thread) return m.id === this.#thread || m.thread === this.#thread;
-    return model.inMain(m, (id) => !!this.#store.get(id));
+    return model.inMain(m, (id) => !!this.#store.get(id), this.#feed());
   }
 
   #feed(): boolean {
@@ -714,7 +716,11 @@ export class UplinkChat extends HTMLElement {
       const row = el('div', { class: 'embed-actions' });
       x.actions.forEach((a, k) => {
         const b = el('button', { textContent: a.label });
-        if (a.link) b.title = a.link;
+        if (a.link) {
+          // Where it goes, beside what it says: the words are the writer's, the host is the truth.
+          b.title = a.link;
+          b.append(el('span', { class: 'embed-host', textContent: model.hostOf(a.link) }));
+        }
         opens(b, k);
         row.append(b);
       });
@@ -816,6 +822,9 @@ export class UplinkChat extends HTMLElement {
     const old = c.querySelector('textarea');
     const keep = text ?? old?.value ?? '';
     if (old && this.#root.activeElement === old) focus = true;
+    // A name half written stays when the chat opens (or drops) under it.
+    const step = c.querySelector<HTMLInputElement>('input[type=text]');
+    const active = this.#root.activeElement;
     c.replaceChildren();
     const state = this.#state;
     const notice = (t: string, button?: [string, () => void]) => {
@@ -839,7 +848,7 @@ export class UplinkChat extends HTMLElement {
       return notice('Only some people write here. You can read along.');
     }
     const fixedName = !!model.cleanName(this.getAttribute('name') ?? '');
-    if ((!this.#name() || this.#renaming) && !fixedName) return this.#drawNameStep();
+    if ((!this.#name() || this.#renaming) && !fixedName) return this.#drawNameStep(step?.value, !!step && step === active);
 
     if (this.#replyTo || this.#editing) {
       const id = (this.#replyTo ?? this.#editing)!;
@@ -910,9 +919,9 @@ export class UplinkChat extends HTMLElement {
     if (keep) queueMicrotask(grow);
   }
 
-  #drawNameStep(): void {
+  #drawNameStep(typed?: string, focus = false): void {
     const c = this.#ui.composer;
-    const input = el('input', { type: 'text', value: this.#name(), placeholder: 'Your name', maxLength: model.NAME_MOST });
+    const input = el('input', { type: 'text', value: typed ?? this.#name(), placeholder: 'Your name', maxLength: model.NAME_MOST });
     input.setAttribute('aria-label', 'Your name');
     input.setAttribute('autocomplete', 'nickname');
     const go = el('button', { class: 'send', textContent: this.#renaming ? 'Save' : 'Join' });
@@ -941,7 +950,8 @@ export class UplinkChat extends HTMLElement {
     go.addEventListener('click', take);
     c.append(el('div', { class: 'ask', textContent: this.#renaming ? 'Your new name in this chat' : 'Pick a name to join the chat' }));
     c.append(el('div', { class: 'write' }, input, go));
-    if (this.#renaming) queueMicrotask(() => input.focus());
+    if (focus) input.focus();
+    else if (this.#renaming) queueMicrotask(() => input.focus());
   }
 
   #memoName = '';

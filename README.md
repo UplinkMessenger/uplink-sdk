@@ -11,12 +11,13 @@ bytes it cannot read.
 | Folder | What it is |
 | --- | --- |
 | `core/` | `uplink-core`: the Uplink protocol in Rust. Identity, the relay's hub, spaces and their chat, sealing. The reference every other library is held to. |
-| `js/` | `@satellite-im/uplink-sdk`: TypeScript, for the browser, Node, Deno and Bun, written natively (audited `@noble` cryptography). |
+| `js/` | `@uplinkmessenger/uplink-sdk`: TypeScript, for the browser, Node, Deno and Bun, written natively (audited `@noble` cryptography). |
 | `go/` | `github.com/UplinkMessenger/uplink-sdk/go`: Go, written natively on the standard library's cryptography. |
 | `dart/` | `uplink_sdk`: Dart and Flutter (the web too), written natively on the cryptography the app itself uses. |
 | `cli/` | `uplink`: a command line to make a space, write in it, moderate it and keep it, from a terminal or a server. |
-| `web/` | `@satellite-im/uplink-chat`: a space's chat on any web page with one tag, `<uplink-chat>`, and a dashboard for its owner. |
-| `vectors/` | Test vectors every library must reproduce byte for byte: keys, names, signatures, a space's room, token and key, sealed packets. |
+| `web/` | `@uplinkmessenger/uplink-chat`: a space's chat on any web page with one tag, `<uplink-chat>`, and a dashboard for its owner. |
+| `vectors/` | Test vectors every library must reproduce byte for byte: keys, names, signatures, a space's room, token and key, sealed and signed packets. |
+| [`PROTOCOL.md`](PROTOCOL.md) | The rules a space's chat is read by, the same in every library. |
 
 The guide and reference, with every example in each language, are at
 [satellite.im/docs/sdk](https://satellite.im/docs/sdk/).
@@ -41,7 +42,7 @@ println!("{}", space.link());                      // anyone opens this in the a
 TypeScript:
 
 ```ts
-import { Keys, Space, Hub, SpaceChat } from '@satellite-im/uplink-sdk';
+import { Keys, Space, Hub, SpaceChat } from '@uplinkmessenger/uplink-sdk';
 const keys = Keys.generate();
 const space = Space.create('Lobby', keys);
 const hub = await Hub.connect('wss://satellite.im/hub', keys, 'bot');
@@ -75,6 +76,21 @@ final chat = await SpaceChat.open(hub, space, 'Lobby bot');
 chat.events.listen((e) { if (e is MessageEvent) print('${e.message.name}: ${e.message.text}'); });
 await chat.send('Welcome!');
 ```
+
+## Who said it
+
+A message, an edit, a deletion and a kick carry their writer's key and signature, and every library checks them, live and
+in a history somebody else hands on: neither the relay nor another member can say one in someone's name. A roster and an
+admin's grant name the space they are for, and what the owner signs always stands over what an admin did.
+
+- `signed` on a message says whether it was. The Uplink app doesn't sign yet: what is written there reads `signed: false`,
+  and its writer is the one the relay says sent it. Nor does the app believe the rosters these libraries now write for a
+  space made here; it has to follow [`PROTOCOL.md`](PROTOCOL.md) before a space is shared between the two.
+- Connecting refuses a hub that offers only the older sign-in (v1), which names no hub, so one hub could pass it to
+  another and sign in as you; and a `ws://` address that isn't this machine's. Each can be allowed when you connect:
+  `ConnectOptions { allow_v1, allow_insecure }` with `Hub::connect_with` (Rust), `{ allowV1, allowInsecure }` (TypeScript),
+  `ConnectWith` and `ConnectOptions{AllowV1, AllowInsecure}` (Go), `allowV1:` and `allowInsecure:` (Dart).
+- A space's key is in its link. Whoever has the link reads everything said there.
 
 ## Cards in messages
 
@@ -130,8 +146,8 @@ may only comment is dropped. `<uplink-chat mode="feed">` lays a space out this w
 `uplink` (in `cli/`, `cargo install --path cli`) makes a space and runs it without writing any code:
 
 ```sh
-uplink new "Acme Lobby"          # a key and a space it owns: keep the two lines it prints
-export UPLINK_KEY=… UPLINK_SPACE=…
+uplink new "Acme Lobby" --key-file acme.key   # a key, in a file only you can read, and a space it owns
+export UPLINK_SPACE=…                         # the link it prints; the key from --key-file, or UPLINK_KEY
 uplink send "Welcome!"
 uplink send "New position" --embed '{"kind":"trade","title":"Long BTC-PERP","data":{"trade":42}}'
 uplink tail                      # the chat as JSON lines: what is held, then what comes
@@ -139,7 +155,8 @@ uplink role <id> moderator       # and ban, unban, remove, mute, unmute, delete 
 uplink keep                      # run on a server: hands latecomers the history and the roster
 ```
 
-The relay is the one the link names, or `--hub` / `UPLINK_HUB`.
+The relay is the one the link names, or `--hub` / `UPLINK_HUB`. The space's signed roster is kept beside the key file (or in
+`--state`) between runs, so a change of roles starts from the last one even where the relay no longer has it.
 
 ## On a web page
 
@@ -151,6 +168,8 @@ page's CSS:
 <uplink-chat space="https://satellite.im/join/#…"></uplink-chat>
 ```
 
+The dashboard gives these lines with the script pinned to one version by its hash; use those.
+
 Each visitor gets a key of their own in their browser and picks a name. Its dashboard (`web/dist/admin/`, or
 [satellite.im/sdk/admin](https://satellite.im/sdk/admin/)) makes the space and, with the owner's key, sets who may
 write, gives roles, bans, writes as the team and deletes messages. See [`web/README.md`](web/README.md).
@@ -159,7 +178,7 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
 
 - `cargo test`, `cd js && npm test`, `cd go && go test ./...` and `cd dart && dart test`: each library against
   `vectors/core.json`.
-- With a relay of your own (`dart run bin/relay.dart --port 8787` in
+- With a relay of your own (`GHOST_HUB_NAMES=127.0.0.1:8787 dart run bin/relay.dart --port 8787` in
   [uplink-relay](https://github.com/UplinkMessenger/uplink-relay)) and `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub`, the
   live tests run too: two installs talk, a latecomer catches up, a ban holds, and JavaScript, Go and Dart each hear the
   Rust core
@@ -170,6 +189,8 @@ write, gives roles, bans, writes as the team and deletes messages. See [`web/REA
 - The docs' examples: `node sdk/check.mjs <this checkout>` in
   [uplink-docs](https://github.com/UplinkMessenger/uplink-docs) builds every example the docs show against these
   libraries. Run it after changing a public name.
+
+`.github/workflows/test.yml` runs all of it on every push, the live tests on a relay it starts itself.
 
 ## Roadmap
 

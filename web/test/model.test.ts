@@ -169,6 +169,7 @@ test('the embed snippet', () => {
     embedSnippet({ script: 's.js', link: 'L', mode: 'live', theme: 'light', height: '480px' }),
     '<script src="s.js" defer></script>\n<uplink-chat space="L" mode="live" theme="light" style="height: 480px"></uplink-chat>',
   );
+  assert.match(embedSnippet({ script: 's-1.js', integrity: 'sha384-AB+/=', link: 'L' }), /^<script src="s-1\.js" integrity="sha384-AB\+\/=" crossorigin="anonymous" defer><\/script>/);
 });
 
 test('a feed: every post its own row, with its writer', () => {
@@ -190,6 +191,7 @@ test('threads: counted under the message they hang from, and kept out of the mai
   assert.equal(threads.get('p')?.last.id, 'c2');
   const held = (id: string) => all.some((m) => m.id === id);
   assert.deepEqual(all.filter((m) => inMain(m, held)).map((m) => m.id), ['p', 'c3']);
+  assert.deepEqual(all.filter((m) => inMain(m, held, true)).map((m) => m.id), ['p'], 'a feed draws posts alone');
   assert.equal(threadLabel(0, true), 'Comment');
   assert.equal(threadLabel(1, true), '1 comment');
   assert.equal(threadLabel(3, true), '3 comments');

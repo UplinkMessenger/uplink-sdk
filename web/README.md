@@ -9,11 +9,27 @@ relay carries them and can't read them.
 <uplink-chat space="https://satellite.im/join/#…"></uplink-chat>
 ```
 
+The dashboard gives these two lines with the script pinned: a file named for its version and contents, and its hash, so a
+visitor's browser runs that script and no other, whatever the server it comes from is made to send later:
+
+```html
+<script src="https://satellite.im/sdk/uplink-chat-<version>-<hash>.js" integrity="sha384-…" crossorigin="anonymous" defer></script>
+```
+
+Use the pinned lines. `uplink-chat.js` moves on with each release by itself, which also means a site trusts whoever can
+change that file with everything on its page. To move a pinned site to a newer release, take the lines again.
+
 Each visitor's browser makes a key the first time and keeps it in this site's storage, so they come back as the same
 person. They pick a name before they first write. People in the Uplink app who have the link are in the same chat.
 
 The link is in the page, so anyone who can read the page can read the chat. That is what a site's chat is for; for
 anything private, use a space whose link you don't publish.
+
+The page is trusted with its visitors' chat. Every script on it runs beside the chat and can write as the visitor, read
+what they read, and reach the key this site's storage keeps for them; nothing in the chat can stop that. So put it on
+pages whose scripts you trust (a `Content-Security-Policy` helps), hand in only keys made for this site's chat, never
+somebody's Uplink account key, and treat an XSS hole in the site as one in its visitors' chat identities too. A key can be
+handed in (`chat.keys = …`) but the element doesn't give it back.
 
 ## Attributes
 
@@ -63,7 +79,7 @@ chat.chat;                  // the library's SpaceChat, for everything else it c
 chat.reconnect();
 ```
 
-With a bundler, `import '@satellite-im/uplink-chat'` defines the element and exports `UplinkChat` and `Keys`.
+With a bundler, `import '@uplinkmessenger/uplink-chat'` defines the element and exports `UplinkChat` and `Keys`.
 
 ## Cards
 
@@ -90,6 +106,9 @@ await chat.send('New position', {
 // Draw your own: a Node in the card's place, or null to leave it to the chat. Clicks in it are yours.
 chat.renderEmbed = (embed, message, index) => (embed.kind === 'trade' ? myTradeCard(embed.data) : null);
 ```
+
+A card's link shows its host, and so does a button that opens one: the words are whoever wrote the card's, the host is
+where the click goes.
 
 Cards take the element's colours, with the card's own colour down its edge where it gives one.
 
@@ -121,6 +140,10 @@ It makes a space (and the key that owns it), gives the two lines for a site, and
 - writing as the team;
 - the newest messages, to delete for everyone.
 
+Its page has a `Content-Security-Policy` of its own: only its own script and style run, and it connects to relays alone.
+Where you host it, send `Content-Security-Policy: frame-ancestors 'none'` as a header too (a page can't say that one for
+itself), so no other site can lay it under its own buttons.
+
 The key is held in the tab's memory while it is open and is never sent anywhere: the page has no server. Keep the
 owner's key somewhere safe. Nobody can get it back, and whoever has it owns the space.
 
@@ -128,11 +151,16 @@ owner's key somewhere safe. Nobody can get it back, and whoever has it owns the 
 
 ```sh
 npm install
-npm run build        # dist/uplink-chat.js (script tag), dist/uplink-chat.mjs (bundlers), dist/admin/
+npm run build        # dist/uplink-chat-<version>-<hash>.js (script tag, pinned), dist/uplink-chat.js, dist/uplink-chat.mjs (bundlers),
+                     # dist/integrity.json (the pinned file's name and hash), dist/admin/
 npm run check        # types
 npm test             # the parts without a browser
 UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm run test:browser
 ```
+
+Hosting `dist/` for other sites: send `Access-Control-Allow-Origin: *` for the scripts (a browser checks the hash of
+another site's script only where it may read it, and refuses to run it otherwise), and keep the older
+`uplink-chat-<version>-<hash>.js` files when you put up a new build, since pages go on naming them.
 
 The browser test serves this folder, drives the dashboard, two visitors, a card's clicks and a feed's comments in Chrome (set `CHROME` where it isn't in
 the usual place) against a relay of your own, and skips without one. `demo/index.html?space=<link>&hub=<hub>` shows two

@@ -38,6 +38,10 @@ function errorText(err: unknown): string {
 let chat: SpaceChat | null = null;
 let hub: Hub | null = null;
 let space: Space | null = null;
+/** The chat's script as this build made it: its file, named for its version and contents, and their hash (build.mjs). */
+declare const CHAT_FILE: string;
+declare const CHAT_INTEGRITY: string;
+
 let keys: Keys | null = null;
 let drawSoon = false;
 let announced: ReturnType<typeof setTimeout> | undefined;
@@ -196,9 +200,10 @@ function drawHead(): void {
 
 function drawEmbed(): void {
   if (!space) return;
-  const script = new URL('../uplink-chat.js', location.href).href;
+  const script = new URL(`../${CHAT_FILE}`, location.href).href;
   $('e-code').textContent = model.embedSnippet({
     script,
+    integrity: CHAT_INTEGRITY,
     link: space.link,
     mode: $<HTMLSelectElement>('e-mode').value,
     theme: $<HTMLSelectElement>('e-theme').value,

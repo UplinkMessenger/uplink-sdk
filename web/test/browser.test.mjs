@@ -32,7 +32,7 @@ before(async () => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
     try {
       const body = await readFile(join(root, path));
-      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'access-control-allow-origin': '*' });
       res.end(body);
     } catch {
       res.writeHead(404).end();
@@ -200,7 +200,7 @@ test('cards: a message with cards shows them; a click says so and the page may o
   await settle(bo.page);
   const card = bo.chat.locator('.embed[data-kind=trade]');
   await card.waitFor();
-  assert.match((await card.innerText()).replace(/\s+/g, ' '), /Long BTC-PERP trade\.example\.com Entry on the retest\. Entry 64,200 Stop 63,100 Open trade Chart Leader · Ada/);
+  assert.match((await card.innerText()).replace(/\s+/g, ' '), /Long BTC-PERP trade\.example\.com Entry on the retest\. Entry 64,200 Stop 63,100 Open trade Chart ?trade\.example\.com Leader · Ada/);
 
   // The page takes "Open trade" itself: nothing opens, and it hears which trade.
   await bo.page.evaluate(() => {
@@ -291,4 +291,63 @@ test('a feed: leaders post, everyone comments under a post, in its thread', { sk
   assert.match(await bo.chat.locator('.notice').innerText(), /Open a post’s comments/);
   assert.equal(await bo.chat.locator('.row:has-text("Long BTC into the close.") button.thread-link').innerText(), '2 comments');
   assert.doesNotMatch(await listText(bo), /63,100/);
+});
+
+test('the lines for a site pin the script; the dashboard runs nothing but its own', { skip, timeout: 60_000 }, async () => {
+  const dash = await (await browser.newContext()).newPage();
+  const blocked = [];
+  dash.on('console', (m) => /Content Security Policy/.test(m.text()) && blocked.push(m.text()));
+  await dash.goto(`${base}/dist/admin/index.html`);
+  await dash.fill('#new-name', 'Pinned');
+  await dash.click('#make');
+  await dash.fill('#hub', HUB);
+  await dash.click('#made-open');
+  await dash.waitForSelector('#space:not([hidden])');
+  assert.deepEqual(blocked, [], 'nothing of the dashboard itself is blocked');
+  const lines = (await dash.textContent('#e-code')) ?? '';
+  assert.match(lines, /uplink-chat-[\d.]+-[0-9a-f]{12}\.js" integrity="sha384-[^"]+" crossorigin="anonymous" defer/);
+
+  // A script written into the dashboard's page doesn't run.
+  await dash.evaluate(() => {
+    const s = document.createElement('script');
+    s.textContent = 'window.ran = true';
+    document.body.append(s);
+  });
+  assert.equal(await dash.evaluate(() => window.ran), undefined);
+
+  // On a page of another site (another port here) the pinned lines run as given, and don't where the hash is another's.
+  const site = async (html) => {
+    const other = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(html));
+    await new Promise((ok) => other.listen(0, '127.0.0.1', ok));
+    try {
+      const page = await (await browser.newContext()).newPage();
+      await page.goto(`http://127.0.0.1:${other.address().port}/`);
+      return await page.evaluate(() => !!customElements.get('uplink-chat'));
+    } finally {
+      other.closeAllConnections();
+      other.close();
+    }
+  };
+  assert.equal(await site(lines), true);
+  assert.equal(await site(lines.replace(/sha384-..../, 'sha384-AAAA')), false);
+});
+
+test('a name half written stays when the connection comes or goes under it', { skip, timeout: 60_000 }, async () => {
+  const dash = await (await browser.newContext()).newPage();
+  await dash.goto(`${base}/dist/admin/index.html`);
+  await dash.fill('#new-name', 'Names');
+  await dash.click('#make');
+  const v = await visitor(await dash.textContent('#made-link'), 'Ada', { named: false });
+  await v.chat.locator('input[type=text]').fill('Ada Lov');
+  await v.page.evaluate(() => document.getElementById('a').chat.hub.close());
+  await v.page.waitForTimeout(400);
+  assert.equal(await v.chat.locator('input[type=text]').inputValue(), 'Ada Lov');
+  await v.page.waitForFunction(() => document.getElementById('a').chat?.hub?.closed === false, null, { timeout: 15_000 });
+  assert.equal(await v.chat.locator('input[type=text]').inputValue(), 'Ada Lov');
+});
+
+test('a visitor’s key is set on the element, never read from it', { skip, timeout: 30_000 }, async () => {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(`${base}/demo/index.html`);
+  assert.equal(await page.evaluate(() => document.createElement('uplink-chat').keys), undefined);
 });

@@ -104,6 +104,7 @@ header { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 
 .embed-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 12px; margin: 0; }
 .embed-fields dt { color: var(--ink-3); font-size: 11px; }
 .embed-fields dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.embed-actions .embed-host { margin-left: 6px; color: inherit; font-weight: 400; opacity: .7; }
 .embed-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .embed-actions button { padding: 5px 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .embed-actions button:first-child { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }

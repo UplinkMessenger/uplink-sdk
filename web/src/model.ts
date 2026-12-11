@@ -223,13 +223,17 @@ export function backoff(tries: number, jitter = Math.random()): number {
   return Math.round(base * (0.8 + 0.4 * jitter));
 }
 
-/** What a page writes to embed a space's chat. */
-export function embedSnippet(o: { script: string; link: string; mode?: string; theme?: string; height?: string }): string {
+/**
+ * What a page writes to embed a space's chat. With `integrity` the visitor's browser runs the script only where it is
+ * byte for byte the one named, so `script` is then a file that never changes.
+ */
+export function embedSnippet(o: { script: string; integrity?: string; link: string; mode?: string; theme?: string; height?: string }): string {
   const attrs = [`space="${attr(o.link)}"`];
   if (o.mode && o.mode !== 'chat') attrs.push(`mode="${attr(o.mode)}"`);
   if (o.theme && o.theme !== 'auto') attrs.push(`theme="${attr(o.theme)}"`);
   const style = o.height ? ` style="height: ${attr(o.height)}"` : '';
-  return `<script src="${attr(o.script)}" defer></script>\n<uplink-chat ${attrs.join(' ')}${style}></uplink-chat>`;
+  const pinned = o.integrity ? ` integrity="${attr(o.integrity)}" crossorigin="anonymous"` : '';
+  return `<script src="${attr(o.script)}"${pinned} defer></script>\n<uplink-chat ${attrs.join(' ')}${style}></uplink-chat>`;
 }
 
 function attr(s: string): string {
@@ -269,10 +273,11 @@ export function threadsOf(messages: readonly Message[]): Map<string, ThreadInfo>
 
 /**
  * Whether `m` is drawn in the main list: it isn't in a thread, or it is in one whose message isn't held (from before
- * the history reaches), so it isn't lost.
+ * the history reaches), so it isn't lost. In a feed only posts are drawn: a comment whose post isn't held stays out of
+ * the list, or anyone who may only comment could post by naming a post that isn't there.
  */
-export function inMain(m: Message, held: (id: string) => boolean): boolean {
-  return !m.thread || !held(m.thread);
+export function inMain(m: Message, held: (id: string) => boolean, feed = false): boolean {
+  return !m.thread || (!feed && !held(m.thread));
 }
 
 /** What the button under a message says: a feed's post's comments, or a chat message's thread's replies. */
