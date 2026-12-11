@@ -7,7 +7,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use hmac::{Hmac, Mac};
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{PublicKey, SecretKey};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
@@ -35,7 +35,12 @@ impl std::fmt::Debug for Keys {
 impl Keys {
     /// A new key pair.
     pub fn generate() -> Self {
-        Self::from_secret(SecretKey::random(&mut rand::rngs::OsRng))
+        // 32 bytes from the system, drawn again in the one case in 2^32 that they are not a number on the curve.
+        loop {
+            if let Ok(keys) = Self::from_scalar(&random_bytes(32)) {
+                return keys;
+            }
+        }
     }
 
     /// The pair whose private half is these 32 bytes.
@@ -55,7 +60,7 @@ impl Keys {
     }
 
     fn from_secret(secret: SecretKey) -> Self {
-        let point = secret.public_key().to_encoded_point(true);
+        let point = secret.public_key().to_sec1_point(true);
         let mut public = [0u8; 33];
         public.copy_from_slice(point.as_bytes());
         Keys { secret, public }
