@@ -1,4 +1,4 @@
-# @satellite-im/uplink-sdk
+# @uplinkmessenger/uplink-sdk
 
 Uplink for JavaScript and TypeScript: spaces, their chat and roles, sealed end to end. Runs in the browser, Node 22 or
 later, Deno and Bun; elsewhere pass a `WebSocket` in (`Hub.connect(url, keys, device, { WebSocket })`).
@@ -8,7 +8,7 @@ Held byte for byte to the Uplink app and the Rust core by the repository's share
 in the app and the other way round.
 
 ```ts
-import { Keys, Space, Hub, SpaceChat } from '@satellite-im/uplink-sdk';
+import { Keys, Space, Hub, SpaceChat } from '@uplinkmessenger/uplink-sdk';
 
 const keys = Keys.fromHex(process.env.PLATFORM_KEY!);   // or Keys.generate(), then keep keys.scalarHex
 const space = Space.fromLink(process.env.LOBBY_LINK!); // or Space.create('Lobby', keys)
@@ -24,6 +24,14 @@ await chat.send('Welcome!');
 chat.setRole(someoneId, 'moderator');
 chat.ban(spammerId);
 ```
+
+A message, an edit, a deletion and a kick are signed by whoever says them, and `message.signed` says whether a
+message was: its `from` is then the key that signed it, whatever the relay said. What is believed is in
+[`PROTOCOL.md`](../PROTOCOL.md).
+
+`Hub.connect` refuses `ws://` to another machine and a hub with only the older sign-in, which another hub could answer
+as you: `{ allowInsecure: true }` and `{ allowV1: true }` take them. JSON that a roster or a message is read from goes
+through `parse`, not `JSON.parse`, which can't tell `1.0` from `1`.
 
 ## What is in it
 

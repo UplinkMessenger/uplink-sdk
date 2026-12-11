@@ -3,27 +3,95 @@
  * space's key, where messages, edits, deletions, the roster and moderation are said. Each packet is JSON with its kind
  * in `t`.
  *
+ * Who wrote what: a message, an edit, a deletion and a kick are signed by whoever says them (`PROTOCOL.md`, and
+ * {@link signPacket} here), so neither the relay nor another member can say one in someone's name. What an app that
+ * doesn't sign yet writes is read as before: its writer is the one the hub says sent it.
+ *
  * History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
  * joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
- * answers (`hist`), so one copy comes back, not one from each.
+ * answers (`hist`), so one copy comes back, not one from each. A signed message in an answer is read by its own
+ * signature; an unsigned one only from an answerer who may manage the space.
  */
-import { open as openSealed, randomBytes, seal, toHex, utf8 } from './crypto.ts';
+import { type Keys, fromHex, idOf, open as openSealed, randomBytes, seal, toHex, utf8, verify } from './crypto.ts';
 import { type Embed, type EmbedInput, EMBEDS_MOST, checkEmbed, embedFallback, embedJson, embedOf, embedsOf } from './embed.ts';
 import { Emitter } from './emitter.ts';
 import type { Hub, HubEvent } from './hub.ts';
-import { stringify } from './json.ts';
-import { type Perm, permToWrite, Role, Roster } from './roster.ts';
+import { isObject, parse, stringify } from './json.ts';
+import { permToWrite, Role, Roster } from './roster.ts';
 import type { Space } from './space.ts';
+import {
+  AHEAD_MOST_MS, MESSAGE_DEPTH_MOST, NAME_MOST, VERSION_MOST, WORDS_MOST, cut, depth, first, intIn, isHex, timeOf, trim,
+} from './text.ts';
 
 /** The most messages kept here and handed to someone catching up. */
 export const KEEP = 5000;
 const ANSWER_MOST = 1000;
 /** The most bytes in a message as said, to go in one of the hub's packets (64 KB, sealed) and one lot of a history. */
 export const MESSAGE_MOST = 48_000;
+/**
+ * A history's entry for a signed message carries the message's own fields too, for readers that don't know signed
+ * packets, where it stays under this many bytes.
+ */
+const BOTH_MOST = 24_000;
+/** The most bytes in one entry of a history: with more it fits no packet, and the hub closes whoever sends it. */
+const ENTRY_MOST = 64_000;
+/** The most messages waiting for the post their thread hangs from. */
+const WAITING_MOST = 1000;
+/** The most people held as here. */
+export const PRESENT_MOST = 1000;
+/**
+ * How often one asker's catching up is answered: this many times in this many milliseconds (a device coming back after
+ * a dropped connection asks again).
+ */
+const ANSWERS_MOST = 3;
+const ANSWERS_IN = 30_000;
 
 type Json = Record<string, unknown>;
 
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+/**
+ * What a signed packet signs: `ghost-hangout signed v1|<chat room>|<kind>|` and `fields`, the packet's fields as a
+ * compact JSON object with the signer's public key in `k` (and no `t` or `sg`).
+ */
+export function signedMessage(room: string, kind: string, fields: string): Uint8Array {
+  return utf8(`ghost-hangout signed v1|${room}|${kind}|${fields}`);
+}
+
+/**
+ * A packet of `kind` (`msg`, `edit`, `del`, `kick`) signed by `keys` for the chat room `room`: the text said in the
+ * room, `{"t":"<kind>","sg":"<signature>",` and then `fields` (with `k` added) without its first brace.
+ */
+export function signPacket(keys: Keys, room: string, kind: string, fields: Record<string, unknown>): string {
+  const { t: _t, sg: _sg, ...rest } = fields;
+  const body = stringify({ ...rest, k: keys.publicHex });
+  return `{"t":"${kind}","sg":"${toHex(keys.sign(signedMessage(room, kind, body)))}",${body.slice(1)}`;
+}
+
+/**
+ * Reads a signed packet's text (`clear`) of `kind` said in `room`: its fields and the name of whoever signed it, or
+ * null where it is not exactly what {@link signPacket} writes or its signature doesn't check out.
+ */
+export function openSigned(clear: string, kind: string, room: string): { fields: Record<string, unknown>; writer: string } | null {
+  const head = `{"t":"${kind}","sg":"`;
+  if (!clear.startsWith(head)) return null;
+  const sig = clear.slice(head.length, head.length + 128);
+  const after = head.length + 128;
+  if (!isHex(sig, 128) || !clear.startsWith('",', after)) return null;
+  const body = `{${clear.slice(after + 2)}`;
+  const fields = objectOf(body);
+  if (!fields || 't' in fields || 'sg' in fields || !isHex(fields.k, 66)) return null;
+  const key = fromHex(fields.k);
+  return verify(key, signedMessage(room, kind, body), fromHex(sig)) ? { fields, writer: idOf(key) } : null;
+}
+
+/** The JSON object `text` is; null where it is not one. */
+function objectOf(text: string): Json | null {
+  try {
+    const v = parse(text);
+    return isObject(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A message in a space's chat. */
 export interface Message {
@@ -45,8 +113,20 @@ export interface Message {
   thread: string | null;
   /** Its cards ({@link Embed}): what an app built on Uplink put in it. */
   embeds: Embed[];
-  /** Everything it said, for what this library doesn't read yet (files, stickers, polls…). */
+  /**
+   * Everything it said, for what this library doesn't read yet (files, stickers, polls…). A whole number written `1.0`
+   * is a `Number` object in it ({@link parse}).
+   */
   raw: Json;
+  /**
+   * Whether its writer signed it: `from` is then the name of the key that signed, whatever the relay said. Where false,
+   * `from` is only who the relay (or, in a history, a manager of the space) says wrote it.
+   */
+  signed: boolean;
+  /** The signed packet it came in, to hand on in a history. */
+  packet: string | null;
+  /** Its latest signed edit's packet, handed on after it. */
+  editPacket: string | null;
 }
 
 /** A message as said in the room: who wrote it is not in it, since the hub says who sent it. */
@@ -63,32 +143,56 @@ export function messageJson(m: Message): Json {
   return j;
 }
 
-/** A message from what `from` said; null where it is not one. */
-export function messageOf(j: Json, from: string): Message | null {
-  const { id, x, at } = j;
-  if (typeof id !== 'string' || typeof x !== 'string' || !isCount(at)) return null;
+/** Whether a message holds more than words (files, a sticker, a poll): its words are then in `w`, not `x`. */
+const hasExtras = (j: Json): boolean => 'a' in j || 'st' in j || 'pl' in j;
+
+/** A message from what `from` said; null where it is not one. From JSON text, read it with {@link parse}. */
+export function messageOf(j: unknown, from: string): Message | null {
+  if (!isObject(j) || depth(j) > MESSAGE_DEPTH_MOST) return null;
+  const { id, x } = j;
+  const at = timeOf(j.at);
+  if (typeof id !== 'string' || typeof x !== 'string' || at === null) return null;
   const embeds = embedsOf(j.em);
-  const extras = 'a' in j || 'st' in j || 'pl' in j || embeds.length > 0;
-  const text = (extras ? (typeof j.w === 'string' ? j.w : '') : x).trim();
+  const extras = hasExtras(j) || embeds.length > 0;
+  const text = trim(extras ? (typeof j.w === 'string' ? j.w : '') : x);
   if (!text && !extras) return null;
-  const th = typeof j.th === 'string' && j.th && j.th.length <= 64 && j.th !== id ? j.th : null;
-  const rp = j.rp && typeof j.rp === 'object' && typeof (j.rp as Json).id === 'string' ? ((j.rp as Json).id as string) : null;
   return {
     id,
     from,
-    name: typeof j.n === 'string' ? j.n.trim() : '',
-    text: [...text].slice(0, 4000).join(''),
+    name: typeof j.n === 'string' ? cut(j.n, NAME_MOST) : '',
+    text: first(text, WORDS_MOST),
     at,
-    edited: isCount(j.ed) ? j.ed : null,
-    replyTo: rp,
-    thread: th,
+    edited: timeOf(j.ed),
+    replyTo: isObject(j.rp) && typeof j.rp.id === 'string' ? j.rp.id : null,
+    thread: typeof j.th === 'string' && j.th && first(j.th, 64) === j.th && j.th !== id ? j.th : null,
     embeds,
     raw: j,
+    signed: false,
+    packet: null,
+    editPacket: null,
   };
 }
 
-function stored(m: Message): Json {
-  return { ...(m.raw && typeof m.raw === 'object' ? m.raw : messageJson(m)), f: m.from };
+const sizeOf = (j: Json): number => utf8(stringify(j)).length;
+
+/**
+ * What a history says of `m`: a signed message by its packet (and its latest signed edit after it), with its own fields
+ * beside the packet where that stays small, for readers that don't know signed packets.
+ */
+function stored(m: Message): Json[] {
+  let j: Json = { ...(isObject(m.raw) ? m.raw : messageJson(m)), f: m.from };
+  if (m.edited !== null) {
+    // The words as they stand now: what a reader that knows no packets shows.
+    j.x = messageJson(m).x;
+    // A message with files, a sticker, a poll or cards has its words in `w` ({@link messageOf}).
+    if (hasExtras(j) || 'em' in j) j.w = m.text;
+    j.ed = m.edited;
+  }
+  if (m.packet === null) return [j];
+  for (const k of ['k', 't', 'sg']) delete j[k];
+  j.p = m.packet;
+  if (sizeOf(j) > BOTH_MOST) j = { f: m.from, p: m.packet };
+  return m.editPacket === null ? [j] : [j, { f: m.from, p: m.editPacket }];
 }
 
 /** Someone in the space's chat. */
@@ -132,6 +236,11 @@ export class SpaceChat {
   #messages: Message[] = [];
   #byId = new Map<string, Message>();
   #present = new Map<string, Person>();
+  /** Messages in a thread whose post isn't held yet, by that post's id. */
+  #waiting = new Map<string, Message[]>();
+  #waitingCount = 0;
+  /** When each asker's catching up was last answered. */
+  #answered = new Map<string, number[]>();
   #events = new Emitter<ChatEvent>();
   #off: () => void;
 
@@ -140,7 +249,7 @@ export class SpaceChat {
     this.space = space;
     this.room = space.chatRoom;
     this.#name = name;
-    this.#roster = Roster.first(space.owner, space.kind);
+    this.#roster = space.owner ? Roster.firstIn(space.owner, space.kind, this.room) : Roster.first('', space.kind);
     // Listen before joining: the room's kept packets come right after the join's answer.
     this.#off = hub.on((e) => this.#hubSaid(e));
   }
@@ -153,7 +262,7 @@ export class SpaceChat {
   static async open(hub: Hub, space: Space, name: string, options: { roster?: Roster | null } = {}): Promise<SpaceChat> {
     const chat = new SpaceChat(hub, space, name);
     const held = options.roster;
-    if (held && held.version > chat.#roster.version && held.trustedFor(space.owner)) chat.#roster = held.clone();
+    if (held && held.newerThan(chat.#roster) && held.trustedIn(space.owner, chat.room)) chat.#roster = held.clone();
     try {
       await hub.join(chat.room, space.chatToken);
     } catch (err) {
@@ -197,7 +306,7 @@ export class SpaceChat {
 
   /** Writes under `name` from now on, and tells everyone here. */
   rename(name: string): void {
-    this.#name = name.trim();
+    this.#name = cut(name, NAME_MOST);
     this.#greet(null, false);
   }
 
@@ -238,8 +347,49 @@ export class SpaceChat {
     return true;
   }
 
+  /**
+   * Takes `m` where the roster lets its writer write it, its thread's post held (or holds it for later where the post
+   * isn't here yet). Answers what was added: itself, and the comments that were waiting for it.
+   */
+  #admit(m: Message): Message[] {
+    if (this.#byId.has(m.id) || m.at > Date.now() + AHEAD_MOST_MS) return [];
+    if (m.thread === null) {
+      if (!this.#roster.can(m.from, 'chat') || !this.#add(m)) return [];
+      const lot = this.#waiting.get(m.id) ?? [];
+      this.#waiting.delete(m.id);
+      this.#waitingCount -= lot.length;
+      return [m, ...lot.filter((c) => this.#roster.can(c.from, 'comment') && this.#add(c))];
+    }
+    const post = this.#byId.get(m.thread);
+    // A thread hangs from a post, not from a comment.
+    if (post) return post.thread === null && this.#roster.can(m.from, 'comment') && this.#add(m) ? [m] : [];
+    const lot = this.#waiting.get(m.thread);
+    if (this.#waitingCount < WAITING_MOST && !lot?.some((w) => w.id === m.id)) {
+      this.#waitingCount++;
+      if (lot) lot.push(m);
+      else this.#waiting.set(m.thread, [m]);
+    }
+    return [];
+  }
+
+  /** Takes a message where the roster and its thread let it in, and tells of it (and of the comments it let in). */
+  #take(m: Message): void {
+    for (const message of this.#admit(m)) this.#events.emit({ type: 'message', message });
+  }
+
   #say(what: Json, keep: boolean, to: string | null): void {
-    const sealed = seal(this.space.key, utf8(stringify(what)));
+    this.#sayText(stringify(what), keep, to);
+  }
+
+  /** Signs `fields` as a packet of `kind` and says it. Answers the packet's text, to hand on in a history. */
+  #saySigned(kind: string, fields: Json, keep: boolean): string {
+    const packet = signPacket(this.hub.keys, this.room, kind, fields);
+    this.#sayText(packet, keep, null);
+    return packet;
+  }
+
+  #sayText(text: string, keep: boolean, to: string | null): void {
+    const sealed = seal(this.space.key, utf8(text));
     if (to && !keep) this.hub.sendRoomTo(this.room, to, sealed);
     else this.hub.sendRoom(this.room, sealed, keep);
   }
@@ -257,7 +407,7 @@ export class SpaceChat {
   #askSync(): void {
     const since = this.#messages.at(-1)?.at ?? 0;
     try {
-      this.#say({ t: 'sync?', since, v: this.#roster.version, av: 0, pv: 0 }, false, null);
+      this.#say({ t: 'sync?', since, v: this.#roster.version, e: this.#roster.epoch, av: 0, pv: 0 }, false, null);
     } catch {
       // closed
     }
@@ -269,13 +419,15 @@ export class SpaceChat {
    * one of the hub's packets.
    */
   async send(text: string, options: { replyTo?: string; thread?: string; embeds?: EmbedInput[] } = {}): Promise<Message> {
-    const t = text.trim();
+    const t = trim(text);
     const given = options.embeds ?? [];
     if (!t && !given.length) throw new Error('nothing to send');
     if (given.length > EMBEDS_MOST) throw new Error(`a message has ${EMBEDS_MOST} embeds at most`);
     given.forEach(checkEmbed);
     // As every reader will read them: trimmed and cut.
     const embeds = given.map((e) => embedOf(embedJson(e))).filter((e): e is Embed => e !== null);
+    if (options.thread != null && this.#byId.get(options.thread)?.thread != null)
+      throw new Error('a thread hangs from a post, not from a comment');
     if (!this.#roster.can(this.#me, permToWrite(options.thread != null)))
       throw new Error(
         this.#roster.can(this.#me, 'comment')
@@ -285,19 +437,26 @@ export class SpaceChat {
     const m: Message = {
       id: toHex(randomBytes(8)),
       from: this.#me,
-      name: this.#name,
-      text: [...t].slice(0, 4000).join(''),
+      name: cut(this.#name, NAME_MOST),
+      text: first(t, WORDS_MOST),
       at: Date.now(),
       edited: null,
       replyTo: options.replyTo ?? null,
       thread: options.thread ?? null,
       embeds,
       raw: {},
+      signed: true,
+      packet: null,
+      editPacket: null,
     };
-    m.raw = messageJson(m);
-    if (utf8(stringify(m.raw)).length > MESSAGE_MOST) throw new Error(`too big: a message is ${MESSAGE_MOST} bytes at most`);
-    this.#say({ t: 'msg', ...messageJson(m) }, true, null);
-    this.#add(m);
+    const fields = messageJson(m);
+    if (sizeOf(fields) > MESSAGE_MOST) throw new Error(`too big: a message is ${MESSAGE_MOST} bytes at most`);
+    // With its signer's key, which nests nothing.
+    if (depth(fields) > MESSAGE_DEPTH_MOST)
+      throw new Error(`too deep: a message nests ${MESSAGE_DEPTH_MOST} objects and lists at most`);
+    m.packet = this.#saySigned('msg', fields, true);
+    m.raw = { ...fields, k: this.hub.keys.publicHex };
+    this.#admit(m);
     return m;
   }
 
@@ -306,10 +465,12 @@ export class SpaceChat {
     const m = this.#byId.get(id);
     if (!m) throw new Error('no such message');
     if (m.from !== this.#me) throw new Error('not allowed: only its writer edits a message');
-    const at = Date.now();
-    m.text = text.trim();
+    const x = cut(text, WORDS_MOST);
+    // Later than the last edit, or no reader would take it.
+    const at = Math.max(Date.now(), m.edited === null ? 0 : m.edited + 1);
+    m.editPacket = this.#saySigned('edit', { id, x, ed: at }, true);
+    m.text = x;
     m.edited = at;
-    this.#say({ t: 'edit', id, x: text.trim(), ed: at }, true, null);
   }
 
   /** Takes a message away: one's own, or anyone's below one with the right to manage messages. */
@@ -318,7 +479,7 @@ export class SpaceChat {
     const r = this.#roster;
     if (m && !(m.from === this.#me || r.isOwner(this.#me) || (r.can(this.#me, 'manageMessages') && r.outranks(this.#me, m.from))))
       throw new Error("not allowed: you can't delete that message");
-    this.#say({ t: 'del', id }, true, null);
+    this.#saySigned('del', { id }, true);
     this.#drop(id);
   }
 
@@ -327,13 +488,20 @@ export class SpaceChat {
     this.#say({ t: 'typing', on }, false, null);
   }
 
-  /** Signs and says a new roster, made by `change` from the one held. Only the owner and admins can. */
+  /**
+   * Signs and says a new roster, made by `change` from the one held. Only the owner and admins can; the owner's always
+   * replaces whatever an admin signed before it (it starts a new epoch: {@link Roster.nextBy}).
+   */
   updateRoster(change: (r: Roster) => void): Roster {
     if (!this.#roster.canManage(this.#me)) throw new Error('not allowed: only the owner and admins change the roles');
-    const n = this.#roster.next();
+    const n = this.#roster.nextBy(this.#me);
+    const { epoch, version } = n;
     change(n);
+    n.epoch = epoch;
+    n.version = version;
     const signed = n.signedBy(this.hub.keys);
-    if (!signed.trustedFor(this.space.owner)) throw new Error('not allowed: that roster would not be believed');
+    if (!signed.trustedIn(this.space.owner, this.room) || !signed.newerThan(this.#roster))
+      throw new Error('not allowed: that roster would not be believed');
     this.#say({ t: 'roster', r: signed.toJson() }, true, null);
     this.#takeRoster(signed);
     return signed;
@@ -344,7 +512,7 @@ export class SpaceChat {
     if (!this.#roster.can(this.#me, 'ban') || !this.#roster.outranks(this.#me, id))
       throw new Error("not allowed: you can't ban them");
     this.updateRoster((r) => r.banned.add(id));
-    this.#say({ t: 'kick', to: id }, false, null);
+    this.#saySigned('kick', { to: id }, false);
   }
 
   /** Lets `id` back in. */
@@ -388,7 +556,7 @@ export class SpaceChat {
   remove(id: string): void {
     if (!this.#roster.can(this.#me, 'removeMembers') || !this.#roster.outranks(this.#me, id))
       throw new Error("not allowed: you can't remove them");
-    this.#say({ t: 'kick', to: id }, false, null);
+    this.#saySigned('kick', { to: id }, false);
   }
 
   /** Leaves the chat's room. */
@@ -418,99 +586,148 @@ export class SpaceChat {
     return lowest === null || this.#me <= lowest;
   }
 
+  /** Whether `asker`'s catching up may be answered now: {@link ANSWERS_MOST} times in {@link ANSWERS_IN}. */
+  #mayAnswer(asker: string): boolean {
+    const now = performance.now();
+    const lately = (t: number) => now - t < ANSWERS_IN;
+    if (!this.#answered.has(asker) && this.#answered.size >= PRESENT_MOST) {
+      for (const [id, times] of this.#answered) if (!times.some(lately)) this.#answered.delete(id);
+      if (this.#answered.size >= PRESENT_MOST) return false;
+    }
+    const times = (this.#answered.get(asker) ?? []).filter(lately);
+    const may = times.length < ANSWERS_MOST;
+    if (may) times.push(now);
+    this.#answered.set(asker, times);
+    return may;
+  }
+
   #heard(from: string, payload: Uint8Array): void {
-    const clear = openSealed(this.space.key, payload);
-    if (!clear) return;
-    let m: Json;
+    const sealed = openSealed(this.space.key, payload);
+    if (!sealed) return;
+    let clear: string;
     try {
-      m = JSON.parse(new TextDecoder().decode(clear));
+      // As it is or not at all: a signature is over these very bytes.
+      clear = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(sealed);
     } catch {
       return;
     }
-    if (!m || typeof m !== 'object') return;
+    const m = objectOf(clear);
+    if (!m) return;
+    if (typeof m.to === 'string' && m.to !== this.#me) return;
+    if (this.#roster.banned.has(from)) return;
+    this.#read(m, clear, from);
+  }
+
+  /**
+   * Reads one packet (`said`, whose text is `clear`) that `from` sent: where it is signed, its writer is who signed it
+   * and its fields are the signed ones; where not, its writer is `from` (or, in a history, who it names).
+   */
+  #read(said: Json, clear: string, from: string): void {
+    const kind = typeof said.t === 'string' ? said.t : '';
+    const signed = 'sg' in said;
+    const opened = signed ? openSigned(clear, kind, this.room) : { fields: said, writer: from };
+    if (!opened) return;
+    const { fields: m, writer } = opened;
     const me = this.#me;
-    if (typeof m.to === 'string' && m.to !== me) return;
     const roster = this.#roster;
-    if (roster.banned.has(from)) return;
-    const can = (p: Perm) => roster.can(from, p);
-    switch (m.t) {
+    // Banned, whoever hands on what they signed.
+    if (signed && roster.banned.has(writer)) return;
+    switch (kind) {
       case 'typing':
-        if (from !== me) this.#events.emit({ type: 'typing', id: from, on: m.on === true });
+        if (writer !== me) this.#events.emit({ type: 'typing', id: writer, on: m.on === true });
         break;
       case 'hi': {
-        if (from === me) break;
+        if (writer === me) break;
+        if (this.#present.size >= PRESENT_MOST && !this.#present.has(writer)) break;
         const p: Person = {
-          id: from,
-          name: typeof m.n === 'string' ? m.n.trim() : '',
-          username: typeof m.u === 'string' ? m.u : null,
+          id: writer,
+          name: typeof m.n === 'string' ? cut(m.n, NAME_MOST) : '',
+          username: typeof m.u === 'string' ? cut(m.u, NAME_MOST) : null,
         };
-        this.#present.set(from, p);
+        this.#present.set(writer, p);
         this.#events.emit({ type: 'hello', person: p });
-        if (m.q === true) this.#greet(from, false);
+        if (m.q === true) this.#greet(writer, false);
         break;
       }
       case 'msg': {
-        const msg = messageOf(m, from);
-        if (msg && can(permToWrite(msg.thread != null)) && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+        const msg = messageOf(m, writer);
+        if (msg) this.#take({ ...msg, signed, packet: signed ? clear : null });
         break;
       }
-      case 'hist':
+      case 'hist': {
+        const fromManager = roster.canManage(from);
         for (const j of Array.isArray(m.m) ? m.m : []) {
-          if (!j || typeof j !== 'object' || typeof j.f !== 'string') continue;
-          // The writer a history names is held to the roster as a live message's is.
+          if (!isObject(j)) continue;
+          if (typeof j.p === 'string') {
+            // Signed: read as it would be said live, by its own signature.
+            const inner = objectOf(j.p);
+            if (inner && 'sg' in inner && (inner.t === 'msg' || inner.t === 'edit')) this.#read(inner, j.p, from);
+            continue;
+          }
+          // Unsigned: the writer it names is only the answerer's word, taken from who may manage the space.
+          if (!fromManager || typeof j.f !== 'string') continue;
           const msg = messageOf(j, j.f);
-          if (msg && roster.can(j.f, permToWrite(msg.thread != null)) && this.#add(msg)) this.#events.emit({ type: 'message', message: msg });
+          if (msg) this.#take(msg);
         }
         break;
+      }
       case 'edit': {
-        const { id, x, ed } = m;
-        if (typeof id !== 'string' || typeof x !== 'string' || !isCount(ed)) break;
+        const { id, x } = m;
+        const at = timeOf(m.ed);
+        if (typeof id !== 'string' || typeof x !== 'string' || at === null || at > Date.now() + AHEAD_MOST_MS) break;
         const msg = this.#byId.get(id);
-        if (msg && msg.from === from) {
-          msg.text = x.trim();
-          msg.edited = ed;
-          this.#events.emit({ type: 'edited', id, text: x.trim() });
+        if (msg && msg.from === writer && (signed || !msg.signed) && at > (msg.edited ?? 0)) {
+          msg.text = cut(x, WORDS_MOST);
+          msg.edited = at;
+          msg.editPacket = signed ? clear : null;
+          this.#events.emit({ type: 'edited', id, text: msg.text });
         }
         break;
       }
       case 'del': {
-        if (typeof m.id !== 'string') break;
-        const msg = this.#byId.get(m.id);
-        if (msg && (msg.from === from || roster.isOwner(from) || (can('manageMessages') && roster.outranks(from, msg.from))))
-          this.#drop(m.id);
+        const msg = typeof m.id === 'string' ? this.#byId.get(m.id) : undefined;
+        if (
+          msg &&
+          (signed || !msg.signed) &&
+          (msg.from === writer ||
+            roster.isOwner(writer) ||
+            (roster.can(writer, 'manageMessages') && roster.outranks(writer, msg.from)))
+        )
+          this.#drop(msg.id);
         break;
       }
       case 'roster': {
         const r = Roster.fromJson(m.r);
-        if (r && r.version > roster.version && r.trustedFor(this.space.owner)) this.#takeRoster(r);
+        if (r && r.newerThan(roster) && r.trustedIn(this.space.owner, this.room)) this.#takeRoster(r);
         break;
       }
       case 'kick':
-        if (m.to === me && can('removeMembers') && roster.outranks(from, me)) {
+        if (m.to === me && roster.can(writer, 'removeMembers') && roster.outranks(writer, me)) {
           this.#events.emit({ type: 'removed', banned: roster.banned.has(me) });
           this.close();
         }
         break;
       case 'sync?':
-        if (from !== me) this.#answerSync(from, m, roster);
+        if (writer !== me && this.#mayAnswer(writer)) this.#answerSync(writer, m, roster);
         break;
     }
   }
 
   #answerSync(from: string, m: Json, roster: Roster): void {
     if (this.#answers(from)) {
-      const since = isCount(m.since) ? m.since : 0;
+      const since = timeOf(m.since) ?? 0;
       const have = Array.isArray(m.have) ? new Set(m.have.filter((x): x is string => typeof x === 'string')) : null;
-      const fromAt = isCount(m.from) ? m.from : 0;
+      const fromAt = timeOf(m.from) ?? 0;
       const all = this.#messages.filter((x) =>
-        have === null ? x.at > since : (x.at >= fromAt || x.at > since) && !have.has(x.id.slice(0, 12)),
+        have === null ? x.at > since : (x.at >= fromAt || x.at > since) && !have.has(first(x.id, 12)),
       );
-      const missed = all.slice(Math.max(0, all.length - ANSWER_MOST)).map(stored);
+      const missed = all.slice(Math.max(0, all.length - ANSWER_MOST)).flatMap(stored);
       // In lots that fit one packet of the relay's 64 KB.
       let lot: Json[] = [];
       let size = 0;
       for (const x of missed) {
-        const n = utf8(stringify(x)).length;
+        const n = sizeOf(x);
+        if (n > ENTRY_MOST) continue;
         if (size + n > 48_000 && lot.length) {
           this.#say({ t: 'hist', to: from, m: lot }, false, from);
           lot = [];
@@ -521,7 +738,9 @@ export class SpaceChat {
       }
       if (lot.length) this.#say({ t: 'hist', to: from, m: lot }, false, from);
     }
-    if (roster.sig && (!Number.isInteger(m.v) || roster.version > (m.v as number)))
+    const epoch = intIn(m.e, 0, VERSION_MOST) ?? 0;
+    const version = intIn(m.v, 0, VERSION_MOST) ?? -1;
+    if (roster.sig !== null && (roster.epoch > epoch || (roster.epoch === epoch && roster.version > version)))
       this.#say({ t: 'roster', to: from, r: roster.toJson() }, false, from);
   }
 }

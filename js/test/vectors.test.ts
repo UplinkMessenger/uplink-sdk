@@ -4,10 +4,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   Keys, Roster, Space, conversationKey, derive, fromHex, open, sealWithNonce, signInMessage, stringify, toHex, utf8,
-  verify, embedsOf, embedJson, messageOf, messageJson, checkEmbed, permToWrite, Role,
+  verify, embedsOf, embedJson, messageOf, messageJson, checkEmbed, permToWrite, Role, embedLink, openSigned, parse, signPacket,
 } from '../src/index.ts';
 
-const v = JSON.parse(readFileSync(new URL('../../vectors/core.json', import.meta.url), 'utf8'));
+const text = readFileSync(new URL('../../vectors/core.json', import.meta.url), 'utf8');
+const v = JSON.parse(text);
+
+test('the strict reader reads the vectors as JSON.parse does', () => {
+  assert.deepEqual(parse(text), v);
+});
 
 test('keys and names', () => {
   for (const k of v.keys) {
@@ -127,4 +132,44 @@ test('embeds: what a reader would leave off is refused', () => {
     { kind: 'trade', title: 'x', data: { a: 'x'.repeat(2048) } },
   ])
     assert.throws(() => checkEmbed(bad), JSON.stringify(bad));
+});
+
+test('signed packets: the same text, read back to their writer, and nothing else read', () => {
+  const s = v.signed_packets;
+  const keys = Keys.fromHex(v.keys[0].scalar);
+  for (const p of s.packets) {
+    assert.equal(signPacket(keys, s.room, p.kind, p.fields), p.packet);
+    const { fields, writer } = openSigned(p.packet, p.kind, s.room)!;
+    assert.equal(writer, p.writer);
+    assert.deepEqual(fields, { ...p.fields, k: keys.publicHex });
+  }
+  for (const r of s.reads) assert.equal(openSigned(r.packet, r.kind, r.room) !== null, r.reads, `${r.kind} in ${r.room}: ${r.packet}`);
+});
+
+test('rosters of form 2: believed in their own space alone, and written back to the same bytes', () => {
+  const { owner, room, rosters } = v.rosters_v2;
+  const signers = v.keys.map((k: { scalar: string }) => Keys.fromHex(k.scalar));
+  for (const x of rosters) {
+    const r = Roster.fromJson(x.json)!;
+    assert.deepEqual([r.epoch, r.version, r.room], [x.epoch, x.version, room]);
+    assert.equal(new TextDecoder().decode(r.signedBytes()), x.signed);
+    assert.equal(stringify(r.toJson()), JSON.stringify(x.json));
+    assert.ok(r.trustedIn(owner, room));
+    assert.ok(!r.trustedIn(owner, 'cd'.repeat(16)) && !r.trustedFor(owner));
+    const signer = signers.find((k: Keys) => k.id === r.by)!;
+    assert.deepEqual(r.signedBy(signer).toJSON(), x.json, 'RFC 6979: the same signatures');
+  }
+});
+
+test('JSON text: what is a roster, a message, a card\'s link', () => {
+  const { owner, room } = v.rosters_v2;
+  for (const c of v.reads.rosters) assert.equal(Roster.fromJson(parse(c.text))?.trustedIn(owner, room) ?? false, c.reads, c.text);
+  for (const c of v.reads.messages) {
+    const m = messageOf(parse(c.text), 'someone');
+    assert.equal(m !== null, c.reads, c.text);
+    assert.equal(m?.text ?? null, c.words);
+    assert.equal(m?.thread ?? null, c.thread);
+  }
+  for (const t of v.reads.not_json) assert.throws(() => parse(t), SyntaxError, t);
+  for (const c of v.reads.links) assert.equal(embedLink(c.link) !== null, c.ok, JSON.stringify(c.link));
 });

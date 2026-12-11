@@ -4,8 +4,9 @@
  * of it; a roster is believed only where its signature checks out and its signer may manage the space.
  */
 import { type Keys, fromHex, idOf, toHex, utf8, verify } from './crypto.ts';
-import { sortedMap, stringify } from './json.ts';
+import { isObject, sortedMap, stringify } from './json.ts';
 import type { SpaceKind } from './space.ts';
+import { VERSION_MOST, intIn, isHex, isId } from './text.ts';
 
 /** What a role lets someone do. The order is the app's, and is the order a role's list is written in. */
 export const PERMS = [
@@ -110,18 +111,19 @@ export class Role {
     return m;
   }
 
-  static fromJson(j: unknown): Role | null {
-    if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
-    const o = j as Record<string, unknown>;
-    if (typeof o.id !== 'string' || typeof o.n !== 'string' || !Number.isInteger(o.r) || !Array.isArray(o.p)) return null;
-    const names = (o.p as unknown[]).map((p) => (typeof p === 'string' ? p : JSON.stringify(p)));
+  /** A role from its JSON; null where it isn't a whole one, its rank an integer of 32 bits. */
+  static fromJson(o: unknown): Role | null {
+    if (!isObject(o)) return null;
+    const rank = intIn(o.r, -2_147_483_648, 2_147_483_647);
+    if (typeof o.id !== 'string' || typeof o.n !== 'string' || rank === null || !Array.isArray(o.p)) return null;
+    const names = o.p.map((p) => (typeof p === 'string' ? p : stringify(p)));
     const c = typeof o.c === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.c) ? o.c.toLowerCase() : null;
     const rest = new Map<string, unknown>();
     for (const [k, v] of Object.entries(o)) if (!['id', 'n', 'p', 'r', 'c'].includes(k)) rest.set(k, v);
     return new Role({
       id: o.id,
       name: o.n,
-      rank: o.r as number,
+      rank,
       perms: names.filter(isPerm),
       extra: names.filter((p) => !isPerm(p)),
       color: c,
@@ -157,6 +159,15 @@ export class Roster {
   by: string | null;
   byKey: string | null;
   sig: string | null;
+  /**
+   * The space's chat room, in a roster of form 2 (`PROTOCOL.md`): what binds it, and its grants, to one space. Null in
+   * form 1, the app's, which any space of the same owner would believe.
+   */
+  room: string | null;
+  /** Form 2's epoch: only the owner starts one, and a roster of a later epoch replaces any of an earlier one. */
+  epoch: number;
+  /** The owner's signature over the epoch (128 hex), where the epoch is above 0. */
+  epochSig: string | null;
 
   constructor(init: {
     owner: string;
@@ -170,6 +181,9 @@ export class Roster {
     by?: string | null;
     byKey?: string | null;
     sig?: string | null;
+    room?: string | null;
+    epoch?: number;
+    epochSig?: string | null;
   }) {
     this.owner = init.owner;
     this.version = init.version ?? 0;
@@ -182,11 +196,19 @@ export class Roster {
     this.by = init.by ?? null;
     this.byKey = init.byKey ?? null;
     this.sig = init.sig ?? null;
+    this.room = init.room ?? null;
+    this.epoch = init.epoch ?? 0;
+    this.epochSig = init.epochSig ?? null;
   }
 
-  /** A new space's roster: the default roles, nobody assigned. */
+  /** A new space's roster in form 1: the default roles, nobody assigned. */
   static first(owner: string, kind: SpaceKind): Roster {
     return new Roster({ owner, roles: Role.defaultsFor(kind) });
+  }
+
+  /** A new space's roster in form 2, bound to its chat `room`: what every library writes from now on. */
+  static firstIn(owner: string, kind: SpaceKind, room: string): Roster {
+    return new Roster({ owner, roles: Role.defaultsFor(kind), room });
   }
 
   #ownerId(): string {
@@ -213,19 +235,36 @@ export class Roster {
     return this.#roles().find((r) => r.id === id) ?? null;
   }
 
-  /** The message an owner signs to name `id` an admin. */
+  /** The message an owner signs to name `id` an admin, in form 1 (good in every space of the owner's). */
   static grantMessage(owner: string, id: string): Uint8Array {
     return utf8(`ghost-hangout admin|${owner}|${id}`);
   }
 
-  #granted(id: string): boolean {
-    const g = this.adminGrants.get(id);
-    if (!g || !this.hasOwner) return false;
+  /** The message an owner signs to name `id` an admin of the space whose chat room is `room` (form 2). */
+  static grantMessageIn(owner: string, room: string, id: string): Uint8Array {
+    return utf8(`ghost-hangout admin v2|${owner}|${room}|${id}`);
+  }
+
+  /** The message an owner signs to start epoch `epoch` of the roster of the space whose chat room is `room`. */
+  static epochMessage(owner: string, room: string, epoch: number): Uint8Array {
+    return utf8(`ghost-hangout epoch v2|${owner}|${room}|${epoch}`);
+  }
+
+  #grantBytes(id: string): Uint8Array {
+    return this.room === null ? Roster.grantMessage(this.owner, id) : Roster.grantMessageIn(this.owner, this.room, id);
+  }
+
+  #byOwner(sig: string, message: Uint8Array): boolean {
     try {
-      return verify(fromHex(this.owner), Roster.grantMessage(this.owner, id), fromHex(g));
+      return verify(fromHex(this.owner), message, fromHex(sig));
     } catch {
       return false;
     }
+  }
+
+  #granted(id: string): boolean {
+    const g = this.adminGrants.get(id);
+    return g !== undefined && this.hasOwner && this.#byOwner(g, this.#grantBytes(id));
   }
 
   /** The role `id` holds. */
@@ -262,7 +301,7 @@ export class Roster {
   }
 
   #body(): Map<string, unknown> {
-    return new Map<string, unknown>([
+    const m = new Map<string, unknown>([
       ['o', this.owner],
       ['v', this.version],
       ['roles', this.roles.map((r) => r.toJson())],
@@ -272,14 +311,24 @@ export class Roster {
       ['m', [...this.muted].sort()],
       ['n', this.newcomer],
     ]);
+    if (this.room !== null) {
+      m.set('rm', this.room);
+      m.set('sv', 2);
+      m.set('e', this.epoch);
+      if (this.epoch > 0) m.set('es', this.epochSig);
+    }
+    return m;
   }
 
-  /** What is signed: `ghost-hangout roster|` and the roster as JSON, its signer in it. */
+  /**
+   * What is signed: `ghost-hangout roster|` (form 1) or `ghost-hangout roster v2|` (form 2) and the roster as JSON, its
+   * signer in it.
+   */
   signedBytes(): Uint8Array {
     const b = this.#body();
     b.set('by', this.by);
     b.set('k', this.byKey);
-    return utf8(`ghost-hangout roster|${stringify(b)}`);
+    return utf8(`ghost-hangout roster${this.room === null ? '' : ' v2'}|${stringify(b)}`);
   }
 
   /** As said in a space's chat, ready for {@link stringify} (or `JSON.parse(stringify(…))` for a plain object). */
@@ -296,35 +345,81 @@ export class Roster {
     return JSON.parse(stringify(this.toJson()));
   }
 
-  static fromJson(j: unknown): Roster | null {
-    if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
-    const o = j as Record<string, unknown>;
-    if (typeof o.o !== 'string' || !Number.isInteger(o.v)) return null;
-    const str = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
-    const strs = (v: unknown) =>
-      new Map<string, string>(
-        v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v).map(([k, x]) => [k, str(x)]) : [],
-      );
-    const set = (v: unknown) => new Set<string>(Array.isArray(v) ? v.map(str) : []);
-    const opt = (v: unknown) => (typeof v === 'string' ? v : null);
-    return new Roster({
-      owner: o.o,
-      version: o.v as number,
-      roles: Array.isArray(o.roles) ? o.roles.map(Role.fromJson).filter((r): r is Role => r !== null) : [],
-      assigned: strs(o.a),
-      adminGrants: strs(o.g),
-      banned: set(o.b),
-      muted: set(o.m),
-      newcomer: typeof o.n === 'string' ? o.n : Role.MEMBER,
-      by: opt(o.by),
-      byKey: opt(o.k),
-      sig: opt(o.s),
-    });
+  /**
+   * A roster from its JSON, read strictly (`PROTOCOL.md`): every id 32 lowercase hex digits, every number an integer in
+   * its range, every role whole. Null for anything else. From JSON text, read it with {@link parse}: `JSON.parse` can't
+   * tell `1.0` from `1`.
+   */
+  static fromJson(o: unknown): Roster | null {
+    if (!isObject(o)) return null;
+    const version = intIn(o.v, 0, VERSION_MOST);
+    if (version === null || !(o.o === '' || isHex(o.o, 66))) return null;
+    const ids = (v: unknown = {}): Map<string, string> | null =>
+      isObject(v) && Object.entries(v).every(([k, x]) => isId(k) && typeof x === 'string')
+        ? new Map(Object.entries(v) as [string, string][])
+        : null;
+    const set = (v: unknown = []): string[] | null => (Array.isArray(v) && v.every(isId) ? v : null);
+    const assigned = ids(o.a);
+    const adminGrants = ids(o.g);
+    const banned = set(o.b);
+    const muted = set(o.m);
+    if (!assigned || !adminGrants || !banned || !muted) return null;
+    const roles: Role[] = [];
+    if (o.roles !== undefined) {
+      if (!Array.isArray(o.roles)) return null;
+      for (const j of o.roles) {
+        const r = Role.fromJson(j);
+        if (!r) return null;
+        roles.push(r);
+      }
+    }
+    const { n: newcomer = Role.MEMBER, by = null, k: byKey = null, s: sig = null } = o;
+    const said = (v: unknown): v is string | null => v === null || typeof v === 'string';
+    if (typeof newcomer !== 'string' || !said(by) || !said(byKey) || !said(sig)) return null;
+    // Form 2 says so with `sv`; form 1 has none of its fields.
+    let room: string | null = null;
+    let epoch = 0;
+    let epochSig: string | null = null;
+    if (o.sv === undefined) {
+      if (o.rm !== undefined || o.e !== undefined || o.es !== undefined) return null;
+    } else {
+      const e = intIn(o.e, 0, VERSION_MOST);
+      if (o.sv !== 2 || !isHex(o.rm, 32) || e === null) return null;
+      if (e > 0) {
+        if (!isHex(o.es, 128)) return null;
+        epochSig = o.es;
+      } else if (o.es !== undefined) return null;
+      room = o.rm;
+      epoch = e;
+    }
+    return new Roster({ owner: o.o, version, roles, assigned, adminGrants, banned, muted, newcomer, by, byKey, sig, room, epoch, epochSig });
   }
 
-  /** Whether this roster is to be believed for a space owned by `owner`. */
+  /**
+   * Whether this roster, in form 1, is to be believed for a space owned by `owner`. A roster of form 2 is believed only
+   * in its space: {@link Roster.trustedIn}.
+   */
   trustedFor(owner: string): boolean {
+    return this.room === null && this.#believed(owner);
+  }
+
+  /**
+   * Whether this roster is to be believed in the space owned by `owner` whose chat room is `room`: form 1 as {@link
+   * Roster.trustedFor}, form 2 only where it names this room and its epoch is the owner's.
+   */
+  trustedIn(owner: string, room: string): boolean {
+    if (this.room === null) return this.#believed(owner);
+    if (this.room !== room) return false;
+    const epochOk =
+      this.epochSig === null
+        ? this.epoch === 0
+        : this.epoch > 0 && this.#byOwner(this.epochSig, Roster.epochMessage(this.owner, room, this.epoch));
+    return epochOk && this.#believed(owner);
+  }
+
+  #believed(owner: string): boolean {
     if (!owner || this.owner !== owner) return false;
+    if (intIn(this.version, 0, VERSION_MOST) === null || intIn(this.epoch, 0, VERSION_MOST) === null) return false;
     if (!this.by || !this.byKey || !this.sig) return false;
     let k: Uint8Array, s: Uint8Array;
     try {
@@ -351,19 +446,52 @@ export class Roster {
     });
   }
 
-  /** The next version, unsigned: change what you like, then {@link Roster.signedBy}. */
+  /**
+   * Whether this roster replaces `held`: its epoch and then its version are greater, and it is not form 1 where a signed
+   * roster of form 2 is held. Both are taken to be believed already.
+   */
+  newerThan(held: Roster): boolean {
+    if (held.room !== null && held.sig !== null && this.room === null) return false;
+    return this.epoch > held.epoch || (this.epoch === held.epoch && this.version > held.version);
+  }
+
+  /**
+   * The next version, unsigned: change what you like, then {@link Roster.signedBy}. Stays at {@link VERSION_MOST} there:
+   * {@link Roster.nextBy} says whether going on is allowed.
+   */
   next(): Roster {
     const n = this.clone();
-    n.version = this.version + 1;
+    n.version = Math.min(this.version + 1, VERSION_MOST);
     n.by = n.byKey = n.sig = null;
     return n;
   }
 
-  /** This roster signed by `keys`. */
+  /**
+   * The next roster as `signer` (an id) may make it. In form 2 the owner always starts a new epoch, so the owner's
+   * roster replaces whatever an admin signed before it, at any version; an admin can't go past the ceiling. Throws where
+   * `signer` can't go on.
+   */
+  nextBy(signer: string): Roster {
+    if (this.room !== null && this.isOwner(signer)) {
+      if (this.epoch >= VERSION_MOST) throw new Error("not allowed: the roster's epoch is at its ceiling");
+      const n = this.next();
+      n.epoch = this.epoch + 1;
+      n.epochSig = null;
+      n.version = this.version >= VERSION_MOST ? 1 : this.version + 1;
+      return n;
+    }
+    if (this.version >= VERSION_MOST)
+      throw new Error("not allowed: the roster's version is at its ceiling: only the owner can go on");
+    return this.next();
+  }
+
+  /** This roster signed by `keys`; in form 2, signed by the owner, its epoch signed too. */
   signedBy(keys: Keys): Roster {
     const r = this.clone();
     r.by = keys.id;
     r.byKey = keys.publicHex;
+    if (r.room !== null && r.byKey === r.owner)
+      r.epochSig = r.epoch > 0 ? toHex(keys.sign(Roster.epochMessage(r.owner, r.room, r.epoch))) : null;
     r.sig = null;
     r.sig = toHex(keys.sign(r.signedBytes()));
     return r;
@@ -371,7 +499,7 @@ export class Roster {
 
   /** Names `id` an admin: only the owner can. */
   grantAdmin(owner: Keys, id: string): void {
-    this.adminGrants.set(id, toHex(owner.sign(Roster.grantMessage(this.owner, id))));
+    this.adminGrants.set(id, toHex(owner.sign(this.#grantBytes(id))));
     this.assigned.set(id, Role.ADMIN);
   }
 }

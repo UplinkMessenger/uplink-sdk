@@ -9,6 +9,7 @@
 import { type Keys, concat, fromHex, toHex, utf8 } from './crypto.ts';
 import { Emitter } from './emitter.ts';
 import { base64 } from './space.ts';
+import { trim } from './text.ts';
 
 /** Binary frames' first byte. */
 export const Kind = {
@@ -73,19 +74,41 @@ export interface ConnectOptions {
   WebSocket?: WebSocketLike;
   /** How long to wait for the hub's hello and its answer, in milliseconds. */
   timeoutMs?: number;
+  /**
+   * Sign in to a hub that offers only the v1 sign-in, which names no hub: a hub answering it could sign in with the
+   * answer, as this install, at any other v1 hub. Off by default: such a hub is refused.
+   */
+  allowV1?: boolean;
+  /** Take `ws://` (no TLS) for a host that isn't this machine. Off by default. */
+  allowInsecure?: boolean;
 }
 
-/** The host a v2 sign-in names: lower case, with its port only where it is not 80 or 443. */
+/** The fewest bytes a hub's number may have: with fewer, a signature over it could be used twice. */
+const NONCE_LEAST = 16;
+
+/**
+ * The host a v2 sign-in names: lower case, with its port where it is not the scheme's own (`ws` 80, `wss` 443). Throws
+ * where it is longer than 255 bytes.
+ */
 export function hostOf(url: string): string {
   const u = new URL(url);
-  const host = u.hostname.toLowerCase();
-  return u.port && u.port !== '443' && u.port !== '80' ? `${host}:${u.port}` : host;
+  // URL leaves a port out where it is the scheme's own, and only there.
+  const host = u.hostname.toLowerCase() + (u.port && `:${u.port}`);
+  if (utf8(host).length > 255) throw new Error("a hub's host is 255 bytes at most");
+  return host;
+}
+
+/** Whether `url` is on this machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`): where `ws://` is taken without asking. */
+export function isLocal(url: string): boolean {
+  const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
 }
 
 /** What an install signs to sign in: `ghost-hub v1 ` and the hub's number, or with a host (v2) the host bound in. */
 export function signInMessage(nonce: Uint8Array, host?: string | null): Uint8Array {
   if (host == null) return concat(utf8('ghost-hub v1 '), nonce);
   const h = utf8(host.toLowerCase());
+  if (h.length > 255) throw new Error("a hub's host is 255 bytes at most");
   return concat(utf8('ghost-hub v2 '), Uint8Array.of(h.length), h, nonce);
 }
 
@@ -151,11 +174,18 @@ export class Hub {
   /**
    * Opens `url` (`wss://satellite.im/hub`, or `ws://127.0.0.1:8787/hub` for a relay of your own) and signs in as
    * `keys`, as the device `device` (64 characters at most; one name may be signed in from 8 devices at once).
+   *
+   * Refuses a hub that offers only the v1 sign-in (`options.allowV1` takes it), and `ws://` to another machine
+   * (`options.allowInsecure`).
    */
   static async connect(url: string, keys: Keys, device: string, options: ConnectOptions = {}): Promise<Hub> {
     const WS = options.WebSocket ?? (globalThis as { WebSocket?: WebSocketLike }).WebSocket;
     if (!WS) throw new Error('no WebSocket here: pass one in ({ WebSocket })');
     const ms = options.timeoutMs ?? 10_000;
+    const { protocol } = new URL(url);
+    if (protocol !== 'wss:' && protocol !== 'https:' && !options.allowInsecure && !isLocal(url))
+      throw new Error('ws:// (no TLS) is taken only for this machine: use wss://, or allowInsecure');
+    const host = hostOf(url);
     const ws = new WS(url);
     ws.binaryType = 'arraybuffer';
 
@@ -209,8 +239,12 @@ export class Hub {
       const hello = await nextText();
       if (typeof hello.hello !== 'string') throw new Error('no hello');
       const nonce = hexOrThrow(hello.hello, 'hello');
+      if (nonce.length < NONCE_LEAST) throw new Error("the hub's number is too short to sign");
       const v2 = hello.v2 === true;
-      const host = hostOf(url);
+      if (!v2 && !options.allowV1)
+        throw new Error(
+          'the relay refused: this hub offers only the v1 sign-in, which another hub could answer as this install (allowV1 takes it)',
+        );
       const sig = keys.sign(signInMessage(nonce, v2 ? host : null));
       const signIn: Record<string, unknown> = { id: keys.id, key: base64(keys.public), sig: base64(sig), device };
       if (v2) {
@@ -337,7 +371,7 @@ export class Hub {
 
   /** Who holds a username: their name and public key (base64), or null. */
   async whois(username: string): Promise<{ id: string; key: string } | null> {
-    const name = username.trim().replace(/^@+/, '').toLowerCase();
+    const name = trim(username).replace(/^@+/, '').toLowerCase();
     const answer = this.next<Record<string, unknown>>((e) => {
       if (e.type === 'closed') throw new Error('the connection closed');
       if (e.type !== 'dir') return undefined;

@@ -1,5 +1,5 @@
 {
-  "name": "@satellite-im/uplink-sdk",
+  "name": "@uplinkmessenger/uplink-sdk",
   "version": "0.1.0",
   "description": "Uplink for JavaScript and TypeScript: spaces, their chat and roles, sealed end to end. Node and the browser.",
   "license": "MIT",

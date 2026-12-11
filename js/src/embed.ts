@@ -7,8 +7,9 @@
  *
  * - `k`, its kind: the app's own word for what it is, `[a-z0-9][a-z0-9_.-]{0,31}`; anything else reads as `card`.
  * - `ti` title (120 characters at most), `ds` words (1000), `ft` a footer (120): trimmed, cut where longer.
- * - `u`, the link the card opens, and an action's `u`: `https://` only, 1024 characters at most, no spaces or control
- *   characters; anything else is left off. Nothing in a card can start another program on the reader's device.
+ * - `u`, the link the card opens, and an action's `u`: `https://` only, 1024 characters at most, no white space, control
+ *   or format characters, and no `@` in its host; anything else is left off. Nothing in a card can start another program
+ *   on the reader's device, or hide where it goes.
  * - `c`, an accent colour, `#rrggbb` (written in small letters).
  * - `fl`, facts: the first 8 with words in `v` (200), each with a name `n` (40).
  * - `ac`, buttons: the first 3 with a label `l` (40) and a link `u` or an id `id` (`[A-Za-z0-9_.:-]{1,64}`) for the
@@ -20,6 +21,8 @@
  * doesn't know cards (an older build of the app) shows.
  */
 import { utf8 } from './crypto.ts';
+import { isObject, stringify } from './json.ts';
+import { cut, isFormat, trim } from './text.ts';
 
 export const EMBEDS_MOST = 4;
 export const EMBED_LIMITS = {
@@ -80,7 +83,6 @@ export interface Embed {
 
 type Json = Record<string, unknown>;
 
-const cut = (s: string, most: number): string => [...s.trim()].slice(0, most).join('');
 const textOf = (j: unknown, key: string, most: number): string => {
   const v = j && typeof j === 'object' ? (j as Json)[key] : undefined;
   return typeof v === 'string' ? cut(v, most) : '';
@@ -88,20 +90,32 @@ const textOf = (j: unknown, key: string, most: number): string => {
 const KIND = /^[a-z0-9][a-z0-9_.-]{0,31}$/;
 const ACTION_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
-// Whitespace and control characters, as Rust's char::is_whitespace and is_control see them.
-const BAD_IN_LINK = /[\s\p{Cc}]/u;
+// White space and control characters, as Rust's char::is_whitespace and is_control see them.
+const BAD_IN_LINK = /[\p{White_Space}\p{Cc}]/u;
 
-/** `s` where it may be a card's link: `https://` and something after, short enough, no spaces or control characters. */
+/**
+ * `s` where it may be a card's link: `https://` and something after, short enough, no white space, control or format
+ * characters, a host with no `@` in it (`https://bank.example@evil.example/` opens evil.example), and no `\`. The host
+ * is there: a browser skips more slashes, so `https:///bank.example@evil.example/` opens evil.example too.
+ */
 export function embedLink(s: unknown): string | null {
   if (typeof s !== 'string') return null;
-  const t = s.trim();
-  const ok = t.length > 8 && t.slice(0, 8).toLowerCase() === 'https://' && [...t].length <= EMBED_LIMITS.link && !BAD_IN_LINK.test(t);
+  const t = trim(s);
+  const ok =
+    t.length > 8 &&
+    t.slice(0, 8).toLowerCase() === 'https://' &&
+    [...t].length <= EMBED_LIMITS.link &&
+    !BAD_IN_LINK.test(t) &&
+    ![...t].some(isFormat) &&
+    !t.includes('\\') &&
+    /^[^/?#@]+(?:[/?#]|$)/.test(t.slice(8));
   return ok ? t : null;
 }
 
 const colorOf = (s: unknown): string | null => (typeof s === 'string' && COLOR.test(s) ? s.toLowerCase() : null);
-const isObject = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
-const dataOf = (v: unknown): Json | null => (isObject(v) && utf8(JSON.stringify(v)).length <= EMBED_LIMITS.data ? v : null);
+// Measured as the core writes it, and handed on with plain numbers only: an app reads its own `64200.0` as 64200.
+const dataOf = (v: unknown): Json | null =>
+  isObject(v) && utf8(stringify(v)).length <= EMBED_LIMITS.data ? JSON.parse(JSON.stringify(v)) : null;
 
 /** A card from what came, as much of it as a card may hold; null where it is not one. */
 export function embedOf(j: unknown): Embed | null {
@@ -180,17 +194,17 @@ export function checkEmbed(e: EmbedInput): void {
   if (e.color != null && !colorOf(e.color)) no(`an embed's colour is #rrggbb, not ${JSON.stringify(e.color)}`);
   const fields = e.fields ?? [];
   if (fields.length > EMBED_LIMITS.fields) no(`an embed has ${EMBED_LIMITS.fields} fields at most`);
-  if (fields.some((f) => typeof f.value !== 'string' || !f.value.trim())) no("an embed's field needs a value");
+  if (fields.some((f) => typeof f.value !== 'string' || !trim(f.value))) no("an embed's field needs a value");
   const actions = e.actions ?? [];
   if (actions.length > EMBED_LIMITS.actions) no(`an embed has ${EMBED_LIMITS.actions} actions at most`);
   for (const a of actions) {
-    if (typeof a.label !== 'string' || !a.label.trim()) no("an embed's action needs a label");
+    if (typeof a.label !== 'string' || !trim(a.label)) no("an embed's action needs a label");
     if (a.link == null && a.id == null) no("an embed's action needs a link or an id");
     if (a.link != null && !embedLink(a.link)) no("an embed action's link is https:// only, 1024 characters at most");
     if (a.id != null && !ACTION_ID.test(a.id)) no("an embed action's id is [A-Za-z0-9_.:-], 64 at most");
   }
   if (e.data != null && !dataOf(e.data)) no(`an embed's data is a JSON object of ${EMBED_LIMITS.data} bytes at most`);
-  if (!e.title?.trim() && !e.description?.trim() && !fields.length && e.link == null)
+  if (!trim(e.title ?? '') && !trim(e.description ?? '') && !fields.length && e.link == null)
     no('an embed needs a title, a description, a field or a link');
 }
 

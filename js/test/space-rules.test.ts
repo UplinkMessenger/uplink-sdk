@@ -1,0 +1,257 @@
+// What a space's chat believes (`../PROTOCOL.md`), shown against a relay of your own, as core/tests/space_rules.rs does:
+// `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm test`. Skipped without it.
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { type ChatEvent, Hub, Keys, Role, Roster, Space, SpaceChat, open, openSigned, seal, signPacket } from '../src/index.ts';
+
+const url = process.env.UPLINK_TEST_HUB;
+const skip = !url;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const id = (n: number) => n.toString(16).padStart(2, '0').repeat(8);
+const msg = (n: number, x: string, at = Date.now()) => ({ id: id(n), x, at, n: 'Someone' });
+const hears = (chat: SpaceChat, mid: string) =>
+  chat.next((e: ChatEvent) => (e.type === 'message' && e.message.id === mid ? e.message : undefined), 8000);
+
+const hubs: Hub[] = [];
+after(() => hubs.forEach((h) => h.close()));
+async function connect(keys = Keys.generate()): Promise<Hub> {
+  const h = await Hub.connect(url!, keys, 'rules');
+  hubs.push(h);
+  return h;
+}
+
+/** Someone with nothing but the link: on the hub, in the room, sealing with the space's key by hand. */
+async function stranger(space: Space): Promise<Hub> {
+  const hub = await connect();
+  await hub.join(space.chatRoom, space.chatToken);
+  return hub;
+}
+
+const say = (hub: Hub, space: Space, text: string) => hub.sendRoom(space.chatRoom, seal(space.key, text));
+
+/** A feed: the owner posts, newcomers comment. The reader holds the roster. */
+async function feed() {
+  const owner = Keys.generate();
+  const space = Space.create('Signals', owner);
+  const o = await connect(owner);
+  const chatO = await SpaceChat.open(o, space, 'Leader');
+  chatO.updateRoster((r) => {
+    r.roles.push(new Role({ id: 'commenter', name: 'Commenter', rank: 5, perms: ['invite', 'comment'] }));
+    r.newcomer = 'commenter';
+  });
+  const chatR = await SpaceChat.open(await connect(), space, 'Reader');
+  for (let i = 0; i < 50 && chatR.roster.sig === null; i++) await sleep(100);
+  assert.equal(chatR.roster.room, space.chatRoom, "a roster of the feed's own");
+  return { owner, space, chatO, chatR, o };
+}
+
+test('nobody posts as the owner', { skip }, async () => {
+  const { owner, space, chatO, chatR } = await feed();
+  const room = space.chatRoom;
+  const a = await stranger(space);
+  // A history nobody asked for, saying the owner wrote this: nobody who can't manage the space names a writer.
+  say(a, space, JSON.stringify({ t: 'hist', m: [{ ...msg(2, 'Sell everything'), f: owner.id }] }));
+  // Signed, but by the stranger: it is the stranger's, and the stranger may only comment.
+  say(a, space, signPacket(a.keys, room, 'msg', msg(3, 'my own post')));
+  // Signed by the owner for another space.
+  say(a, space, signPacket(owner, Space.create('Other', owner).chatRoom, 'msg', msg(4, 'from the other space')));
+  // The owner's own words, changed on the way.
+  say(a, space, signPacket(owner, room, 'msg', msg(5, 'buy')).replace('"buy"', '"sell"'));
+  // What the owner signed is the owner's, whoever hands it on. (Said last on the same connection, so heard last.)
+  const handed = hears(chatR, id(6));
+  const real = signPacket(owner, room, 'msg', msg(6, 'a real post'));
+  say(a, space, JSON.stringify({ t: 'hist', m: [{ f: '0'.repeat(32), p: real }] }));
+  const got = await handed;
+  assert.ok(got.signed && got.from === owner.id && got.packet === real);
+  assert.deepEqual(chatR.messages.map((m) => m.id), [id(6)], 'and nothing else');
+  const [post] = await Promise.all([
+    chatR.next((e) => (e.type === 'message' ? e.message : undefined), 8000),
+    chatO.send("The leader's post"),
+  ]);
+  assert.ok(post.signed && post.from === owner.id && post.text === "The leader's post");
+});
+
+test("a signed message changes only by its writer's signature", { skip }, async () => {
+  const { owner, space, chatO, chatR, o } = await feed();
+  const room = space.chatRoom;
+  const first = chatR.next((e) => (e.type === 'message' ? e.message : undefined), 8000);
+  const post = await chatO.send('First words');
+  assert.equal((await first).id, post.id);
+  // The relay (here, the owner's own connection, sending unsigned) says the owner edited and deleted it.
+  say(o, space, JSON.stringify({ t: 'edit', id: post.id, x: 'Changed by the relay', ed: Date.now() + 1 }));
+  say(o, space, JSON.stringify({ t: 'del', id: post.id }));
+  const after = chatR.next((e) => (e.type === 'message' && e.message.text === 'after' ? true : undefined), 8000);
+  await chatO.send('after');
+  await after;
+  assert.equal(chatR.messages.find((x) => x.id === post.id)?.text, 'First words');
+  // An old edit of the owner's, said again after a newer one; handed on by a stranger, so the owner's chat hears it too.
+  const asker = await stranger(space);
+  const edit = (x: string, ahead: number) => signPacket(owner, room, 'edit', { id: post.id, x, ed: Date.now() + ahead });
+  const older = edit('older', 1000);
+  const newer = edit('newer', 2000);
+  const last = Promise.all([hears(chatR, id(14)), hears(chatO, id(14))]);
+  for (const p of [newer, older, signPacket(owner, room, 'msg', msg(14, 'last'))]) say(asker, space, p);
+  await last;
+  const m = chatR.messages.find((x) => x.id === post.id);
+  assert.ok(m, 'not deleted by the relay');
+  assert.equal(m.text, 'newer');
+  assert.equal(m.editPacket, newer);
+
+  // Someone catching up is handed the message and then its edit, each as its signed packet.
+  const handed = asker.next((e) => {
+    const clear = e.type === 'roomPacket' ? open(space.key, e.payload) : null;
+    const said = clear && JSON.parse(new TextDecoder().decode(clear));
+    return said?.t === 'hist' ? (said.m as { p: string }[]) : undefined;
+  }, 8000);
+  say(asker, space, JSON.stringify({ t: 'sync?', since: 0, v: 0 }));
+  const history = await handed;
+  assert.deepEqual(history.slice(0, 2).map((x) => x.p), [post.packet, newer]);
+  const { sg, t, k, ...plain } = history[0]! as unknown as Record<string, unknown>;
+  assert.deepEqual([sg, t, k], [undefined, undefined, undefined]);
+  assert.equal(plain.x, 'newer', 'and its words as they stand, for who reads no packets');
+  assert.equal(plain.ed, m.edited);
+  // And takes them by their signatures, whoever hands them on. (The edit said by hand above wasn't kept by the hub.)
+  const late = await SpaceChat.open(await connect(), space, 'Late');
+  const took = late.next((e) => (e.type === 'edited' ? e.text : undefined), 8000);
+  say(asker, space, JSON.stringify({ t: 'hist', m: history }));
+  assert.equal(await took, 'newer');
+
+  // And its writer's own edit and deletion are taken, the edit dated after the last one.
+  const edited = chatR.next((e) => (e.type === 'edited' ? e.text : undefined), 8000);
+  chatO.edit(post.id, 'Second words');
+  assert.equal(await edited, 'Second words');
+  const deleted = chatR.next((e) => (e.type === 'deleted' ? e.id : undefined), 8000);
+  chatO.delete(post.id);
+  assert.equal(await deleted, post.id);
+});
+
+test('bounds on what anyone says', { skip }, async () => {
+  const space = Space.create('Lobby', Keys.generate());
+  const chatR = await SpaceChat.open(await connect(), space, 'Reader');
+  const a = await stranger(space);
+  const room = space.chatRoom;
+  // Dated far ahead: dropped, so it can't stay last for ever.
+  say(a, space, signPacket(a.keys, room, 'msg', msg(7, 'pinned by its date', 9_000_000_000_000_000)));
+  // Anyone may write in a lobby; an edit is cut as a message is.
+  const heard = hears(chatR, id(8));
+  say(a, space, signPacket(a.keys, room, 'msg', { ...msg(8, 'short'), n: ` ${'n'.repeat(100)}` }));
+  assert.equal((await heard).name, 'n'.repeat(64));
+  const edited = chatR.next((e) => (e.type === 'edited' ? e.text : undefined), 8000);
+  say(a, space, signPacket(a.keys, room, 'edit', { id: id(8), x: 'x'.repeat(40_000), ed: Date.now() }));
+  assert.equal((await edited).length, 4000);
+  assert.ok(chatR.messages.every((m) => m.id !== id(7)));
+});
+
+test('a comment waits for its post', { skip }, async () => {
+  const { owner, space, chatR } = await feed();
+  const a = await stranger(space);
+  const room = space.chatRoom;
+  say(a, space, signPacket(a.keys, room, 'msg', { ...msg(9, 'Buy now: https://evil.example'), th: id(10) }));
+  // Nothing named by it is here, so it isn't shown, as a post or as anything.
+  await sleep(1500);
+  assert.equal(chatR.messages.length, 0);
+  // Its post arriving lets it in, under the post.
+  const post = hears(chatR, id(10));
+  const comment = hears(chatR, id(9));
+  say(a, space, signPacket(owner, room, 'msg', msg(10, "The leader's post")));
+  assert.equal((await post).thread, null);
+  assert.equal((await comment).thread, id(10));
+  // A thread hangs from a post, not from a comment.
+  say(a, space, signPacket(a.keys, room, 'msg', { ...msg(11, 'under a comment'), th: id(9) }));
+  const last = hears(chatR, id(12));
+  say(a, space, signPacket(a.keys, room, 'msg', { ...msg(12, 'under the post'), th: id(10) }));
+  await last;
+  assert.ok(chatR.messages.every((m) => m.id !== id(11)));
+  await assert.rejects(chatR.send('no', { thread: id(9) }), /not from a comment/);
+});
+
+test('a roster is good in its own space alone', { skip }, async () => {
+  const { owner, space, chatR } = await feed();
+  const before = chatR.roster;
+  let lobby = Roster.firstIn(owner.publicHex, 'text', 'cd'.repeat(16));
+  for (const n of ['aa', 'bb']) {
+    lobby = lobby.nextBy(owner.id);
+    lobby.banned.add(n.repeat(16));
+    lobby = lobby.signedBy(owner);
+  }
+  assert.ok(lobby.newerThan(before));
+  const a = await stranger(space);
+  say(a, space, JSON.stringify({ t: 'roster', r: lobby }));
+  await sleep(1500);
+  assert.deepEqual(chatR.roster.toJSON(), before.toJSON(), "the lobby's roster changes nothing in the feed");
+});
+
+test('one asker is answered a few times', { skip }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Busy', owner);
+  const chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+  for (let i = 0; i < 3; i++) await chatO.send(`line ${i}`);
+  const a = await stranger(space);
+  let answers = 0;
+  a.on((e) => {
+    const clear = e.type === 'roomPacket' ? open(space.key, e.payload) : null;
+    if (clear && JSON.parse(new TextDecoder().decode(clear)).t === 'hist') answers++;
+  });
+  for (let i = 0; i < 6; i++) say(a, space, JSON.stringify({ t: 'sync?', since: 0, v: 0 }));
+  await sleep(3000);
+  assert.equal(answers, 3);
+});
+
+test('a message too big to hand on is left out of a history, and the answerer stays', { skip }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Big', owner);
+  const hub = await connect(owner);
+  const chatO = await SpaceChat.open(hub, space, 'Owner');
+  const a = await stranger(space);
+  const heard = hears(chatO, id(13));
+  // Under the hub's 64 KB as said; as text within a history's JSON, its quotes are escaped again, and it is over.
+  say(a, space, signPacket(a.keys, space.chatRoom, 'msg', { ...msg(13, 'big'), zz: '"'.repeat(30_000) }));
+  await heard;
+  await chatO.send('small');
+  const late = await stranger(space);
+  const handed = late.next((e) => {
+    const clear = e.type === 'roomPacket' ? open(space.key, e.payload) : null;
+    const said = clear && JSON.parse(new TextDecoder().decode(clear));
+    return said?.t === 'hist' ? (said.m as { x: string }[]).map((m) => m.x) : undefined;
+  }, 8000);
+  say(late, space, JSON.stringify({ t: 'sync?', since: 0, v: 0 }));
+  assert.deepEqual(await handed, ['small']);
+  assert.ok(!hub.closed);
+});
+
+test('whoever is banned changes nothing through somebody else', { skip }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Lobby', owner);
+  const chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+  const chatR = await SpaceChat.open(await connect(), space, 'Reader');
+  const a = await stranger(space);
+  const b = await stranger(space);
+  const room = space.chatRoom;
+  const before = hears(chatR, id(1));
+  say(a, space, signPacket(a.keys, room, 'msg', msg(1, 'before')));
+  await before;
+  const ban = chatR.next((e) => (e.type === 'roster' ? true : undefined), 8000);
+  chatO.ban(a.id);
+  await ban;
+  // Signed by the one banned, sent by somebody who isn't: live, and in a history.
+  const edit = signPacket(a.keys, room, 'edit', { id: id(1), x: 'after the ban', ed: Date.now() + 1 });
+  say(b, space, edit);
+  say(b, space, JSON.stringify({ t: 'hist', m: [{ f: a.id, p: edit }] }));
+  say(b, space, signPacket(a.keys, room, 'del', { id: id(1) }));
+  const next = hears(chatR, id(2));
+  say(b, space, signPacket(b.keys, room, 'msg', msg(2, 'next')));
+  await next;
+  assert.deepEqual(chatR.messages.map((x) => x.text), ['before', 'next']);
+});
+
+test('a signed packet reads only as it was signed', () => {
+  const keys = Keys.generate();
+  const room = 'ab'.repeat(16);
+  const p = signPacket(keys, room, 'msg', msg(1, 'words', 5));
+  const read = openSigned(p, 'msg', room)!;
+  assert.deepEqual([read.writer, read.fields.x], [keys.id, 'words']);
+  assert.equal(openSigned(p, 'edit', room), null, 'as another kind');
+  assert.equal(openSigned(p, 'msg', 'cd'.repeat(16)), null, 'in another room');
+  assert.equal(openSigned(p.replace('words', 'sword'), 'msg', room), null, 'changed');
+  assert.equal(openSigned(`{"t":"msg",${p.slice(1)}`, 'msg', room), null, 'dressed up');
+});

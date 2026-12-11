@@ -96,19 +96,18 @@ test('a history is held to the roster as live messages are', { skip: !url }, asy
   const bannedId = Keys.generate().id;
   chatA.ban(bannedId);
 
-  // Someone answering a newcomer's catching up names a banned writer beside an ordinary one.
-  const f = await Hub.connect(url!, Keys.generate(), 'sdk-test');
-  await SpaceChat.open(f, space, 'Forger');
+  // The owner, answering a newcomer's catching up, names a banned writer beside an ordinary one: unsigned words are
+  // believed only from who may manage the space, and held to the roster all the same.
   const b = await Hub.connect(url!, Keys.generate(), 'sdk-test');
   const chatB = await SpaceChat.open(b, space, 'Newcomer');
   await sleep(1000);
   assert.ok(chatB.roster.banned.has(bannedId), 'b took the owner\'s roster');
   const member = chatB.next(said('from a member'));
-  f.sendRoomTo(space.chatRoom, b.id, seal(space.key, JSON.stringify({ t: 'hist', to: b.id, m: [
+  a.sendRoomTo(space.chatRoom, b.id, seal(space.key, JSON.stringify({ t: 'hist', to: b.id, m: [
     { id: 'aaaaaaaaaaaaaaaa', x: 'from the banned', at: 1, n: 'Banned', f: bannedId },
     { id: 'bbbbbbbbbbbbbbbb', x: 'from a member', at: 2, n: 'Member', f: '0123456789abcdef0123456789abcdef' },
   ] })));
   assert.ok(await member, 'b took the member\'s words');
   assert.ok(!chatB.messages.some((m) => m.text === 'from the banned'), 'b took a banned writer\'s words from a history');
-  for (const h of [a, f, b]) h.close();
+  for (const h of [a, b]) h.close();
 });
