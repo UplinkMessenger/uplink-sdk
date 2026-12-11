@@ -2,6 +2,7 @@
 //! inputs, so the file is the same each time it is written. `cargo run --example vectors > vectors/core.json`.
 
 use serde_json::json;
+use uplink_core::chat::{open_signed, sign_packet};
 use uplink_core::crypto::{self, Keys};
 use uplink_core::hub::sign_in_message;
 use uplink_core::{Embed, Message, Perm, Role, Roster, Space, SpaceKind};
@@ -119,12 +120,144 @@ fn main() {
         thread: None,
         embeds: vec![card.clone()],
         raw: serde_json::Value::Null,
+        signed: false,
+        packet: None,
+        edit_packet: None,
     };
     let card_only = Message {
         text: String::new(),
         embeds: vec![card.clone(), Embed::new("note").title("Second card")],
         ..with_card.clone()
     };
+
+    // Signed packets (PROTOCOL.md): the same fields, key order and signature give the same text in every library.
+    let room = space.chat_room();
+    let object = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let said = json!({"id": "0123456789abcdef", "x": "Hello, Uplink — ünïcödé ✓", "at": 1765000000000u64, "n": "Platform"});
+    let packets = [
+        ("msg", said.clone()),
+        (
+            "edit",
+            json!({"id": "0123456789abcdef", "x": "Hello again", "ed": 1765000001000u64}),
+        ),
+        ("del", json!({"id": "0123456789abcdef"})),
+        ("kick", json!({"to": b.id()})),
+    ]
+    .map(|(kind, fields)| {
+        let text = sign_packet(&a, &room, kind, object(fields.clone()));
+        assert_eq!(open_signed(&text, kind, &room).unwrap().1, a.id());
+        json!({"kind": kind, "fields": fields, "packet": text, "writer": a.id()})
+    });
+    let good = sign_packet(&a, &room, "msg", object(said.clone()));
+    let with_t = {
+        let mut f = object(said.clone());
+        f.insert("t".into(), "msg".into());
+        f.insert("k".into(), a.public_hex().into());
+        let body = serde_json::Value::Object(f).to_string();
+        let sig = hex::encode(a.sign(&uplink_core::chat::signed_message(&room, "msg", &body)));
+        format!("{{\"t\":\"msg\",\"sg\":\"{sig}\",{}", &body[1..])
+    };
+    let packet_reads = [
+        (good.clone(), "msg", room.clone(), true),
+        (good.replace("Hello, Uplink", "Goodbye, Uplink"), "msg", room.clone(), false),
+        (good.clone(), "msg", "cd".repeat(16), false),
+        (good.clone(), "edit", room.clone(), false),
+        (good.replacen("{\"t\"", "{ \"t\"", 1), "msg", room.clone(), false),
+        (with_t, "msg", room.clone(), false),
+    ]
+    .map(|(packet, kind, room, reads)| json!({"packet": packet, "kind": kind, "room": room, "reads": reads}));
+
+    // Rosters of form 2: the owner's first (epoch 1) and an admin's after it, each good in this space alone.
+    let mut two = Roster::first_in(&a.public_hex(), SpaceKind::Text, &room)
+        .next_by(&a.id())
+        .unwrap();
+    two.banned.insert("cd".repeat(16));
+    two.grant_admin(&a, &b.id());
+    let two = two.signed_by(&a);
+    let mut three = two.next_by(&b.id()).unwrap();
+    three.muted.insert("ef".repeat(16));
+    let three = three.signed_by(&b);
+    let rosters: Vec<_> = [&two, &three]
+        .iter()
+        .map(|r| {
+            assert!(r.trusted_in(&a.public_hex(), &room) && !r.trusted_in(&a.public_hex(), &"cd".repeat(16)));
+            json!({"json": r.to_json(), "signed": String::from_utf8(r.signed_bytes()).unwrap(), "epoch": r.epoch, "version": r.version})
+        })
+        .collect();
+
+    // The same JSON text, read by every library with its own reader: what is a roster, what is a message, what is a
+    // card's link. Each is written out as text, since how a number is written decides.
+    let roster_text = roster.to_json().to_string();
+    let two_text = two.to_json().to_string();
+    let roster_reads: Vec<_> = [
+        (roster_text.clone(), true),
+        (roster_text.replacen("\"v\":1", "\"v\":1.0", 1), false),
+        (roster_text.replacen("\"v\":1", "\"v\":1e0", 1), false),
+        (
+            roster_text.replacen("\"v\":1", "\"v\":2147483648", 1),
+            false,
+        ),
+        (roster_text.replacen("\"r\":30", "\"r\":30.0", 1), false),
+        (
+            roster_text.replacen(&format!("\"{}\"", b.id()), "\"NOT-AN-ID\"", 1),
+            false,
+        ),
+        (two_text.clone(), true),
+        (two_text.replacen("\"sv\":2", "\"sv\":3", 1), false),
+        (two_text.replacen("\"e\":1", "\"e\":1.0", 1), false),
+        (two_text.replacen("\"sv\":2,", "", 1), false),
+    ]
+    .iter()
+    .map(|(text, reads)| {
+        let read = Roster::from_json(&serde_json::from_str(text).unwrap())
+            .is_some_and(|r| r.trusted_in(&a.public_hex(), &room));
+        assert_eq!(read, *reads, "{text}");
+        json!({"text": text, "reads": reads})
+    })
+    .collect();
+    let message_text = |at: &str, x: &str, th: &str| {
+        format!(
+            "{{\"id\":\"0123456789abcdef\",\"x\":{},\"at\":{at},\"n\":\"N\"{th}}}",
+            json!(x)
+        )
+    };
+    let message_reads: Vec<_> = [
+        (message_text("1765000000000", "words", ""), true),
+        (message_text("1765000000000.0", "words", ""), false),
+        (message_text("1.765e12", "words", ""), false),
+        (message_text("9007199254740991", "words", ""), true),
+        (message_text("9007199254740992", "words", ""), false),
+        (message_text("-1", "words", ""), false),
+        (message_text("1765000000000", "\u{85}", ""), false),
+        (message_text("1765000000000", "\u{feff}", ""), true),
+        (message_text("1765000000000", "\u{3000}words\u{85}", ""), true),
+        (message_text("1765000000000", "words", &format!(",\"th\":\"{}\"", "é".repeat(64))), true),
+    ]
+    .iter()
+    .map(|(text, reads)| {
+        let m = Message::from_json(&serde_json::from_str(text).unwrap(), &a.id());
+        assert_eq!(m.is_some(), *reads, "{text}");
+        json!({"text": text, "reads": reads, "words": m.as_ref().map(|m| m.text.clone()), "thread": m.and_then(|m| m.thread)})
+    })
+    .collect();
+    let links: Vec<_> = [
+        ("https://trade.example/t/1", true),
+        ("https://trade.example/@leader", true),
+        ("https://bank.example@evil.example/", false),
+        ("https://bank.example%40x@evil.example/", false),
+        ("https://trade.example/\u{202e}gpj.exe", false),
+        ("https://trade\u{feff}.example/", false),
+        ("\u{feff}https://trade.example/", false),
+        ("https://trade.example/\u{200b}", false),
+        ("\u{85}https://trade.example/", true),
+        ("http://trade.example/", false),
+    ]
+    .iter()
+    .map(|(link, ok)| {
+        assert_eq!(uplink_core::embed::link_of(link).is_some(), *ok, "{link}");
+        json!({"link": link, "ok": ok})
+    })
+    .collect();
 
     let out = json!({
         "about": "Uplink SDK test vectors: every library reproduces these. Keys are hex scalars; signatures are ECDSA P-256 over SHA-256, r||s; RFC 6979 makes them deterministic, but a library need only make signatures that verify and verify these.",
@@ -157,7 +290,7 @@ fn main() {
             "read_only_room": ro.room,
             "read_only_base": ro.base,
         },
-        "seal": {"key": hex::encode(key), "nonce": hex::encode(nonce), "clear": clear, "sealed": hex::encode(crypto::seal_with_nonce(&key, &nonce, clear.as_bytes()))},
+        "seal": {"key": hex::encode(key), "nonce": hex::encode(nonce), "clear": clear, "sealed": hex::encode(crypto::seal_with_nonce(&key, &nonce, clear.as_bytes()).unwrap())},
         "roster": {"owner": a.public_hex(), "json": roster.to_json(), "signed": String::from_utf8(roster.signed_bytes()).unwrap()},
         "comment": {
             "about": "the comment permission: a role with it writes in a post's thread (th) and nowhere else; Send messages (chat) covers it. can: what each may do; messages: which a library takes from whom",
@@ -174,6 +307,24 @@ fn main() {
                 {"json": with_card.to_json(), "text": with_card.text},
                 {"json": card_only.to_json(), "text": card_only.text},
             ],
+        },
+        "signed_packets": {
+            "about": "PROTOCOL.md, Signed packets: `fields` signed by the first key for the chat room `room` gives `packet`, byte for byte; `reads`: whether a library reads the packet, and nothing else",
+            "room": room,
+            "packets": packets,
+            "reads": packet_reads,
+        },
+        "rosters_v2": {
+            "about": "PROTOCOL.md, Rosters, form 2: believed in `room` (the space of `owner`) and in no other",
+            "owner": a.public_hex(),
+            "room": room,
+            "rosters": rosters,
+        },
+        "reads": {
+            "about": "JSON text as each library reads it with its own reader: `reads` says whether a roster is believed in `rosters_v2.room`, whether a message is a message (`words`, `thread`: what it reads), and whether a card may have the link",
+            "rosters": roster_reads,
+            "messages": message_reads,
+            "links": links,
         },
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());

@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value};
 
 use crate::crypto::{self, Keys};
 use crate::space::SpaceKind;
+use crate::text::{int_in, is_hex, is_id, VERSION_MOST};
 
 /// What a role lets someone do. The order is the app's, and is the order a role's list is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -184,7 +185,7 @@ impl Role {
         Some(Role {
             id: o.get("id")?.as_str()?.into(),
             name: o.get("n")?.as_str()?.into(),
-            rank: o.get("r")?.as_i64()?,
+            rank: int_in(o.get("r"), -2_147_483_648, 2_147_483_647)?,
             perms: names.iter().filter_map(|p| Perm::named(p)).collect(),
             extra: names
                 .iter()
@@ -220,6 +221,13 @@ pub struct Roster {
     pub by: Option<String>,
     pub by_key: Option<String>,
     pub sig: Option<String>,
+    /// The space's chat room, in a roster of form 2 (`PROTOCOL.md`): what binds it, and its grants, to one space.
+    /// `None` in form 1, the app's, which any space of the same owner would believe.
+    pub room: Option<String>,
+    /// Form 2's epoch: only the owner starts one, and a roster of a later epoch replaces any of an earlier one.
+    pub epoch: i64,
+    /// The owner's signature over the epoch (128 hex), where the epoch is above 0.
+    pub epoch_sig: Option<String>,
 }
 
 impl Roster {
@@ -237,6 +245,17 @@ impl Roster {
             by: None,
             by_key: None,
             sig: None,
+            room: None,
+            epoch: 0,
+            epoch_sig: None,
+        }
+    }
+
+    /// A new space's roster in form 2, bound to its chat `room`: what every library writes from now on.
+    pub fn first_in(owner: &str, kind: SpaceKind, room: &str) -> Roster {
+        Roster {
+            room: Some(room.into()),
+            ..Roster::first(owner, kind)
         }
     }
 
@@ -266,19 +285,40 @@ impl Roster {
         self.roles().into_iter().find(|r| r.id == id)
     }
 
-    /// The message an owner signs to name `id` an admin.
+    /// The message an owner signs to name `id` an admin, in form 1 (good in every space of the owner's).
     pub fn grant_message(owner: &str, id: &str) -> Vec<u8> {
         format!("ghost-hangout admin|{owner}|{id}").into_bytes()
+    }
+
+    /// The message an owner signs to name `id` an admin of the space whose chat room is `room` (form 2).
+    pub fn grant_message_in(owner: &str, room: &str, id: &str) -> Vec<u8> {
+        format!("ghost-hangout admin v2|{owner}|{room}|{id}").into_bytes()
+    }
+
+    /// The message an owner signs to start epoch `epoch` of the roster of the space whose chat room is `room`.
+    pub fn epoch_message(owner: &str, room: &str, epoch: i64) -> Vec<u8> {
+        format!("ghost-hangout epoch v2|{owner}|{room}|{epoch}").into_bytes()
+    }
+
+    fn grant_bytes(&self, id: &str) -> Vec<u8> {
+        match &self.room {
+            Some(room) => Roster::grant_message_in(&self.owner, room, id),
+            None => Roster::grant_message(&self.owner, id),
+        }
+    }
+
+    fn by_owner(&self, sig: &str, message: &[u8]) -> bool {
+        let (Ok(owner), Ok(sig)) = (hex::decode(&self.owner), hex::decode(sig)) else {
+            return false;
+        };
+        crypto::verify(&owner, message, &sig)
     }
 
     fn granted(&self, id: &str) -> bool {
         let (Some(g), true) = (self.admin_grants.get(id), self.has_owner()) else {
             return false;
         };
-        let (Ok(owner), Ok(sig)) = (hex::decode(&self.owner), hex::decode(g)) else {
-            return false;
-        };
-        crypto::verify(&owner, &Roster::grant_message(&self.owner, id), &sig)
+        self.by_owner(g, &self.grant_bytes(id))
     }
 
     /// The role `id` holds.
@@ -359,15 +399,29 @@ impl Roster {
         m.insert("b".into(), json!(self.banned));
         m.insert("m".into(), json!(self.muted));
         m.insert("n".into(), self.newcomer.clone().into());
+        if let Some(room) = &self.room {
+            m.insert("rm".into(), room.clone().into());
+            m.insert("sv".into(), 2.into());
+            m.insert("e".into(), self.epoch.into());
+            if self.epoch > 0 {
+                m.insert("es".into(), self.epoch_sig.clone().into());
+            }
+        }
         m
     }
 
-    /// What is signed: `ghost-hangout roster|` and the roster as JSON, its signer in it.
+    /// What is signed: `ghost-hangout roster|` (form 1) or `ghost-hangout roster v2|` (form 2) and the roster as
+    /// JSON, its signer in it.
     pub fn signed_bytes(&self) -> Vec<u8> {
         let mut b = self.body();
         b.insert("by".into(), self.by.clone().into());
         b.insert("k".into(), self.by_key.clone().into());
-        format!("ghost-hangout roster|{}", Value::Object(b)).into_bytes()
+        let head = if self.room.is_some() {
+            "ghost-hangout roster v2|"
+        } else {
+            "ghost-hangout roster|"
+        };
+        format!("{head}{}", Value::Object(b)).into_bytes()
     }
 
     pub fn to_json(&self) -> Value {
@@ -378,65 +432,130 @@ impl Roster {
         Value::Object(b)
     }
 
+    /// A roster from its JSON, read strictly (`PROTOCOL.md`): every id 32 lowercase hex digits, every number an
+    /// integer in its range, every role whole. `None` for anything else.
     pub fn from_json(j: &Value) -> Option<Roster> {
         let o = j.as_object()?;
-        let strs = |k: &str| -> BTreeMap<String, String> {
-            o.get(k)
-                .and_then(|v| v.as_object())
-                .map(|m| {
-                    m.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.clone(),
-                                v.as_str()
-                                    .map(String::from)
-                                    .unwrap_or_else(|| v.to_string()),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
+        let ids = |k: &str| -> Option<BTreeMap<String, String>> {
+            let Some(v) = o.get(k) else {
+                return Some(BTreeMap::new());
+            };
+            v.as_object()?
+                .iter()
+                .map(|(k, v)| is_id(k).then(|| v.as_str().map(|v| (k.clone(), v.to_string())))?)
+                .collect()
         };
-        let set = |k: &str| -> BTreeSet<String> {
-            o.get(k)
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .map(|v| {
-                            v.as_str()
-                                .map(String::from)
-                                .unwrap_or_else(|| v.to_string())
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
+        let set = |k: &str| -> Option<BTreeSet<String>> {
+            let Some(v) = o.get(k) else {
+                return Some(BTreeSet::new());
+            };
+            v.as_array()?
+                .iter()
+                .map(|v| v.as_str().filter(|s| is_id(s)).map(String::from))
+                .collect()
+        };
+        let opt_str = |k: &str| -> Option<Option<String>> {
+            match o.get(k) {
+                None | Some(Value::Null) => Some(None),
+                Some(Value::String(s)) => Some(Some(s.clone())),
+                _ => None,
+            }
+        };
+        let owner = o.get("o")?.as_str()?;
+        if !(owner.is_empty() || is_hex(owner, 66)) {
+            return None;
+        }
+        let roles = match o.get("roles") {
+            None => vec![],
+            Some(r) => r
+                .as_array()?
+                .iter()
+                .map(Role::from_json)
+                .collect::<Option<Vec<_>>>()?,
+        };
+        let newcomer = match o.get("n") {
+            None => Role::MEMBER.to_string(),
+            Some(n) => n.as_str()?.to_string(),
+        };
+        // Form 2 says so with `sv`; form 1 has none of its fields.
+        let (room, epoch, epoch_sig) = match o.get("sv") {
+            None => {
+                if ["rm", "e", "es"].iter().any(|k| o.contains_key(*k)) {
+                    return None;
+                }
+                (None, 0, None)
+            }
+            Some(sv) => {
+                if int_in(Some(sv), 2, 2).is_none() {
+                    return None;
+                }
+                let room = o.get("rm")?.as_str().filter(|r| is_hex(r, 32))?;
+                let epoch = int_in(o.get("e"), 0, VERSION_MOST)?;
+                let es = if epoch > 0 {
+                    Some(
+                        o.get("es")?
+                            .as_str()
+                            .filter(|s| is_hex(s, 128))?
+                            .to_string(),
+                    )
+                } else {
+                    if o.contains_key("es") {
+                        return None;
+                    }
+                    None
+                };
+                (Some(room.to_string()), epoch, es)
+            }
         };
         Some(Roster {
-            owner: o.get("o")?.as_str()?.into(),
-            version: o.get("v")?.as_i64()?,
-            roles: o
-                .get("roles")
-                .and_then(|r| r.as_array())
-                .map(|a| a.iter().filter_map(Role::from_json).collect())
-                .unwrap_or_default(),
-            assigned: strs("a"),
-            admin_grants: strs("g"),
-            banned: set("b"),
-            muted: set("m"),
-            newcomer: o
-                .get("n")
-                .and_then(|n| n.as_str())
-                .unwrap_or(Role::MEMBER)
-                .into(),
-            by: o.get("by").and_then(|v| v.as_str()).map(String::from),
-            by_key: o.get("k").and_then(|v| v.as_str()).map(String::from),
-            sig: o.get("s").and_then(|v| v.as_str()).map(String::from),
+            owner: owner.into(),
+            version: int_in(o.get("v"), 0, VERSION_MOST)?,
+            roles,
+            assigned: ids("a")?,
+            admin_grants: ids("g")?,
+            banned: set("b")?,
+            muted: set("m")?,
+            newcomer,
+            by: opt_str("by")?,
+            by_key: opt_str("k")?,
+            sig: opt_str("s")?,
+            room,
+            epoch,
+            epoch_sig,
         })
     }
 
-    /// Whether this roster is to be believed for a space owned by `owner`.
+    /// Whether this roster, in form 1, is to be believed for a space owned by `owner`. A roster of form 2 is
+    /// believed only in its space: [Roster::trusted_in].
     pub fn trusted_for(&self, owner: &str) -> bool {
+        self.room.is_none() && self.believed(owner)
+    }
+
+    /// Whether this roster is to be believed in the space owned by `owner` whose chat room is `room`: form 1 as
+    /// [Roster::trusted_for], form 2 only where it names this room and its epoch is the owner's.
+    pub fn trusted_in(&self, owner: &str, room: &str) -> bool {
+        match &self.room {
+            None => self.believed(owner),
+            Some(r) if r == room => {
+                let epoch_ok = match (self.epoch, &self.epoch_sig) {
+                    (0, None) => true,
+                    (e, Some(sig)) if e > 0 => {
+                        self.by_owner(sig, &Roster::epoch_message(&self.owner, room, e))
+                    }
+                    _ => false,
+                };
+                epoch_ok && self.believed(owner)
+            }
+            Some(_) => false,
+        }
+    }
+
+    fn believed(&self, owner: &str) -> bool {
         if owner.is_empty() || self.owner != owner {
+            return false;
+        }
+        if !(0..=VERSION_MOST).contains(&self.version) || !(0..=VERSION_MOST).contains(&self.epoch)
+        {
             return false;
         }
         let (Some(by), Some(key), Some(sig)) = (&self.by, &self.by_key, &self.sig) else {
@@ -467,10 +586,20 @@ impl Roster {
             && self.newcomer != Role::ADMIN
     }
 
+    /// Whether this roster replaces `held`: its epoch and then its version are greater, and it is not form 1 where a
+    /// signed roster of form 2 is held. Both are taken to be believed already.
+    pub fn newer_than(&self, held: &Roster) -> bool {
+        if held.room.is_some() && held.sig.is_some() && self.room.is_none() {
+            return false;
+        }
+        (self.epoch, self.version) > (held.epoch, held.version)
+    }
+
     /// The next version, unsigned: change what you like, then [Roster::signed_by].
+    /// Stays at [VERSION_MOST] there: [Roster::next_by] says whether going on is allowed.
     pub fn next(&self) -> Roster {
         Roster {
-            version: self.version + 1,
+            version: (self.version + 1).min(VERSION_MOST),
             by: None,
             by_key: None,
             sig: None,
@@ -478,10 +607,38 @@ impl Roster {
         }
     }
 
-    /// This roster signed by `keys`.
+    /// The next roster as `signer` (an id) may make it. In form 2 the owner always starts a new epoch, so the owner's
+    /// roster replaces whatever an admin signed before it, at any version; an admin can't go past the ceiling.
+    pub fn next_by(&self, signer: &str) -> Result<Roster, &'static str> {
+        if self.room.is_some() && self.is_owner(signer) {
+            if self.epoch >= VERSION_MOST {
+                return Err("the roster's epoch is at its ceiling");
+            }
+            let mut n = self.next();
+            n.epoch = self.epoch + 1;
+            n.epoch_sig = None;
+            n.version = if self.version >= VERSION_MOST {
+                1
+            } else {
+                self.version + 1
+            };
+            return Ok(n);
+        }
+        if self.version >= VERSION_MOST {
+            return Err("the roster's version is at its ceiling: only the owner can go on");
+        }
+        Ok(self.next())
+    }
+
+    /// This roster signed by `keys`; in form 2, signed by the owner, its epoch signed too.
     pub fn signed_by(mut self, keys: &Keys) -> Roster {
         self.by = Some(keys.id());
         self.by_key = Some(keys.public_hex());
+        if let (Some(room), true) = (&self.room, keys.public_hex() == self.owner) {
+            self.epoch_sig = (self.epoch > 0).then(|| {
+                hex::encode(keys.sign(&Roster::epoch_message(&self.owner, room, self.epoch)))
+            });
+        }
         self.sig = None;
         self.sig = Some(hex::encode(keys.sign(&self.signed_bytes())));
         self
@@ -489,7 +646,7 @@ impl Roster {
 
     /// Names `id` an admin: only the owner can.
     pub fn grant_admin(&mut self, owner: &Keys, id: &str) {
-        let sig = owner.sign(&Roster::grant_message(&self.owner, id));
+        let sig = owner.sign(&self.grant_bytes(id));
         self.admin_grants.insert(id.into(), hex::encode(sig));
         self.assigned.insert(id.into(), Role::ADMIN.into());
     }
@@ -561,5 +718,122 @@ mod tests {
         let mut forged = Roster::first(&owner.public_hex(), SpaceKind::Text).next();
         forged.assigned.insert(admin.id(), Role::ADMIN.into());
         assert!(!forged.signed_by(&owner).trusted_for(&owner.public_hex()));
+    }
+
+    fn feed_room() -> String {
+        "ab".repeat(16)
+    }
+
+    #[test]
+    fn form_two_is_good_in_its_own_space_alone() {
+        let owner = Keys::generate();
+        let first = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &feed_room());
+        let s = first.next_by(&owner.id()).unwrap().signed_by(&owner);
+        assert_eq!((s.epoch, s.version), (1, 1));
+        assert!(s.trusted_in(&owner.public_hex(), &feed_room()));
+        assert!(!s.trusted_in(&owner.public_hex(), &"cd".repeat(16)));
+        assert!(!s.trusted_for(&owner.public_hex()));
+        let back = Roster::from_json(&s.to_json()).unwrap();
+        assert!(back.trusted_in(&owner.public_hex(), &feed_room()));
+        assert!(String::from_utf8(s.signed_bytes())
+            .unwrap()
+            .starts_with("ghost-hangout roster v2|"));
+    }
+
+    #[test]
+    fn a_grant_in_form_two_names_its_space() {
+        let owner = Keys::generate();
+        let admin = Keys::generate();
+        let mut lobby = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &"cd".repeat(16))
+            .next_by(&owner.id())
+            .unwrap();
+        lobby.grant_admin(&owner, &admin.id());
+        let grant = lobby.admin_grants[&admin.id()].clone();
+        let lobby = lobby.signed_by(&owner);
+        assert!(lobby.can_manage(&admin.id()));
+        // The lobby's grant carried into a roster the admin signs for the feed is not believed there.
+        let mut feed = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &feed_room()).next();
+        feed.assigned.insert(admin.id(), Role::ADMIN.into());
+        feed.admin_grants.insert(admin.id(), grant);
+        feed.version = 1000;
+        assert!(!feed
+            .signed_by(&admin)
+            .trusted_in(&owner.public_hex(), &feed_room()));
+    }
+
+    #[test]
+    fn the_owner_always_wins() {
+        let owner = Keys::generate();
+        let admin = Keys::generate();
+        let mut r = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &feed_room())
+            .next_by(&owner.id())
+            .unwrap();
+        r.grant_admin(&owner, &admin.id());
+        let r = r.signed_by(&owner);
+        // An admin jumps to the ceiling: believed, and nothing an admin signs can follow it.
+        let mut frozen = r.next_by(&admin.id()).unwrap();
+        frozen.version = VERSION_MOST;
+        let frozen = frozen.signed_by(&admin);
+        assert!(frozen.trusted_in(&owner.public_hex(), &feed_room()) && frozen.newer_than(&r));
+        assert!(frozen.next_by(&admin.id()).is_err());
+        assert_eq!(frozen.next().version, VERSION_MOST);
+        // The owner's next starts a new epoch, which replaces it; the admin's frozen roster said again does not.
+        let back = frozen.next_by(&owner.id()).unwrap().signed_by(&owner);
+        assert_eq!((back.epoch, back.version), (2, 1));
+        assert!(back.trusted_in(&owner.public_hex(), &feed_room()) && back.newer_than(&frozen));
+        assert!(!frozen.newer_than(&back));
+        // An admin can't start an epoch of their own.
+        let mut own = back.next_by(&admin.id()).unwrap();
+        own.epoch = 3;
+        assert!(!own
+            .signed_by(&admin)
+            .trusted_in(&owner.public_hex(), &feed_room()));
+    }
+
+    #[test]
+    fn form_one_never_replaces_a_signed_form_two() {
+        let owner = Keys::generate();
+        let two = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &feed_room())
+            .next_by(&owner.id())
+            .unwrap()
+            .signed_by(&owner);
+        let mut one = Roster::first(&owner.public_hex(), SpaceKind::Text).next();
+        one.version = 50;
+        let one = one.signed_by(&owner);
+        assert!(one.trusted_in(&owner.public_hex(), &feed_room()));
+        assert!(!one.newer_than(&two));
+        // Over an unsigned first roster of form 2 (a space's start), the app's form 1 is taken.
+        assert!(one.newer_than(&Roster::first_in(
+            &owner.public_hex(),
+            SpaceKind::Text,
+            &feed_room()
+        )));
+    }
+
+    #[test]
+    fn read_strictly() {
+        let owner = Keys::generate();
+        let good = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &feed_room())
+            .next_by(&owner.id())
+            .unwrap()
+            .signed_by(&owner)
+            .to_json();
+        assert!(Roster::from_json(&good).is_some());
+        let bent = |f: &dyn Fn(&mut Value)| {
+            let mut j = good.clone();
+            f(&mut j);
+            Roster::from_json(&j)
+        };
+        assert!(bent(&|j| j["v"] = json!(1.0)).is_none());
+        assert!(bent(&|j| j["v"] = json!(VERSION_MOST + 1)).is_none());
+        assert!(bent(&|j| j["e"] = json!(-1)).is_none());
+        assert!(bent(&|j| j["roles"][0]["r"] = json!(10.5)).is_none());
+        assert!(bent(&|j| j["b"] = json!(["Not an id"])).is_none());
+        assert!(bent(&|j| j["a"] = json!({"ab".repeat(16): 1})).is_none());
+        assert!(bent(&|j| j["sv"] = json!(3)).is_none());
+        assert!(bent(&|j| {
+            j.as_object_mut().unwrap().remove("sv");
+        })
+        .is_none());
     }
 }

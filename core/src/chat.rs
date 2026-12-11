@@ -1,15 +1,20 @@
 //! A space's chat (`lib/voice/hangout.dart`, `HangoutRoom`): its room on the hub, sealed with the space's key, where
 //! messages, edits, deletions, the roster and moderation are said. Each packet is JSON with its kind in `t`.
 //!
+//! Who wrote what: a message, an edit, a deletion and a kick are signed by whoever says them (`PROTOCOL.md`, and
+//! [sign_packet] here), so neither the relay nor another member can say one in someone's name. What an app that
+//! doesn't sign yet writes is read as before: its writer is the one the hub says sent it.
+//!
 //! History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
 //! joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
-//! answers (`hist`), so one copy comes back, not one from each.
+//! answers (`hist`), so one copy comes back, not one from each. A signed message in an answer is read by its own
+//! signature; an unsigned one only from an answerer who may manage the space.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tokio::sync::broadcast;
 
 use crate::crypto;
@@ -17,6 +22,7 @@ use crate::embed::{self, Embed};
 use crate::hub::{Hub, HubEvent};
 use crate::roster::{Perm, Roster};
 use crate::space::Space;
+use crate::text::{self, time_of, AHEAD_MOST_MS, NAME_MOST, WORDS_MOST};
 use crate::Error;
 
 /// The most messages kept here and handed to someone catching up.
@@ -24,6 +30,56 @@ pub const KEEP: usize = 5000;
 const ANSWER_MOST: usize = 1000;
 /// The most bytes in a message as said, to go in one of the hub's packets (64 KB, sealed) and one lot of a history.
 pub const MESSAGE_MOST: usize = 48_000;
+/// A history's entry for a signed message carries the message's own fields too, for readers that don't know signed
+/// packets, where it stays under this many bytes.
+const BOTH_MOST: usize = 24_000;
+/// The most messages waiting for the post their thread hangs from.
+const WAITING_MOST: usize = 1000;
+/// The most people held as here.
+pub const PRESENT_MOST: usize = 1000;
+/// How often one asker's catching up is answered: this many times in this long (a device coming back after a dropped
+/// connection asks again).
+const ANSWERS_MOST: usize = 3;
+const ANSWERS_IN: Duration = Duration::from_secs(30);
+
+/// What a signed packet signs: `ghost-hangout signed v1|<chat room>|<kind>|` and `fields`, the packet's fields as a
+/// compact JSON object with the signer's public key in `k` (and no `t` or `sg`).
+pub fn signed_message(room: &str, kind: &str, fields: &str) -> Vec<u8> {
+    format!("ghost-hangout signed v1|{room}|{kind}|{fields}").into_bytes()
+}
+
+/// A packet of `kind` (`msg`, `edit`, `del`, `kick`) signed by `keys` for the chat room `room`: the text said in the
+/// room, `{"t":"<kind>","sg":"<signature>",` and then `fields` (with `k` added) without its first brace.
+pub fn sign_packet(
+    keys: &crypto::Keys,
+    room: &str,
+    kind: &str,
+    mut fields: Map<String, Value>,
+) -> String {
+    fields.remove("t");
+    fields.remove("sg");
+    fields.insert("k".into(), keys.public_hex().into());
+    let body = Value::Object(fields).to_string();
+    let sig = hex::encode(keys.sign(&signed_message(room, kind, &body)));
+    format!("{{\"t\":\"{kind}\",\"sg\":\"{sig}\",{}", &body[1..])
+}
+
+/// Reads a signed packet's text (`clear`) of `kind` said in `room`: its fields and the name of whoever signed it, or
+/// `None` where it is not exactly what [sign_packet] writes or its signature doesn't check out.
+pub fn open_signed(clear: &str, kind: &str, room: &str) -> Option<(Value, String)> {
+    let rest = clear.strip_prefix(&format!("{{\"t\":\"{kind}\",\"sg\":\""))?;
+    let sig = rest.get(..128).filter(|s| text::is_hex(s, 128))?;
+    let body = format!("{{{}", rest[128..].strip_prefix("\",")?);
+    let fields: Value = serde_json::from_str(&body).ok()?;
+    let o = fields.as_object()?;
+    if o.contains_key("t") || o.contains_key("sg") {
+        return None;
+    }
+    let key = hex::decode(o.get("k")?.as_str().filter(|k| text::is_hex(k, 66))?).ok()?;
+    let sig = hex::decode(sig).ok()?;
+    crypto::verify(&key, &signed_message(room, kind, &body), &sig)
+        .then(|| (fields.clone(), crypto::id_of(&key)))
+}
 
 /// A message in a space's chat.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +104,13 @@ pub struct Message {
     pub embeds: Vec<Embed>,
     /// Everything it said, for what this crate doesn't read yet (files, stickers, polls…).
     pub raw: Value,
+    /// Whether its writer signed it: `from` is then the name of the key that signed, whatever the relay said.
+    /// Where false, `from` is only who the relay (or, in a history, a manager of the space) says wrote it.
+    pub signed: bool,
+    /// The signed packet it came in, to hand on in a history.
+    pub packet: Option<String>,
+    /// Its latest signed edit's packet, handed on after it.
+    pub edit_packet: Option<String>,
 }
 
 impl Message {
@@ -75,7 +138,7 @@ impl Message {
     pub fn from_json(j: &Value, from: &str) -> Option<Message> {
         let id = j["id"].as_str()?;
         let x = j["x"].as_str()?;
-        let at = j["at"].as_u64()?;
+        let at = time_of(j.get("at"))?;
         let embeds = Embed::list_from_json(j.get("em"));
         let extras = j.get("a").is_some()
             || j.get("st").is_some()
@@ -90,33 +153,52 @@ impl Message {
         if text.is_empty() && !extras {
             return None;
         }
-        let text: String = text.chars().take(4000).collect();
+        let text: String = text.chars().take(WORDS_MOST).collect();
         let thread = j["th"]
             .as_str()
-            .filter(|t| !t.is_empty() && t.len() <= 64 && *t != id)
+            .filter(|t| !t.is_empty() && t.chars().count() <= 64 && *t != id)
             .map(String::from);
         Some(Message {
             id: id.into(),
             from: from.into(),
-            name: j["n"].as_str().unwrap_or("").trim().into(),
+            name: text::cut(j["n"].as_str().unwrap_or(""), NAME_MOST),
             text,
             at,
-            edited: j["ed"].as_u64(),
+            edited: time_of(j.get("ed")),
             reply_to: j["rp"]["id"].as_str().map(String::from),
             thread,
             embeds,
             raw: j.clone(),
+            signed: false,
+            packet: None,
+            edit_packet: None,
         })
     }
 
-    fn stored(&self) -> Value {
+    /// What a history says of it: a signed message by its packet (and its latest signed edit after it), with its own
+    /// fields beside the packet where that stays small, for readers that don't know signed packets.
+    fn stored(&self) -> Vec<Value> {
         let mut j = if self.raw.is_object() {
             self.raw.clone()
         } else {
             self.to_json()
         };
         j["f"] = self.from.clone().into();
-        j
+        let Some(p) = &self.packet else {
+            return vec![j];
+        };
+        if let Some(o) = j.as_object_mut() {
+            o.remove("k");
+            o.insert("p".into(), p.clone().into());
+        }
+        if j.to_string().len() > BOTH_MOST {
+            j = json!({"f": self.from, "p": p});
+        }
+        let mut out = vec![j];
+        if let Some(e) = &self.edit_packet {
+            out.push(json!({"f": self.from, "p": e}));
+        }
+        out
     }
 }
 
@@ -160,6 +242,11 @@ struct State {
     messages: BTreeMap<(u64, String), Message>,
     by_id: HashMap<String, (u64, String)>,
     present: HashMap<String, Person>,
+    /// Messages in a thread whose post isn't held yet, by that post's id.
+    waiting: HashMap<String, Vec<Message>>,
+    waiting_count: usize,
+    /// When each asker's catching up was last answered.
+    answered: HashMap<String, Vec<Instant>>,
 }
 
 impl State {
@@ -181,6 +268,53 @@ impl State {
 
     fn get(&self, id: &str) -> Option<&Message> {
         self.by_id.get(id).and_then(|k| self.messages.get(k))
+    }
+
+    /// Takes `m` where the roster lets its writer write it, its thread's post held (or held for later where the post
+    /// isn't here yet). Answers what was added: itself, and the comments that were waiting for it.
+    fn take(&mut self, m: Message) -> Vec<Message> {
+        if self.by_id.contains_key(&m.id) || m.at > now_ms() + AHEAD_MOST_MS {
+            return vec![];
+        }
+        match &m.thread {
+            None => {
+                if !self.roster.can(&m.from, Perm::Chat) || !self.add(m.clone()) {
+                    return vec![];
+                }
+                let mut out = vec![m.clone()];
+                for c in self.unwait(&m.id) {
+                    if self.roster.can(&c.from, Perm::Comment) && self.add(c.clone()) {
+                        out.push(c);
+                    }
+                }
+                out
+            }
+            Some(post) => match self.get(post).map(|p| p.thread.is_some()) {
+                // A thread hangs from a post, not from a comment.
+                Some(true) => vec![],
+                Some(false) => {
+                    if self.roster.can(&m.from, Perm::Comment) && self.add(m.clone()) {
+                        vec![m]
+                    } else {
+                        vec![]
+                    }
+                }
+                None => {
+                    let lot = self.waiting.entry(post.clone()).or_default();
+                    if self.waiting_count < WAITING_MOST && lot.iter().all(|w| w.id != m.id) {
+                        self.waiting_count += 1;
+                        lot.push(m);
+                    }
+                    vec![]
+                }
+            },
+        }
+    }
+
+    fn unwait(&mut self, post: &str) -> Vec<Message> {
+        let lot = self.waiting.remove(post).unwrap_or_default();
+        self.waiting_count -= lot.len();
+        lot
     }
 }
 
@@ -215,9 +349,13 @@ impl SpaceChat {
         held: Option<Roster>,
     ) -> Result<SpaceChat, Error> {
         let room = space.chat_room();
-        let first = Roster::first(&space.owner, space.kind);
+        let first = if space.owner.is_empty() {
+            Roster::first("", space.kind)
+        } else {
+            Roster::first_in(&space.owner, space.kind, &room)
+        };
         let roster = match held {
-            Some(r) if r.version > first.version && r.trusted_for(&space.owner) => r,
+            Some(r) if r.newer_than(&first) && r.trusted_in(&space.owner, &room) => r,
             _ => first,
         };
         let state = State {
@@ -229,6 +367,9 @@ impl SpaceChat {
             messages: BTreeMap::new(),
             by_id: HashMap::new(),
             present: HashMap::new(),
+            waiting: HashMap::new(),
+            waiting_count: 0,
+            answered: HashMap::new(),
         };
         let (events, _) = broadcast::channel(4096);
         let chat = SpaceChat {
@@ -325,11 +466,29 @@ impl SpaceChat {
     }
 
     fn say(&self, what: Value, keep: bool, to: Option<&str>) -> Result<(), Error> {
+        self.say_text(&what.to_string(), keep, to)
+    }
+
+    /// Signs `fields` as a packet of `kind` and says it. Answers the packet's text, to hand on in a history.
+    fn say_signed(
+        &self,
+        kind: &str,
+        fields: Value,
+        keep: bool,
+        to: Option<&str>,
+    ) -> Result<String, Error> {
+        let fields = fields.as_object().cloned().unwrap_or_default();
+        let packet = sign_packet(self.hub.keys(), &self.room(), kind, fields);
+        self.say_text(&packet, keep, to)?;
+        Ok(packet)
+    }
+
+    fn say_text(&self, text: &str, keep: bool, to: Option<&str>) -> Result<(), Error> {
         let (room, key) = {
             let s = self.state.lock().unwrap();
             (s.room.clone(), s.space.key())
         };
-        let sealed = crypto::seal(&key, what.to_string().as_bytes());
+        let sealed = crypto::seal(&key, text.as_bytes())?;
         match to {
             Some(to) if !keep => self.hub.send_room_to(&room, to, &sealed),
             _ => self.hub.send_room(&room, &sealed, keep),
@@ -346,15 +505,16 @@ impl SpaceChat {
     }
 
     fn ask_sync(&self) {
-        let (since, version) = {
+        let (since, version, epoch) = {
             let s = self.state.lock().unwrap();
             (
                 s.messages.values().last().map(|m| m.at).unwrap_or(0),
                 s.roster.version,
+                s.roster.epoch,
             )
         };
         let _ = self.say(
-            json!({"t": "sync?", "since": since, "v": version, "av": 0, "pv": 0}),
+            json!({"t": "sync?", "since": since, "v": version, "e": epoch, "av": 0, "pv": 0}),
             false,
             None,
         );
@@ -367,7 +527,7 @@ impl SpaceChat {
 
     /// Writes under `name` from now on, and tells everyone here.
     pub fn rename(&self, name: &str) {
-        self.state.lock().unwrap().name = name.trim().to_string();
+        self.state.lock().unwrap().name = text::cut(name, NAME_MOST);
         self.greet(None, false);
     }
 
@@ -420,6 +580,13 @@ impl SpaceChat {
             .collect();
         let (me, name, may, comments) = {
             let s = self.state.lock().unwrap();
+            if let Some(post) = thread.and_then(|t| s.get(t)) {
+                if post.thread.is_some() {
+                    return Err(Error::Other(
+                        "a thread hangs from a post, not from a comment".into(),
+                    ));
+                }
+            }
             (
                 s.me.clone(),
                 s.name.clone(),
@@ -437,53 +604,52 @@ impl SpaceChat {
         let mut m = Message {
             id: hex::encode(crypto::random_bytes(8)),
             from: me,
-            name,
-            text: text.chars().take(4000).collect(),
+            name: text::cut(&name, NAME_MOST),
+            text: text.chars().take(WORDS_MOST).collect(),
             at: now_ms(),
             edited: None,
             reply_to: reply_to.map(String::from),
             thread: thread.map(String::from),
             embeds,
             raw: Value::Null,
+            signed: true,
+            packet: None,
+            edit_packet: None,
         };
-        m.raw = m.to_json();
-        if serde_json::to_string(&m.raw).map(|s| s.len()).unwrap_or(0) > MESSAGE_MOST {
+        let fields = m.to_json();
+        if fields.to_string().len() > MESSAGE_MOST {
             return Err(Error::Other(format!(
                 "too big: a message is {MESSAGE_MOST} bytes at most"
             )));
         }
-        let mut said = json!({"t": "msg"});
-        for (k, v) in m.to_json().as_object().unwrap() {
-            said[k] = v.clone();
-        }
-        self.say(said, true, None)?;
-        self.state.lock().unwrap().add(m.clone());
+        let packet = self.say_signed("msg", fields, true, None)?;
+        m.raw = serde_json::from_str(&packet).unwrap_or(Value::Null);
+        m.packet = Some(packet);
+        self.state.lock().unwrap().take(m.clone());
         Ok(m)
     }
 
     /// Edits one of this install's own messages.
     pub fn edit(&self, id: &str, text: &str) -> Result<(), Error> {
-        let at = now_ms();
-        {
-            let mut s = self.state.lock().unwrap();
-            let me = s.me.clone();
-            let key = s
-                .by_id
-                .get(id)
-                .cloned()
-                .ok_or(Error::Other("no such message".into()))?;
-            let m = s.messages.get_mut(&key).unwrap();
-            if m.from != me {
+        let text = text::cut(text, WORDS_MOST);
+        let at = {
+            let s = self.state.lock().unwrap();
+            let m = s.get(id).ok_or(Error::Other("no such message".into()))?;
+            if m.from != s.me {
                 return Err(Error::NotAllowed("only its writer edits a message"));
             }
-            m.text = text.trim().into();
+            // Later than the last edit, or no reader would take it.
+            now_ms().max(m.edited.map_or(0, |e| e + 1))
+        };
+        let packet = self.say_signed("edit", json!({"id": id, "x": text, "ed": at}), true, None)?;
+        let mut s = self.state.lock().unwrap();
+        if let Some(k) = s.by_id.get(id).cloned() {
+            let m = s.messages.get_mut(&k).unwrap();
+            m.text = text;
             m.edited = Some(at);
+            m.edit_packet = Some(packet);
         }
-        self.say(
-            json!({"t": "edit", "id": id, "x": text.trim(), "ed": at}),
-            true,
-            None,
-        )
+        Ok(())
     }
 
     /// Takes a message away: one's own, or anyone's below one with the right to manage messages.
@@ -500,7 +666,7 @@ impl SpaceChat {
                 }
             }
         }
-        self.say(json!({"t": "del", "id": id}), true, None)?;
+        self.say_signed("del", json!({"id": id}), true, None)?;
         self.drop_message(id);
         Ok(())
     }
@@ -510,21 +676,29 @@ impl SpaceChat {
         self.say(json!({"t": "typing", "on": on}), false, None)
     }
 
-    /// Signs and says a new roster, made by `change` from the one held. Only the owner and admins can.
+    /// Signs and says a new roster, made by `change` from the one held. Only the owner and admins can; the owner's
+    /// always replaces whatever an admin signed before it (it starts a new epoch: [Roster::next_by]).
     pub fn update_roster(&self, change: impl FnOnce(&mut Roster)) -> Result<Roster, Error> {
         let keys = self.hub.keys().clone();
-        let (next, owner) = {
+        let (next, owner, room, held) = {
             let s = self.state.lock().unwrap();
             if !s.roster.can_manage(&s.me) {
                 return Err(Error::NotAllowed(
                     "only the owner and admins change the roles",
                 ));
             }
-            let mut n = s.roster.next();
+            let mut n = s.roster.next_by(&s.me).map_err(Error::NotAllowed)?;
+            let (epoch, version) = (n.epoch, n.version);
             change(&mut n);
-            (n.signed_by(&keys), s.space.owner.clone())
+            (n.epoch, n.version) = (epoch, version);
+            (
+                n.signed_by(&keys),
+                s.space.owner.clone(),
+                s.room.clone(),
+                s.roster.clone(),
+            )
         };
-        if !next.trusted_for(&owner) {
+        if !next.trusted_in(&owner, &room) || !next.newer_than(&held) {
             return Err(Error::NotAllowed("that roster would not be believed"));
         }
         self.say(json!({"t": "roster", "r": next.to_json()}), true, None)?;
@@ -544,7 +718,8 @@ impl SpaceChat {
         self.update_roster(move |r| {
             r.banned.insert(id2);
         })?;
-        self.say(json!({"t": "kick", "to": id}), false, None)
+        self.say_signed("kick", json!({"to": id}), false, None)
+            .map(|_| ())
     }
 
     /// Lets `id` back in.
@@ -619,7 +794,8 @@ impl SpaceChat {
                 return Err(Error::NotAllowed("you can't remove them"));
             }
         }
-        self.say(json!({"t": "kick", "to": id}), false, None)
+        self.say_signed("kick", json!({"to": id}), false, None)
+            .map(|_| ())
     }
 
     /// Leaves the chat's room.
@@ -649,85 +825,124 @@ impl SpaceChat {
     }
 
     fn heard(&self, from: &str, payload: &[u8]) {
-        let key = self.state.lock().unwrap().space.key();
+        let (key, me, room) = {
+            let s = self.state.lock().unwrap();
+            (s.space.key(), s.me.clone(), s.room.clone())
+        };
         let Some(clear) = crypto::open(&key, payload) else {
             return;
         };
-        let Ok(m) = serde_json::from_slice::<Value>(&clear) else {
+        let Ok(clear) = String::from_utf8(clear) else {
             return;
         };
-        let me = self.state.lock().unwrap().me.clone();
+        let Ok(m) = serde_json::from_str::<Value>(&clear) else {
+            return;
+        };
         if let Some(to) = m["to"].as_str() {
             if to != me {
                 return;
             }
         }
-        let roster = self.roster();
-        if roster.banned.contains(from) {
+        if self.roster().banned.contains(from) {
             return;
         }
-        match m["t"].as_str().unwrap_or("") {
-            "typing" if from != me => {
+        self.read(&m, &clear, from, &me, &room, from);
+    }
+
+    /// Reads one packet (`m`, whose text is `clear`) that `from` sent: where it is signed, its writer is who signed it
+    /// and its fields are the signed ones; where not, its writer is `from` (or, in a history, who it names).
+    fn read(&self, m: &Value, clear: &str, from: &str, me: &str, room: &str, sender: &str) {
+        let kind = m["t"].as_str().unwrap_or("");
+        let (fields, writer, signed) = if m.get("sg").is_some() {
+            match open_signed(clear, kind, room) {
+                Some((f, id)) => (f, id, true),
+                None => return,
+            }
+        } else {
+            (m.clone(), from.to_string(), false)
+        };
+        let m = &fields;
+        let roster = self.roster();
+        match kind {
+            "typing" if writer != me => {
                 let _ = self.events.send(ChatEvent::Typing {
-                    id: from.into(),
+                    id: writer,
                     on: m["on"] == true,
                 });
             }
-            "hi" if from != me => {
+            "hi" if writer != me => {
                 let p = Person {
-                    id: from.into(),
-                    name: m["n"].as_str().unwrap_or("").trim().into(),
-                    username: m["u"].as_str().map(String::from),
+                    id: writer.clone(),
+                    name: text::cut(m["n"].as_str().unwrap_or(""), NAME_MOST),
+                    username: m["u"].as_str().map(|u| text::cut(u, NAME_MOST)),
                 };
-                self.state
-                    .lock()
-                    .unwrap()
-                    .present
-                    .insert(from.into(), p.clone());
+                {
+                    let mut s = self.state.lock().unwrap();
+                    if s.present.len() >= PRESENT_MOST && !s.present.contains_key(&writer) {
+                        return;
+                    }
+                    s.present.insert(writer.clone(), p.clone());
+                }
                 let _ = self.events.send(ChatEvent::Hello(p));
                 if m["q"] == true {
-                    self.greet(Some(from), false);
+                    self.greet(Some(&writer), false);
                 }
             }
             "msg" => {
-                if let Some(msg) = Message::from_json(&m, from) {
-                    let may = roster.can(from, Perm::to_write(msg.thread.is_some()));
-                    if may && self.state.lock().unwrap().add(msg.clone()) {
-                        let _ = self.events.send(ChatEvent::Message(msg));
-                    }
+                if let Some(mut msg) = Message::from_json(m, &writer) {
+                    msg.signed = signed;
+                    msg.packet = signed.then(|| clear.to_string());
+                    self.take(msg);
                 }
             }
             "hist" => {
+                let from_manager = roster.can_manage(sender);
                 for j in m["m"].as_array().into_iter().flatten() {
-                    let Some(f) = j["f"].as_str() else { continue };
-                    // The writer a history names is held to the roster as a live message's is: the one answering
-                    // could otherwise slip in words from someone banned, or a post where only leaders post.
-                    if let Some(msg) = Message::from_json(j, f) {
-                        let may = roster.can(f, Perm::to_write(msg.thread.is_some()));
-                        if may && self.state.lock().unwrap().add(msg.clone()) {
-                            let _ = self.events.send(ChatEvent::Message(msg));
+                    if let Some(p) = j["p"].as_str() {
+                        // Signed: read as it would be said live, by its own signature.
+                        let Ok(inner) = serde_json::from_str::<Value>(p) else {
+                            continue;
+                        };
+                        if inner.get("sg").is_some()
+                            && matches!(inner["t"].as_str(), Some("msg" | "edit"))
+                        {
+                            self.read(&inner, p, from, me, room, sender);
                         }
+                        continue;
+                    }
+                    // Unsigned: the writer it names is only the answerer's word, taken from who may manage the space.
+                    let Some(f) = j["f"].as_str().filter(|_| from_manager) else {
+                        continue;
+                    };
+                    if let Some(msg) = Message::from_json(j, f) {
+                        self.take(msg);
                     }
                 }
             }
             "edit" => {
-                let (Some(id), Some(text), Some(at)) =
-                    (m["id"].as_str(), m["x"].as_str(), m["ed"].as_u64())
+                let (Some(id), Some(x), Some(at)) =
+                    (m["id"].as_str(), m["x"].as_str(), time_of(m.get("ed")))
                 else {
                     return;
                 };
+                if at > now_ms() + AHEAD_MOST_MS {
+                    return;
+                }
+                let text = text::cut(x, WORDS_MOST);
                 let mut s = self.state.lock().unwrap();
-                if let Some(k) = s.by_id.get(id).cloned() {
-                    let msg = s.messages.get_mut(&k).unwrap();
-                    if msg.from == from {
-                        msg.text = text.trim().into();
-                        msg.edited = Some(at);
-                        drop(s);
-                        let _ = self.events.send(ChatEvent::Edited {
-                            id: id.into(),
-                            text: text.trim().into(),
-                        });
-                    }
+                let Some(k) = s.by_id.get(id).cloned() else {
+                    return;
+                };
+                let msg = s.messages.get_mut(&k).unwrap();
+                if msg.from == writer && (signed || !msg.signed) && at > msg.edited.unwrap_or(0) {
+                    msg.text = text.clone();
+                    msg.edited = Some(at);
+                    msg.edit_packet = signed.then(|| clear.to_string());
+                    drop(s);
+                    let _ = self.events.send(ChatEvent::Edited {
+                        id: id.into(),
+                        text,
+                    });
                 }
             }
             "del" => {
@@ -735,10 +950,11 @@ impl SpaceChat {
                 let ok = {
                     let s = self.state.lock().unwrap();
                     s.get(id).map(|msg| {
-                        msg.from == from
-                            || roster.is_owner(from)
-                            || (roster.can(from, Perm::ManageMessages)
-                                && roster.outranks(from, &msg.from))
+                        (signed || !msg.signed)
+                            && (msg.from == writer
+                                || roster.is_owner(&writer)
+                                || (roster.can(&writer, Perm::ManageMessages)
+                                    && roster.outranks(&writer, &msg.from)))
                     })
                 };
                 if ok == Some(true) {
@@ -748,29 +964,32 @@ impl SpaceChat {
             "roster" => {
                 let owner = self.state.lock().unwrap().space.owner.clone();
                 if let Some(r) = Roster::from_json(&m["r"]) {
-                    if r.version > roster.version && r.trusted_for(&owner) {
+                    if r.newer_than(&roster) && r.trusted_in(&owner, room) {
                         self.take_roster(r);
                     }
                 }
             }
-            "kick" if m["to"] == me.as_str() => {
-                if roster.can(from, Perm::RemoveMembers) && roster.outranks(from, &me) {
+            "kick" if m["to"] == me => {
+                if roster.can(&writer, Perm::RemoveMembers) && roster.outranks(&writer, me) {
                     let _ = self.events.send(ChatEvent::Removed {
-                        banned: roster.banned.contains(&me),
+                        banned: roster.banned.contains(me),
                     });
                     self.close();
                 }
             }
-            "sync?" if from != me => {
-                if self.answers(from) {
-                    let since = m["since"].as_u64().unwrap_or(0);
+            "sync?" if writer != me => {
+                if !self.may_answer(&writer) {
+                    return;
+                }
+                if self.answers(&writer) {
+                    let since = time_of(m.get("since")).unwrap_or(0);
                     let have: Option<std::collections::HashSet<String>> =
                         m["have"].as_array().map(|a| {
                             a.iter()
                                 .filter_map(|x| x.as_str().map(String::from))
                                 .collect()
                         });
-                    let from_at = m["from"].as_u64().unwrap_or(0);
+                    let from_at = time_of(m.get("from")).unwrap_or(0);
                     let missed: Vec<Value> = {
                         let s = self.state.lock().unwrap();
                         let all: Vec<&Message> = s
@@ -785,7 +1004,7 @@ impl SpaceChat {
                             })
                             .collect();
                         let start = all.len().saturating_sub(ANSWER_MOST);
-                        all[start..].iter().map(|x| x.stored()).collect()
+                        all[start..].iter().flat_map(|x| x.stored()).collect()
                     };
                     // In lots that fit one packet of the relay's 64 KB.
                     let mut lot: Vec<Value> = vec![];
@@ -794,9 +1013,9 @@ impl SpaceChat {
                         let n = x.to_string().len();
                         if size + n > 48_000 && !lot.is_empty() {
                             let _ = self.say(
-                                json!({"t": "hist", "to": from, "m": lot}),
+                                json!({"t": "hist", "to": writer, "m": lot}),
                                 false,
-                                Some(from),
+                                Some(&writer),
                             );
                             lot = vec![];
                             size = 0;
@@ -806,21 +1025,53 @@ impl SpaceChat {
                     }
                     if !lot.is_empty() {
                         let _ = self.say(
-                            json!({"t": "hist", "to": from, "m": lot}),
+                            json!({"t": "hist", "to": writer, "m": lot}),
                             false,
-                            Some(from),
+                            Some(&writer),
                         );
                     }
                 }
-                if roster.sig.is_some() && m["v"].as_i64().is_none_or(|v| roster.version > v) {
+                let theirs = (
+                    text::int_in(m.get("e"), 0, text::VERSION_MOST).unwrap_or(0),
+                    text::int_in(m.get("v"), 0, text::VERSION_MOST).unwrap_or(-1),
+                );
+                if roster.sig.is_some() && (roster.epoch, roster.version) > theirs {
                     let _ = self.say(
-                        json!({"t": "roster", "to": from, "r": roster.to_json()}),
+                        json!({"t": "roster", "to": writer, "r": roster.to_json()}),
                         false,
-                        Some(from),
+                        Some(&writer),
                     );
                 }
             }
             _ => {}
         }
+    }
+
+    /// Takes a message where the roster and its thread let it in, and tells of it (and of the comments it let in).
+    fn take(&self, msg: Message) {
+        let added = self.state.lock().unwrap().take(msg);
+        for m in added {
+            let _ = self.events.send(ChatEvent::Message(m));
+        }
+    }
+
+    /// Whether `asker`'s catching up may be answered now: [ANSWERS_MOST] times in [ANSWERS_IN].
+    fn may_answer(&self, asker: &str) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let now = Instant::now();
+        if !s.answered.contains_key(asker) && s.answered.len() >= PRESENT_MOST {
+            s.answered
+                .retain(|_, t| t.iter().any(|t| now - *t < ANSWERS_IN));
+            if s.answered.len() >= PRESENT_MOST {
+                return false;
+            }
+        }
+        let times = s.answered.entry(asker.into()).or_default();
+        times.retain(|t| now - *t < ANSWERS_IN);
+        if times.len() >= ANSWERS_MOST {
+            return false;
+        }
+        times.push(now);
+        true
     }
 }

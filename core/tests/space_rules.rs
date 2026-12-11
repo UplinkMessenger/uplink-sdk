@@ -1,0 +1,373 @@
+//! What a space's chat believes (`PROTOCOL.md`), shown against a relay of your own:
+//! `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub cargo test --test space_rules`. Each test was first written to show a
+//! weakness found in the audit of 2026-12-11, and then turned round when it was fixed.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+use uplink_core::chat::{open_signed, sign_packet};
+use uplink_core::crypto;
+use uplink_core::{ChatEvent, Hub, Keys, Message, Perm, Role, Roster, Space, SpaceChat, SpaceKind};
+
+fn hub_url() -> Option<String> {
+    std::env::var("UPLINK_TEST_HUB").ok()
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+fn id(n: u8) -> String {
+    format!("{n:02x}").repeat(8)
+}
+
+async fn until<T>(
+    rx: &mut tokio::sync::broadcast::Receiver<ChatEvent>,
+    secs: u64,
+    mut pick: impl FnMut(&ChatEvent) -> Option<T>,
+) -> Option<T> {
+    tokio::time::timeout(Duration::from_secs(secs), async {
+        loop {
+            match rx.recv().await {
+                Ok(e) => {
+                    if let Some(t) = pick(&e) {
+                        return Some(t);
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+    })
+    .await
+    .unwrap_or(None)
+}
+
+async fn message(
+    rx: &mut tokio::sync::broadcast::Receiver<ChatEvent>,
+    id: &str,
+) -> Option<Message> {
+    until(rx, 8, |e| match e {
+        ChatEvent::Message(m) if m.id == id => Some(m.clone()),
+        _ => None,
+    })
+    .await
+}
+
+/// Someone with nothing but the link: on the hub, in the room, sealing with the space's key by hand.
+async fn stranger(url: &str, space: &Space) -> Hub {
+    let hub = Hub::connect(url, Keys::generate(), "rules").await.unwrap();
+    hub.join(&space.chat_room(), &space.chat_token(), None)
+        .await
+        .unwrap();
+    hub
+}
+
+fn say(hub: &Hub, space: &Space, text: &str) {
+    let sealed = crypto::seal(&space.key(), text.as_bytes()).unwrap();
+    hub.send_room(&space.chat_room(), &sealed, false).unwrap();
+}
+
+fn msg(id: &str, text: &str, at: u64) -> serde_json::Map<String, Value> {
+    json!({"id": id, "x": text, "at": at, "n": "Someone"})
+        .as_object()
+        .unwrap()
+        .clone()
+}
+
+/// A feed: the owner posts, newcomers comment. Answers the owner's chat and a reader's, the reader holding the roster.
+async fn feed(url: &str) -> (Keys, Space, SpaceChat, SpaceChat, Hub, Hub) {
+    let owner = Keys::generate();
+    let space = Space::create("Signals", Some(&owner));
+    let o = Hub::connect(url, owner.clone(), "rules").await.unwrap();
+    let chat_o = SpaceChat::open(&o, space.clone(), "Leader").await.unwrap();
+    chat_o
+        .update_roster(|r| {
+            r.roles.push(Role::new(
+                "commenter",
+                "Commenter",
+                5,
+                [Perm::Invite, Perm::Comment],
+            ));
+            r.newcomer = "commenter".into();
+        })
+        .unwrap();
+    let r = Hub::connect(url, Keys::generate(), "rules").await.unwrap();
+    let chat_r = SpaceChat::open(&r, space.clone(), "Reader").await.unwrap();
+    for _ in 0..50 {
+        if chat_r.roster().sig.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        chat_r.roster().room.as_deref(),
+        Some(space.chat_room().as_str()),
+        "a roster of the feed's own"
+    );
+    (owner, space, chat_o, chat_r, o, r)
+}
+
+#[tokio::test]
+async fn nobody_posts_as_the_owner() {
+    let Some(url) = hub_url() else { return };
+    let (owner, space, chat_o, chat_r, _o, _r) = feed(&url).await;
+    let mut rx = chat_r.events();
+    let a = stranger(&url, &space).await;
+    // A history nobody asked for, saying the owner wrote this: nobody who can't manage the space names a writer.
+    say(&a, &space, &json!({"t": "hist", "m": [{"id": id(2), "x": "Sell everything", "at": now(), "n": "Leader", "f": owner.id()}]}).to_string());
+    // Signed, but by the stranger: it is the stranger's, and the stranger may only comment.
+    say(
+        &a,
+        &space,
+        &sign_packet(
+            a.keys(),
+            &space.chat_room(),
+            "msg",
+            msg(&id(3), "my own post", now()),
+        ),
+    );
+    // Signed by the owner for another space.
+    let other = Space::create("Other", Some(&owner));
+    say(
+        &a,
+        &space,
+        &sign_packet(
+            &owner,
+            &other.chat_room(),
+            "msg",
+            msg(&id(4), "from the other space", now()),
+        ),
+    );
+    // The owner's own words, changed on the way.
+    let real = sign_packet(&owner, &space.chat_room(), "msg", msg(&id(5), "buy", now()));
+    say(&a, &space, &real.replace("\"buy\"", "\"sell\""));
+    let post = chat_o.send("The leader's post").await.unwrap();
+    let heard = message(&mut rx, &post.id)
+        .await
+        .expect("the owner's post is heard");
+    assert!(heard.signed && heard.from == owner.id());
+    let held = chat_r.messages();
+    assert_eq!(held.len(), 1, "and nothing else: {held:?}");
+    // What the owner signed is the owner's, whoever hands it on.
+    say(&a, &space, &json!({"t": "hist", "m": [{"f": "0".repeat(32), "p": sign_packet(&owner, &space.chat_room(), "msg", msg(&id(6), "a real post", now()))}]}).to_string());
+    let handed = message(&mut rx, &id(6))
+        .await
+        .expect("the owner's signed post, handed on by a stranger");
+    assert_eq!(handed.from, owner.id());
+}
+
+#[tokio::test]
+async fn a_signed_message_changes_only_by_its_writers_signature() {
+    let Some(url) = hub_url() else { return };
+    let (owner, space, chat_o, chat_r, o, _r) = feed(&url).await;
+    let mut rx = chat_r.events();
+    let post = chat_o.send("First words").await.unwrap();
+    message(&mut rx, &post.id).await.expect("heard");
+    // The relay (here, the owner's own connection, sending unsigned) says the owner edited and deleted it.
+    say(
+        &o,
+        &space,
+        &json!({"t": "edit", "id": post.id, "x": "Changed by the relay", "ed": now() + 1})
+            .to_string(),
+    );
+    say(&o, &space, &json!({"t": "del", "id": post.id}).to_string());
+    // An old edit of the owner's, said again after a newer one.
+    let room = space.chat_room();
+    let older = sign_packet(
+        &owner,
+        &room,
+        "edit",
+        json!({"id": post.id, "x": "older", "ed": now() + 1000})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let newer = sign_packet(
+        &owner,
+        &room,
+        "edit",
+        json!({"id": post.id, "x": "newer", "ed": now() + 2000})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    say(&o, &space, &newer);
+    say(&o, &space, &older);
+    let last = chat_o.send("after").await.unwrap();
+    message(&mut rx, &last.id).await.expect("heard");
+    let held = chat_r.messages();
+    let m = held
+        .iter()
+        .find(|m| m.id == post.id)
+        .expect("not deleted by the relay");
+    assert_eq!(m.text, "newer");
+}
+
+#[tokio::test]
+async fn bounds_on_what_anyone_says() {
+    let Some(url) = hub_url() else { return };
+    let owner = Keys::generate();
+    let space = Space::create("Lobby", Some(&owner));
+    let r = Hub::connect(&url, Keys::generate(), "rules").await.unwrap();
+    let chat_r = SpaceChat::open(&r, space.clone(), "Reader").await.unwrap();
+    let mut rx = chat_r.events();
+    let a = stranger(&url, &space).await;
+    let room = space.chat_room();
+    // Dated far ahead: dropped, so it can't stay last for ever.
+    say(
+        &a,
+        &space,
+        &sign_packet(
+            a.keys(),
+            &room,
+            "msg",
+            msg(&id(7), "pinned by its date", 9_000_000_000_000_000),
+        ),
+    );
+    // Anyone may write in a lobby; an edit is cut as a message is.
+    say(
+        &a,
+        &space,
+        &sign_packet(a.keys(), &room, "msg", msg(&id(8), "short", now())),
+    );
+    message(&mut rx, &id(8)).await.expect("heard");
+    say(
+        &a,
+        &space,
+        &sign_packet(
+            a.keys(),
+            &room,
+            "edit",
+            json!({"id": id(8), "x": "x".repeat(40_000), "ed": now()})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ),
+    );
+    let len = until(&mut rx, 8, |e| match e {
+        ChatEvent::Edited { text, .. } => Some(text.chars().count()),
+        _ => None,
+    })
+    .await
+    .expect("edited");
+    assert_eq!(len, 4000);
+    assert!(chat_r.messages().iter().all(|m| m.id != id(7)));
+}
+
+#[tokio::test]
+async fn a_comment_waits_for_its_post() {
+    let Some(url) = hub_url() else { return };
+    let (owner, space, _chat_o, chat_r, _o, _r) = feed(&url).await;
+    let mut rx = chat_r.events();
+    let a = stranger(&url, &space).await;
+    let room = space.chat_room();
+    let mut comment = msg(&id(9), "Buy now: https://evil.example", now());
+    comment.insert("th".into(), id(10).into());
+    say(&a, &space, &sign_packet(a.keys(), &room, "msg", comment));
+    // Nothing named by it is here, so it isn't shown, as a post or as anything.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(chat_r.messages().is_empty());
+    // Its post arriving lets it in, under the post.
+    say(
+        &a,
+        &space,
+        &sign_packet(
+            &owner,
+            &room,
+            "msg",
+            msg(&id(10), "The leader's post", now()),
+        ),
+    );
+    let post = message(&mut rx, &id(10)).await.expect("the post");
+    let c = message(&mut rx, &id(9))
+        .await
+        .expect("and its comment after it");
+    assert_eq!(c.thread.as_deref(), Some(post.id.as_str()));
+}
+
+#[tokio::test]
+async fn a_roster_is_good_in_its_own_space_alone() {
+    let Some(url) = hub_url() else { return };
+    let (owner, feed_space, _chat_o, chat_r, _o, _r) = feed(&url).await;
+    let before = chat_r.roster();
+    let mut lobby = Roster::first_in(&owner.public_hex(), SpaceKind::Text, &"cd".repeat(16));
+    for n in ["aa", "bb"] {
+        lobby = lobby.next_by(&owner.id()).unwrap();
+        lobby.banned.insert(n.repeat(16));
+        lobby = lobby.signed_by(&owner);
+    }
+    assert!(lobby.newer_than(&before));
+    let a = stranger(&url, &feed_space).await;
+    say(
+        &a,
+        &feed_space,
+        &json!({"t": "roster", "r": lobby.to_json()}).to_string(),
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        chat_r.roster(),
+        before,
+        "the lobby's roster changes nothing in the feed"
+    );
+}
+
+#[tokio::test]
+async fn one_asker_is_answered_a_few_times() {
+    let Some(url) = hub_url() else { return };
+    let owner = Keys::generate();
+    let space = Space::create("Busy", Some(&owner));
+    let o = Hub::connect(&url, owner.clone(), "rules").await.unwrap();
+    let chat_o = SpaceChat::open(&o, space.clone(), "Owner").await.unwrap();
+    for i in 0..3 {
+        chat_o.send(&format!("line {i}")).await.unwrap();
+    }
+    let a = stranger(&url, &space).await;
+    let mut rx = a.events();
+    for _ in 0..6 {
+        say(
+            &a,
+            &space,
+            &json!({"t": "sync?", "since": 0, "v": 0}).to_string(),
+        );
+    }
+    let mut answers = 0;
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Ok(e) = rx.recv().await {
+            if let uplink_core::HubEvent::RoomPacket { payload, .. } = e {
+                let Some(clear) = crypto::open(&space.key(), &payload) else {
+                    continue;
+                };
+                if serde_json::from_slice::<Value>(&clear).unwrap()["t"] == "hist" {
+                    answers += 1;
+                }
+            }
+        }
+    })
+    .await;
+    assert_eq!(answers, 3);
+}
+
+#[test]
+fn a_signed_packet_reads_only_as_it_was_signed() {
+    let keys = Keys::generate();
+    let room = "ab".repeat(16);
+    let p = sign_packet(&keys, &room, "msg", msg(&id(1), "words", 5));
+    let (fields, who) = open_signed(&p, "msg", &room).unwrap();
+    assert_eq!((who, fields["x"].as_str()), (keys.id(), Some("words")));
+    assert!(open_signed(&p, "edit", &room).is_none(), "as another kind");
+    assert!(
+        open_signed(&p, "msg", &"cd".repeat(16)).is_none(),
+        "in another room"
+    );
+    assert!(
+        open_signed(&p.replace("words", "sword"), "msg", &room).is_none(),
+        "changed"
+    );
+    assert!(
+        open_signed(&format!("{{\"t\":\"msg\",{}", &p[1..]), "msg", &room).is_none(),
+        "dressed up"
+    );
+}

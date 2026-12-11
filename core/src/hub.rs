@@ -112,12 +112,49 @@ impl std::fmt::Debug for Hub {
     }
 }
 
-/// The host a v2 sign-in names: lower case, with its port only where it is not the scheme's own.
-fn host_of(url: &url::Url) -> String {
+/// How to connect, where the defaults won't do.
+#[derive(Clone, Debug, Default)]
+pub struct ConnectOptions {
+    /// Sign in to a hub that offers only the v1 sign-in, which names no hub: a hub answering it could sign in with
+    /// the answer, as this install, at any other v1 hub. Off by default: such a hub is refused.
+    pub allow_v1: bool,
+    /// Take `ws://` (no TLS) for a host that isn't this machine. Off by default.
+    pub allow_insecure: bool,
+}
+
+/// The largest message taken from a hub: what it holds is 64 KB a packet; its other answers are bigger.
+const MESSAGE_MOST: usize = 16 << 20;
+/// The fewest bytes a hub's number may have: with fewer, a signature over it could be used twice.
+const NONCE_LEAST: usize = 16;
+
+/// The host a v2 sign-in names: lower case, with its port where it is not the scheme's own (`ws` 80, `wss` 443).
+fn host_of(url: &url::Url) -> Result<String, Error> {
     let host = url.host_str().unwrap_or_default().to_lowercase();
-    match url.port() {
-        Some(p) if !(p == 443 || p == 80) => format!("{host}:{p}"),
+    let own = match url.scheme() {
+        "wss" | "https" => Some(443),
+        "ws" | "http" => Some(80),
+        _ => None,
+    };
+    let host = match url.port() {
+        Some(p) if Some(p) != own => format!("{host}:{p}"),
         _ => host,
+    };
+    if host.len() > 255 {
+        return Err(Error::Other("a hub's host is 255 bytes at most".into()));
+    }
+    Ok(host)
+}
+
+/// Whether `url` is on this machine: where `ws://` is taken without asking.
+fn is_local(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.').to_lowercase();
+            d == "localhost" || d.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(a)) => a.is_loopback(),
+        Some(url::Host::Ipv6(a)) => a.is_loopback(),
+        None => false,
     }
 }
 
@@ -139,10 +176,33 @@ pub fn sign_in_message(nonce: &[u8], host: Option<&str>) -> Vec<u8> {
 impl Hub {
     /// Opens `url` (`wss://satellite.im/hub`, or `ws://127.0.0.1:8787/hub` for a relay of your own) and signs in as
     /// `keys`, as the device `device` (64 characters at most; one name may be signed in from 8 devices at once).
+    ///
+    /// Refuses a hub that offers only the v1 sign-in, and `ws://` to another machine: [Hub::connect_with] for those.
     pub async fn connect(url: &str, keys: Keys, device: &str) -> Result<Hub, Error> {
+        Hub::connect_with(url, keys, device, ConnectOptions::default()).await
+    }
+
+    /// [Hub::connect] with options.
+    pub async fn connect_with(
+        url: &str,
+        keys: Keys,
+        device: &str,
+        options: ConnectOptions,
+    ) -> Result<Hub, Error> {
         let parsed =
             url::Url::parse(url).map_err(|e| Error::Other(format!("not an address: {e}")))?;
-        let (ws, _) = tokio_tungstenite::connect_async(url).await?;
+        if parsed.scheme() == "ws" && !options.allow_insecure && !is_local(&parsed) {
+            return Err(Error::Other(
+                "ws:// (no TLS) is taken only for this machine: use wss://, or allow_insecure"
+                    .into(),
+            ));
+        }
+        let host = host_of(&parsed)?;
+        let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+        config.max_message_size = Some(MESSAGE_MOST);
+        config.max_frame_size = Some(MESSAGE_MOST);
+        let (ws, _) =
+            tokio_tungstenite::connect_async_with_config(url, Some(config), false).await?;
         let (mut sink, mut stream) = ws.split();
 
         // The hub speaks first, with a number made for this connection.
@@ -151,8 +211,16 @@ impl Hub {
             .as_str()
             .and_then(|h| hex::decode(h).ok())
             .ok_or_else(|| Error::Other("no hello".into()))?;
+        if nonce.len() < NONCE_LEAST {
+            return Err(Error::Other("the hub's number is too short to sign".into()));
+        }
         let v2 = hello["v2"] == true;
-        let host = host_of(&parsed);
+        if !v2 && !options.allow_v1 {
+            return Err(Error::Refused(
+                "this hub offers only the v1 sign-in, which another hub could answer as this install (allow_v1 takes it)"
+                    .into(),
+            ));
+        }
         let sig = keys.sign(&sign_in_message(&nonce, v2.then_some(host.as_str())));
         let mut sign_in = json!({"id": keys.id(), "key": B64.encode(keys.public()), "sig": B64.encode(sig), "device": device});
         if v2 {
@@ -512,6 +580,32 @@ fn read_binary(b: &[u8]) -> Option<HubEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_keeps_its_port_where_it_is_not_the_schemes_own() {
+        let of = |u: &str| host_of(&url::Url::parse(u).unwrap());
+        assert_eq!(of("wss://Satellite.IM/hub").unwrap(), "satellite.im");
+        assert_eq!(of("wss://satellite.im:443/hub").unwrap(), "satellite.im");
+        assert_eq!(of("ws://h:443/hub").unwrap(), "h:443");
+        assert_eq!(of("ws://127.0.0.1:8787/hub").unwrap(), "127.0.0.1:8787");
+        assert!(of(&format!("wss://{}/hub", "a.".repeat(140))).is_err());
+    }
+
+    #[tokio::test]
+    async fn plain_ws_is_for_this_machine() {
+        for u in [
+            "ws://localhost:1/",
+            "ws://dev.localhost/",
+            "ws://127.3.2.1/",
+            "ws://[::1]/",
+        ] {
+            assert!(is_local(&url::Url::parse(u).unwrap()), "{u}");
+        }
+        let e = Hub::connect("ws://relay.example/hub", Keys::generate(), "t")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("ws://"), "{e}");
+    }
 
     #[test]
     fn v2_message_binds_the_host() {

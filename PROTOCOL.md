@@ -1,0 +1,105 @@
+# What every library holds to
+
+The rules a space's chat is read by, written for the audit of 2026-12-11 and held in every library (Rust, TypeScript,
+Go, Dart) by `vectors/core.json` and `vectors/refuse.json`. Where the Uplink app reads the same packets it has to
+follow them too; until it does, what it writes is read as below under "unsigned".
+
+## Plain text
+
+- **Trimmed** means Unicode `White_Space` taken off both ends: what Rust's `str::trim` and Go's `strings.TrimSpace`
+  do. U+0085 is white space; U+FEFF is not.
+- **Format characters** are this list, the same in every library whatever its Unicode version:
+  U+00AD, U+0600–U+0605, U+061C, U+06DD, U+070F, U+0890–U+0891, U+08E2, U+180E, U+200B–U+200F, U+202A–U+202E,
+  U+2060–U+2064, U+2066–U+206F, U+FEFF, U+FFF9–U+FFFB, U+110BD, U+110CD, U+13430–U+1343F, U+1BCA0–U+1BCA3,
+  U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F.
+- A message's words are trimmed and cut at 4,000 characters (Unicode scalar values); an edit's words the same.
+- A name (`n` in a message or a hello) is trimmed and cut at 64 characters.
+
+## Numbers
+
+A number is read only where it is written as a JSON integer (digits, an optional leading `-`, no `.`, `e` or `E`) and
+lies in its range. Anything else is not that number: the packet or roster that needs it is not read.
+
+| Field | Range |
+|---|---|
+| a roster's `v` and `e` | 0 … 2,147,483,647 |
+| a role's `r` | −2,147,483,648 … 2,147,483,647 |
+| a message's `at`, an edit's `ed` | 0 … 9,007,199,254,740,991 (2^53 − 1) |
+
+A message or edit dated more than 5 minutes after the reader's clock is dropped.
+
+## Rosters
+
+Every id a roster names (the keys of `a` and `g`, the entries of `b` and `m`) is 32 lowercase hex digits, every
+value in `a` and `g` a string; otherwise it is not a roster. `o` is empty or 66 lowercase hex digits.
+
+**Form 2** (written by every library from now on) names its space and its epoch. Its JSON has, after `n`:
+`"rm"`: the space's chat room (32 hex), `"sv": 2`, `"e"`: the epoch, and where `e > 0`, `"es"`: the owner's
+signature (128 hex) over `ghost-hangout epoch v2|<owner hex>|<room>|<e>`.
+
+- Signed: `ghost-hangout roster v2|` then the JSON of the body and `by` and `k`, in the order
+  `o, v, roles, a, g, b, m, n, rm, sv, e, es (where e > 0), by, k`.
+- An admin's grant in form 2: `ghost-hangout admin v2|<owner hex>|<room>|<id>`.
+- Believed in a space where, besides form 1's rules: `rm` is the space's chat room, `sv` is 2, every grant is form 2,
+  and where `e > 0` the epoch signature is the owner's.
+- Whoever signs: an admin keeps `e` and `es` as held. **The owner's signature always starts a new epoch**: `e` is the
+  held `e` plus one, with its `es`, and `v` the held `v` plus one (or 1 where the held `v` is at its ceiling). An admin
+  can't go past the ceiling; the owner can.
+
+**Form 1** (the app's, until it writes form 2) is read as before: `ghost-hangout roster|<json>`, grants
+`ghost-hangout admin|<owner>|<id>`, no room, epoch 0.
+
+A roster replaces the one held where it is believed and `(e, v)` is greater, compared epoch first; a form-1 roster
+never replaces a signed form-2 one.
+
+## Signed packets
+
+A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are signed by whoever says them.
+
+- The writer makes `S`, the packet's fields as a compact JSON object without `t` and `sg` and with `"k"`: its public
+  key (66 hex), and signs `ghost-hangout signed v1|<chat room>|<t>|` then `S`.
+- The packet as said: `{"t":"<t>","sg":"<128 hex>",` then `S` without its first `{`. Its top-level fields are the same
+  as an unsigned packet's, so a reader that knows nothing of signing reads it as before.
+- A reader that finds `sg` in a packet takes it only where the text begins exactly `{"t":"<t>","sg":"<128 lowercase
+  hex>",`, the rest after a `{` is `S`, `S` is an object with no `t` or `sg` and a `k` that is a key, and the signature
+  checks out. Its writer is the id of `k`, whatever the hub said; its fields are read from `S`. Anything else with an
+  `sg` is dropped.
+- **Unsigned** packets (no `sg`) are read as before, their writer the one the hub says sent them.
+- A signed message is edited only by a signed edit from its writer, deleted only by a signed deletion.
+- An edit is taken only where its `ed` is later than the message's last edit.
+
+## History
+
+An answer to `sync?` (`hist`) lists messages. A signed message goes as `{"f": <writer>, "p": <the signed packet's
+text>}`, with the message's own fields beside them where the entry stays under 24,000 bytes, for readers that don't
+know `p`. A reader:
+
+- takes an entry with `p` (a signed `msg` or `edit`; nothing else) as it would that packet said live. A message that
+  was edited goes as its packet and then, in an entry of its own, its latest signed edit's;
+- takes an entry without `p` (unsigned) only from an answerer who may manage the space (its owner or an admin): from
+  anyone else the writer it names is only that answerer's word.
+
+`sync?` carries the asker's roster epoch in `e` beside its version in `v`; a roster is sent back where the answerer's
+`(e, v)` is greater. A device answers one asker at most 3 times in 30 seconds.
+
+## Threads
+
+A message's `th` is 1 to 64 characters, not its own id; anything else is no thread. A message in a thread is held only
+once the message it names is held and is itself not in a thread. Until
+then it waits (the most 1,000 waiting); the post arriving lets it in, its writer held to the roster then.
+
+## People here
+
+At most 1,000 people are held as present; a hello from one more is not held.
+
+## Cards
+
+A card's link (and a button's) is `https://` and more, 1,024 characters at most, with no white space, control or
+format characters, and no `@` before the first `/`, `?` or `#` after `https://`.
+
+## Signing in
+
+- A library signs in with the host bound in (v2) and refuses a hub that offers only v1, unless asked to allow it.
+- The host is lower case, with its port where it is not the scheme's own (`ws` 80, `wss` 443); one longer than 255
+  bytes is refused. The hub's number is at least 16 bytes.
+- `ws://` is taken only for a host on this machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`), unless asked.

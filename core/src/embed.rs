@@ -89,14 +89,21 @@ fn text_of(j: &Value, key: &str, most: usize) -> String {
         .unwrap_or_default()
 }
 
-/// `s` where it may be a card's link: `https://` and something after, short enough, no spaces or control characters.
+/// `s` where it may be a card's link: `https://` and something after, short enough, no white space, control or format
+/// characters, and no `@` in its host (`https://bank.example@evil.example/` opens evil.example).
 pub fn link_of(s: &str) -> Option<String> {
     let s = s.trim();
     let ok = s.len() > 8
         && s.is_char_boundary(8)
         && s[..8].eq_ignore_ascii_case("https://")
         && s.chars().count() <= LINK_MOST
-        && !s.chars().any(|c| c.is_whitespace() || c.is_control());
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || crate::text::is_format(c))
+        && !s[8..]
+            .split(['/', '?', '#'])
+            .next()
+            .is_some_and(|host| host.contains('@'));
     ok.then(|| s.to_string())
 }
 

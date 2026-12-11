@@ -1140,5 +1140,382 @@
         "text": ""
       }
     ]
+  },
+  "signed_packets": {
+    "about": "PROTOCOL.md, Signed packets: `fields` signed by the first key for the chat room `room` gives `packet`, byte for byte; `reads`: whether a library reads the packet, and nothing else",
+    "room": "a4e2d501b9ad2cadee192643d1971343",
+    "packets": [
+      {
+        "kind": "msg",
+        "fields": {
+          "id": "0123456789abcdef",
+          "x": "Hello, Uplink — ünïcödé ✓",
+          "at": 1765000000000,
+          "n": "Platform"
+        },
+        "packet": "{\"t\":\"msg\",\"sg\":\"8e9ad3c8dc8c13646f724beff1812f0383729f36bdb59133e245bf29ccb964661bd39af78705623368371e8eca7b0efe091e0c93c384dd52ba80caf90e404615\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "writer": "bc609618bfe80ad8dfcc8e15df6c07c0"
+      },
+      {
+        "kind": "edit",
+        "fields": {
+          "id": "0123456789abcdef",
+          "x": "Hello again",
+          "ed": 1765000001000
+        },
+        "packet": "{\"t\":\"edit\",\"sg\":\"5d6fe1c16ae63e39c272bcdceece6c2637661c39286b37ca2c913b834b367c1d236189a363f857c8aa9ad4c9b83967c39e5ace80167d6887e7efd65c1eb2904d\",\"id\":\"0123456789abcdef\",\"x\":\"Hello again\",\"ed\":1765000001000,\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "writer": "bc609618bfe80ad8dfcc8e15df6c07c0"
+      },
+      {
+        "kind": "del",
+        "fields": {
+          "id": "0123456789abcdef"
+        },
+        "packet": "{\"t\":\"del\",\"sg\":\"6fcc1c900a88431de086a736aef4d120a8a38bb6f297157bf4328fd6e939ae861b4055bd1afa5f7e2e952d3c173b88ee1b15007e3d8647357347935374fca972\",\"id\":\"0123456789abcdef\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "writer": "bc609618bfe80ad8dfcc8e15df6c07c0"
+      },
+      {
+        "kind": "kick",
+        "fields": {
+          "to": "52f50667e2ca598ce63152e112e1de9a"
+        },
+        "packet": "{\"t\":\"kick\",\"sg\":\"fa2e3cb29086cb96ef39a5c26c894c849169440e89cce119d63a08cd3473b41812cc7a74edf88a69372f3bd5493a04ca567fc6f2c6e36f2ac95d04a18e5b3591\",\"to\":\"52f50667e2ca598ce63152e112e1de9a\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "writer": "bc609618bfe80ad8dfcc8e15df6c07c0"
+      }
+    ],
+    "reads": [
+      {
+        "packet": "{\"t\":\"msg\",\"sg\":\"8e9ad3c8dc8c13646f724beff1812f0383729f36bdb59133e245bf29ccb964661bd39af78705623368371e8eca7b0efe091e0c93c384dd52ba80caf90e404615\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "kind": "msg",
+        "room": "a4e2d501b9ad2cadee192643d1971343",
+        "reads": true
+      },
+      {
+        "packet": "{\"t\":\"msg\",\"sg\":\"8e9ad3c8dc8c13646f724beff1812f0383729f36bdb59133e245bf29ccb964661bd39af78705623368371e8eca7b0efe091e0c93c384dd52ba80caf90e404615\",\"id\":\"0123456789abcdef\",\"x\":\"Goodbye, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "kind": "msg",
+        "room": "a4e2d501b9ad2cadee192643d1971343",
+        "reads": false
+      },
+      {
+        "packet": "{\"t\":\"msg\",\"sg\":\"8e9ad3c8dc8c13646f724beff1812f0383729f36bdb59133e245bf29ccb964661bd39af78705623368371e8eca7b0efe091e0c93c384dd52ba80caf90e404615\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "kind": "msg",
+        "room": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "reads": false
+      },
+      {
+        "packet": "{\"t\":\"msg\",\"sg\":\"8e9ad3c8dc8c13646f724beff1812f0383729f36bdb59133e245bf29ccb964661bd39af78705623368371e8eca7b0efe091e0c93c384dd52ba80caf90e404615\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "kind": "edit",
+        "room": "a4e2d501b9ad2cadee192643d1971343",
+        "reads": false
+      },
+      {
+        "packet": "{ \"t\":\"msg\",\"sg\":\"8e9ad3c8dc8c13646f724beff1812f0383729f36bdb59133e245bf29ccb964661bd39af78705623368371e8eca7b0efe091e0c93c384dd52ba80caf90e404615\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "kind": "msg",
+        "room": "a4e2d501b9ad2cadee192643d1971343",
+        "reads": false
+      },
+      {
+        "packet": "{\"t\":\"msg\",\"sg\":\"321ec068cee42c68ce529b2ef457f885c0d8e16b035107ad5047bbe0eaaed1acf0d92bc9ae0e9a9ea0c215cc0fb4267162ad3aa809f42ccc9748308bc6b035b7\",\"id\":\"0123456789abcdef\",\"x\":\"Hello, Uplink — ünïcödé ✓\",\"at\":1765000000000,\"n\":\"Platform\",\"t\":\"msg\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "kind": "msg",
+        "room": "a4e2d501b9ad2cadee192643d1971343",
+        "reads": false
+      }
+    ]
+  },
+  "rosters_v2": {
+    "about": "PROTOCOL.md, Rosters, form 2: believed in `room` (the space of `owner`) and in no other",
+    "owner": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+    "room": "a4e2d501b9ad2cadee192643d1971343",
+    "rosters": [
+      {
+        "json": {
+          "o": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+          "v": 1,
+          "roles": [
+            {
+              "id": "admin",
+              "n": "Admin",
+              "p": [
+                "speak",
+                "video",
+                "chat",
+                "invite",
+                "muteOthers",
+                "removeMembers",
+                "ban",
+                "manageMessages"
+              ],
+              "r": 30
+            },
+            {
+              "id": "moderator",
+              "n": "Moderator",
+              "p": [
+                "speak",
+                "video",
+                "chat",
+                "invite",
+                "muteOthers",
+                "removeMembers",
+                "manageMessages"
+              ],
+              "r": 20
+            },
+            {
+              "id": "member",
+              "n": "Member",
+              "p": [
+                "speak",
+                "video",
+                "chat",
+                "invite"
+              ],
+              "r": 10
+            }
+          ],
+          "a": {
+            "52f50667e2ca598ce63152e112e1de9a": "admin"
+          },
+          "g": {
+            "52f50667e2ca598ce63152e112e1de9a": "6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8"
+          },
+          "b": [
+            "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          ],
+          "m": [],
+          "n": "member",
+          "rm": "a4e2d501b9ad2cadee192643d1971343",
+          "sv": 2,
+          "e": 1,
+          "es": "c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc",
+          "by": "bc609618bfe80ad8dfcc8e15df6c07c0",
+          "k": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+          "s": "7d99d067ba10fb4bc40b7fecadb32c650d87910537dc1b08c200d6e60a4356c4e1bb6a1b27d83297e3c80e9f3a1cd157d5917baa2e0a6491b71aef59581c73b5"
+        },
+        "signed": "ghost-hangout roster v2|{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"52f50667e2ca598ce63152e112e1de9a\":\"6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8\"},\"b\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"m\":[],\"n\":\"member\",\"rm\":\"a4e2d501b9ad2cadee192643d1971343\",\"sv\":2,\"e\":1,\"es\":\"c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}",
+        "epoch": 1,
+        "version": 1
+      },
+      {
+        "json": {
+          "o": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+          "v": 2,
+          "roles": [
+            {
+              "id": "admin",
+              "n": "Admin",
+              "p": [
+                "speak",
+                "video",
+                "chat",
+                "invite",
+                "muteOthers",
+                "removeMembers",
+                "ban",
+                "manageMessages"
+              ],
+              "r": 30
+            },
+            {
+              "id": "moderator",
+              "n": "Moderator",
+              "p": [
+                "speak",
+                "video",
+                "chat",
+                "invite",
+                "muteOthers",
+                "removeMembers",
+                "manageMessages"
+              ],
+              "r": 20
+            },
+            {
+              "id": "member",
+              "n": "Member",
+              "p": [
+                "speak",
+                "video",
+                "chat",
+                "invite"
+              ],
+              "r": 10
+            }
+          ],
+          "a": {
+            "52f50667e2ca598ce63152e112e1de9a": "admin"
+          },
+          "g": {
+            "52f50667e2ca598ce63152e112e1de9a": "6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8"
+          },
+          "b": [
+            "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          ],
+          "m": [
+            "efefefefefefefefefefefefefefefef"
+          ],
+          "n": "member",
+          "rm": "a4e2d501b9ad2cadee192643d1971343",
+          "sv": 2,
+          "e": 1,
+          "es": "c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc",
+          "by": "52f50667e2ca598ce63152e112e1de9a",
+          "k": "03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3",
+          "s": "c6063047842e67abd16e0b02468408c70222d614ad97922ab2e9f4698b8fac5a712695b879fd73dae744b832dea66ef68cafeb15a009d654fde0b2f00e84b400"
+        },
+        "signed": "ghost-hangout roster v2|{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":2,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"52f50667e2ca598ce63152e112e1de9a\":\"6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8\"},\"b\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"m\":[\"efefefefefefefefefefefefefefefef\"],\"n\":\"member\",\"rm\":\"a4e2d501b9ad2cadee192643d1971343\",\"sv\":2,\"e\":1,\"es\":\"c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc\",\"by\":\"52f50667e2ca598ce63152e112e1de9a\",\"k\":\"03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3\"}",
+        "epoch": 1,
+        "version": 2
+      }
+    ]
+  },
+  "reads": {
+    "about": "JSON text as each library reads it with its own reader: `reads` says whether a roster is believed in `rosters_v2.room`, whether a message is a message (`words`, `thread`: what it reads), and whether a card may have the link",
+    "rosters": [
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c\"}",
+        "reads": true
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1.0,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1e0,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":2147483648,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30.0},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"abababababababababababababababab\":\"admin\"},\"g\":{\"abababababababababababababababab\":\"619b2c291de2243b02dcf4c3b07c972bf182ea6fc56a33e574552fe28d1b4e7369de649c79149bf72725fae0e322c7127f51988d6cbb61b7fe20934744aa2be6\"},\"b\":[\"NOT-AN-ID\"],\"m\":[],\"n\":\"member\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"407f08d71168800e41431eefb86132369e8c8a9e90de128477bc2ef45a805bce5eb8b55f74e2ad90e0094dd564fbedba7e92c78f1d9b1dcd63c4635e753b386c\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"52f50667e2ca598ce63152e112e1de9a\":\"6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8\"},\"b\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"m\":[],\"n\":\"member\",\"rm\":\"a4e2d501b9ad2cadee192643d1971343\",\"sv\":2,\"e\":1,\"es\":\"c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"7d99d067ba10fb4bc40b7fecadb32c650d87910537dc1b08c200d6e60a4356c4e1bb6a1b27d83297e3c80e9f3a1cd157d5917baa2e0a6491b71aef59581c73b5\"}",
+        "reads": true
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"52f50667e2ca598ce63152e112e1de9a\":\"6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8\"},\"b\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"m\":[],\"n\":\"member\",\"rm\":\"a4e2d501b9ad2cadee192643d1971343\",\"sv\":3,\"e\":1,\"es\":\"c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"7d99d067ba10fb4bc40b7fecadb32c650d87910537dc1b08c200d6e60a4356c4e1bb6a1b27d83297e3c80e9f3a1cd157d5917baa2e0a6491b71aef59581c73b5\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"52f50667e2ca598ce63152e112e1de9a\":\"6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8\"},\"b\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"m\":[],\"n\":\"member\",\"rm\":\"a4e2d501b9ad2cadee192643d1971343\",\"sv\":2,\"e\":1.0,\"es\":\"c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"7d99d067ba10fb4bc40b7fecadb32c650d87910537dc1b08c200d6e60a4356c4e1bb6a1b27d83297e3c80e9f3a1cd157d5917baa2e0a6491b71aef59581c73b5\"}",
+        "reads": false
+      },
+      {
+        "text": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"52f50667e2ca598ce63152e112e1de9a\":\"6d19c744203b63b7bf7f8de984866c345798c4a1ea0361b5b6997cf004b09f5a070b8541fd7638a6b3be69f2358e997df28c143393ba6268d058ca274eed9de8\"},\"b\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"m\":[],\"n\":\"member\",\"rm\":\"a4e2d501b9ad2cadee192643d1971343\",\"e\":1,\"es\":\"c96522e8863d956a84b549837c3bceb821f43d7caff42baa94848201b3dd14d9543e7a0eab63c341b59e413c506609a404bf2875e9b72204418d051154d6cdbc\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"7d99d067ba10fb4bc40b7fecadb32c650d87910537dc1b08c200d6e60a4356c4e1bb6a1b27d83297e3c80e9f3a1cd157d5917baa2e0a6491b71aef59581c73b5\"}",
+        "reads": false
+      }
+    ],
+    "messages": [
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":1765000000000,\"n\":\"N\"}",
+        "reads": true,
+        "words": "words",
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":1765000000000.0,\"n\":\"N\"}",
+        "reads": false,
+        "words": null,
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":1.765e12,\"n\":\"N\"}",
+        "reads": false,
+        "words": null,
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":9007199254740991,\"n\":\"N\"}",
+        "reads": true,
+        "words": "words",
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":9007199254740992,\"n\":\"N\"}",
+        "reads": false,
+        "words": null,
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":-1,\"n\":\"N\"}",
+        "reads": false,
+        "words": null,
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"\",\"at\":1765000000000,\"n\":\"N\"}",
+        "reads": false,
+        "words": null,
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"﻿\",\"at\":1765000000000,\"n\":\"N\"}",
+        "reads": true,
+        "words": "﻿",
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"　words\",\"at\":1765000000000,\"n\":\"N\"}",
+        "reads": true,
+        "words": "words",
+        "thread": null
+      },
+      {
+        "text": "{\"id\":\"0123456789abcdef\",\"x\":\"words\",\"at\":1765000000000,\"n\":\"N\",\"th\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}",
+        "reads": true,
+        "words": "words",
+        "thread": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      }
+    ],
+    "links": [
+      {
+        "link": "https://trade.example/t/1",
+        "ok": true
+      },
+      {
+        "link": "https://trade.example/@leader",
+        "ok": true
+      },
+      {
+        "link": "https://bank.example@evil.example/",
+        "ok": false
+      },
+      {
+        "link": "https://bank.example%40x@evil.example/",
+        "ok": false
+      },
+      {
+        "link": "https://trade.example/‮gpj.exe",
+        "ok": false
+      },
+      {
+        "link": "https://trade﻿.example/",
+        "ok": false
+      },
+      {
+        "link": "﻿https://trade.example/",
+        "ok": false
+      },
+      {
+        "link": "https://trade.example/​",
+        "ok": false
+      },
+      {
+        "link": "https://trade.example/",
+        "ok": true
+      },
+      {
+        "link": "http://trade.example/",
+        "ok": false
+      }
+    ]
   }
 }

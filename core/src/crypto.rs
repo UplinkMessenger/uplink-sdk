@@ -165,27 +165,31 @@ pub fn random_bytes(n: usize) -> Vec<u8> {
 }
 
 /// `clear` sealed with `key` (32 bytes): twelve random bytes, then AES-256-GCM's output and its 16-byte tag.
-pub fn seal(key: &[u8], clear: &[u8]) -> Vec<u8> {
+/// [Error::BadKey] where the key is not 32 bytes.
+pub fn seal(key: &[u8], clear: &[u8]) -> Result<Vec<u8>, Error> {
     let nonce = random_bytes(12);
     seal_with_nonce(key, &nonce, clear)
 }
 
 /// [seal] with a nonce of the caller's: for test vectors only. Never use one nonce twice under a key.
-pub fn seal_with_nonce(key: &[u8], nonce: &[u8], clear: &[u8]) -> Vec<u8> {
-    let cipher = Aes256Gcm::new_from_slice(key).expect("a 32-byte key");
+pub fn seal_with_nonce(key: &[u8], nonce: &[u8], clear: &[u8]) -> Result<Vec<u8>, Error> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| Error::BadKey)?;
+    let nonce: [u8; 12] = nonce
+        .try_into()
+        .map_err(|_| Error::Other("a nonce is 12 bytes".into()))?;
     let sealed = cipher
         .encrypt(
-            &Nonce::from(<[u8; 12]>::try_from(nonce).expect("a 12-byte nonce")),
+            &Nonce::from(nonce),
             Payload {
                 msg: clear,
                 aad: AAD,
             },
         )
-        .expect("sealing never fails");
+        .map_err(|_| Error::Other("sealing failed".into()))?;
     let mut out = Vec::with_capacity(12 + sealed.len());
-    out.extend_from_slice(nonce);
+    out.extend_from_slice(&nonce);
     out.extend_from_slice(&sealed);
-    out
+    Ok(out)
 }
 
 /// What was sealed, or `None` when `sealed` was changed, cut short or made under another key.
@@ -225,7 +229,8 @@ mod tests {
     #[test]
     fn seals_and_opens() {
         let key = random_bytes(32);
-        let sealed = seal(&key, b"hello");
+        let sealed = seal(&key, b"hello").unwrap();
+        assert!(matches!(seal(&key[..31], b"hello"), Err(Error::BadKey)));
         assert_eq!(open(&key, &sealed).unwrap(), b"hello");
         let mut bent = sealed.clone();
         bent[20] ^= 1;
