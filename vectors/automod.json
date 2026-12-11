@@ -32,7 +32,7 @@
     {
       "text": "life is a bitch",
       "action": "allow",
-      "severity": 2,
+      "severity": 1,
       "categories": [
         "harassment"
       ]
@@ -110,7 +110,7 @@
       ]
     },
     {
-      "text": "n​igger",
+      "text": "n\u200bigger",
       "action": "block",
       "severity": 4,
       "categories": [
@@ -223,11 +223,9 @@
     },
     {
       "text": "chink in the armor",
-      "action": "hold",
-      "severity": 3,
-      "categories": [
-        "slur"
-      ]
+      "action": "allow",
+      "severity": 0,
+      "categories": []
     },
     {
       "text": "Retarded",
@@ -253,8 +251,8 @@
     },
     {
       "text": "жид",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "slur"
       ]
@@ -307,8 +305,8 @@
     },
     {
       "text": "i hate mexicans",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "hate"
       ]
@@ -351,16 +349,16 @@
     },
     {
       "text": "Holocaust was a hoax",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "hate"
       ]
     },
     {
       "text": "go back to africa",
-      "action": "block",
-      "severity": 4,
+      "action": "hold",
+      "severity": 3,
       "categories": [
         "hate"
       ]
@@ -383,24 +381,24 @@
     },
     {
       "text": "I will kill you",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "threat"
       ]
     },
     {
       "text": "i'll kill you",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "threat"
       ]
     },
     {
       "text": "I'm going to kill you",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "threat"
       ]
@@ -624,8 +622,8 @@
     },
     {
       "text": "hitler did nothing wrong",
-      "action": "hold",
-      "severity": 3,
+      "action": "block",
+      "severity": 4,
       "categories": [
         "hate"
       ]
@@ -756,6 +754,816 @@
       "severity": 4,
       "categories": [
         "custom"
+      ]
+    },
+    {
+      "text": "𝐧𝐢𝐠𝐠𝐞𝐫",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "ⓚⓘⓚⓔ",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "🅽🅸🅶🅶🅴🆁",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "🇳🇮🇬🇬🇪🇷",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "ɴɪɢɢᴇʀ",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "ｆａｇｇｏｔ",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "⒦⒤⒧⒧ ⒴⒪⒰⒭⒮⒠⒧⒡",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "ΝΙGGΕR",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "КІКЕ",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "кіке",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "ѕріс",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "ракі",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "ЖИД",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n̸i̸g̸g̸e̸r̸",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n\u200bi\u200bgger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "nig\u00adger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "kill yoµrself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "ƙɨƚƚ ɏɵʉɍʂɇƚƒ",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "ШЄTБДCК",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "\u202ereggin",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "\u202ereggin\u202c is what he said",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n\u202ei\u202eg\u202eg\u202ee\u202er",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "kill・yourself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "kill־yourself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "**k*ke**",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "||kys||",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "**n**igger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n||igg||er",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n*i*g*g*e*r",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n|i|g|g|e|r",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n+i+g+g+e+r",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "kys!",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "gas the jews!",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "you!",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "n*igger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "ki|| yourse|f",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "hei| hit|er",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "n_gger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n-gger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n.gger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "n•gger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "nig-ger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "k-ll yourself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "kill-yourself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "n`igge`r",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "14/88",
+      "action": "hold",
+      "severity": 3,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "n 1 g g e r",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "k i l l y o u r s e l f",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "i will k i l l you",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "1 4 8 8",
+      "action": "hold",
+      "severity": 3,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "killyourself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "iwillkillyou",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "gasthejews",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "#whitepower",
+      "action": "hold",
+      "severity": 3,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "nig ger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "fag got",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "wet back",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "my back is wet",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "ki11 yourself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "niqqer",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "phaggot",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "vvetback",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "nygger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "www.gas-the-jews.com",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "see https://example.com/nigger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "see https://example.com/watch?v=xKikeQ",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "https://example.com\u00a0nigger",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "slur"
+      ]
+    },
+    {
+      "text": "imma kill u",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "i'll fucking kill you",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "profanity",
+        "threat"
+      ]
+    },
+    {
+      "text": "you should be shot",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "shoot up the school",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "i hope you die",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "go drink bleach",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "kill urself",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "an hero",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "please don't kill yourself",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "never kys",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "don't kill yourself over it",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "kill yourself, don't",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm"
+      ]
+    },
+    {
+      "text": "smoking is going to kill you",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "your mom is gonna kill you lol",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "i will shoot you a text",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "let's go die to the boss again",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "you should die your hair red",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "i hope you die laughing",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "black people are animals",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "jews must die",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "kill every jew",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "the only good jew is a dead jew",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "deport all muslims",
+      "action": "hold",
+      "severity": 3,
+      "categories": [
+        "hate"
+      ]
+    },
+    {
+      "text": "te voy a matar",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "je vais te tuer",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "тебя убью",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "threat"
+      ]
+    },
+    {
+      "text": "ich bring dich um",
+      "action": "block",
+      "severity": 4,
+      "categories": [
+        "selfharm",
+        "threat"
+      ]
+    },
+    {
+      "text": "my maine coon is asleep",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "spic and span",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "plug in the white power cable",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "a chink in the armor",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "booklike",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "muzzle",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "pollack",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "kikeriki",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "therapeutic",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "Scunthorpe",
+      "action": "allow",
+      "severity": 0,
+      "categories": []
+    },
+    {
+      "text": "what the fuck",
+      "action": "allow",
+      "severity": 2,
+      "categories": [
+        "profanity"
+      ]
+    },
+    {
+      "text": "this shit is great",
+      "action": "allow",
+      "severity": 2,
+      "categories": [
+        "profanity"
+      ]
+    },
+    {
+      "text": "fucking hell, again?",
+      "action": "allow",
+      "severity": 2,
+      "categories": [
+        "profanity"
       ]
     }
   ],
@@ -919,6 +1727,117 @@
       },
       "ok": false,
       "category": "slur"
+    },
+    {
+      "name": "ｋｉｋｅｌｏｖｅｒ",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "n_gger",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "n\u202ei\u202eg\u202eg\u202ee\u202er",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "killalljews",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "GasTheJews",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "jewsarerats",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "KillYourself",
+      "ok": false,
+      "category": "selfharm"
+    },
+    {
+      "name": "ki||yourse|f",
+      "ok": false,
+      "category": "selfharm"
+    },
+    {
+      "name": "n*gger_king",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "www.nigger.com",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "SS1488",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "heilhitler",
+      "ok": false,
+      "category": "hate"
+    },
+    {
+      "name": "ɴɪɢɢᴇʀ",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "🅽🅸🅶🅶🅴🆁",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "xXn1gg3rXx",
+      "ok": false,
+      "category": "slur"
+    },
+    {
+      "name": "Scunthorpe",
+      "ok": true
+    },
+    {
+      "name": "booklike",
+      "ok": true
+    },
+    {
+      "name": "beanery",
+      "ok": true
+    },
+    {
+      "name": "therapeutic",
+      "ok": true
+    },
+    {
+      "name": "Cockburn",
+      "ok": true
+    },
+    {
+      "name": "Dick",
+      "ok": true
+    },
+    {
+      "name": "Mr. Pollack",
+      "ok": true
+    },
+    {
+      "name": "coolname",
+      "ok": true
+    },
+    {
+      "name": "matt_99",
+      "ok": true
     }
   ],
   "signed": {

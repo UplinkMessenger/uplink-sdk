@@ -167,6 +167,85 @@ test('the dashboard makes a space; visitors talk, reply, edit and delete; the ow
   assert.match(await listText(ada), /still there\?/);
 });
 
+test('the automod: slurs, threats and disguised ones refused, abuse held until the dashboard lets it through, kinds set there', { skip, timeout: 120_000 }, async () => {
+  const dash = await (await browser.newContext()).newPage();
+  dash.on('pageerror', (e) => assert.fail(`dashboard: ${e.message}`));
+  await dash.goto(`${base}/dist/admin/index.html`);
+  await dash.fill('#new-name', 'Automod test');
+  await dash.click('#make');
+  const link = await dash.textContent('#made-link');
+  await dash.fill('#hub', HUB);
+  await dash.click('#made-open');
+  await dash.waitForSelector('#space:not([hidden])');
+  assert.equal(await dash.inputValue('#a-level'), 'standard');
+
+  const ada = await visitor(link, 'Ada');
+  const bo = await visitor(link, 'Bo');
+  const refused = async (text, why) => {
+    await say(ada, text);
+    await ada.chat.locator('.err').waitFor();
+    assert.match(await ada.chat.locator('.err').innerText(), new RegExp(`Not sent: this space's automod blocks ${why}`), text);
+  };
+
+  // Swearing is fine at Standard.
+  await say(ada, 'what the fuck, this is great');
+  await settle(bo.page);
+  assert.match(await listText(bo), /what the fuck, this is great/);
+
+  // Slurs, hate, death threats and urging self-harm are never sent, however they are written.
+  for (const [text, why] of [
+    ['n1gg3r', 'a slur'],
+    ['k​i​k​e', 'a slur'],
+    ['\u{1d427}\u{1d422}\u{1d420}\u{1d420}\u{1d41e}\u{1d42b}', 'a slur'],
+    ['n.i.g.g.e.r', 'a slur'],
+    ['gas the jews!', 'hate'],
+    ['i will k i l l you', 'a threat'],
+    ["i'll fucking kill you", 'a threat'],
+    ['kys!', 'urging self-harm'],
+    ['||kys||', 'urging self-harm'],
+  ]) await refused(text, why);
+  await settle(bo.page);
+  assert.doesNotMatch(await listText(bo), /n1gg3r|kill you|kys|jews|g g e r/i);
+
+  // Kindness about it is not refused.
+  await say(ada, "please don't kill yourself, call 988");
+  await settle(bo.page);
+  assert.match(await listText(bo), /please don.t kill yourself, call 988/);
+
+  // Abuse aimed at someone is held: Ada sees hers marked, Bo doesn't see it, the dashboard lists it.
+  await say(ada, 'you are a stupid bitch');
+  const mine = ada.chat.locator('.row.mine:has-text("stupid bitch")');
+  await mine.waitFor();
+  assert.match(await mine.locator('.held').innerText(), /Held for review/);
+  await settle(bo.page);
+  assert.doesNotMatch(await listText(bo), /stupid bitch/);
+  const held = dash.locator('#h-list .msg:has-text("stupid bitch")');
+  await held.waitFor({ timeout: 10_000 });
+  assert.match(await held.locator('.why').innerText(), /^Held: Abuse/);
+  await held.locator('button:has-text("Let it through")').click();
+  await settle(bo.page, 2000);
+  assert.match(await listText(bo), /you are a stupid bitch/);
+  assert.equal(await mine.locator('.held').count(), 0);
+  assert.match(await dash.locator('#h-list').innerText(), /Nothing is waiting/);
+
+  // The owner sets kinds on the dashboard: swearing blocked, abuse let through.
+  await dash.selectOption('#a-kind-profanity', 'block');
+  await dash.selectOption('#a-kind-harassment', 'allow');
+  await settle(ada.page, 2000);
+  await refused('holy shit', 'swearing');
+  await say(ada, 'you are a dumb bitch');
+  await settle(bo.page);
+  assert.match(await listText(bo), /you are a dumb bitch/);
+  assert.equal(await ada.chat.locator('.row.mine:has-text("dumb bitch") .held').count(), 0);
+
+  // And a reload keeps them: the rules are signed and kept beside the roster.
+  await ada.page.reload();
+  await ada.chat.locator('textarea').waitFor();
+  await settle(ada.page, 1500);
+  await refused('this shit again', 'swearing');
+  assert.equal(await dash.inputValue('#a-kind-profanity'), 'block');
+});
+
 test('cards: a message with cards shows them; a click says so and the page may open the trade itself', { skip, timeout: 60_000 }, async () => {
   const dash = await (await browser.newContext()).newPage();
   dash.on('pageerror', (e) => assert.fail(`dashboard: ${e.message}`));

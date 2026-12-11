@@ -1,5 +1,5 @@
-// Writes each language's copy of the automod's lexicon (automod/README.md) from automod/lexicon.json, with the table
-// of accented letters worked out here once (from Unicode's decompositions), so every library folds them alike.
+// Writes each language's copy of the automod's lexicon (automod/README.md) from automod/lexicon.json, with what it
+// takes from Unicode (characters folded, dropped, and between words) worked out here once, so every library reads alike.
 //
 //   node automod/build.mjs           write them
 //   node automod/build.mjs --check   fail where one is not what it would write
@@ -10,20 +10,71 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const source = JSON.parse(readFileSync(join(ROOT, 'automod/lexicon.json'), 'utf8'));
 
-// Latin letters with marks, upper and lower case, as the bare lower-case letter (é, É, ŝ, ḱ → e, e, s, k); and the few
-// letters that are not a letter with a mark but read as one or two Latin letters.
-const fold = {};
-for (const [from, to] of [[0xc0, 0x24f], [0x1e00, 0x1eff]]) {
-  for (let cp = from; cp <= to; cp++) {
-    const ch = String.fromCodePoint(cp);
-    const d = ch.normalize('NFD');
-    if (d.length > 1 && /^[A-Za-z]$/.test(d[0])) fold[ch] = d[0].toLowerCase();
+// Unicode, worked out here once so every library reads alike whatever Unicode its language knows. Ranges are
+// [first, last] code points, in order.
+function ranges(test) {
+  const out = [];
+  let start = -1;
+  for (let cp = 0; cp <= 0x110000; cp++) {
+    const yes = cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) && test(String.fromCodePoint(cp), cp);
+    if (yes && start < 0) start = cp;
+    if (!yes && start >= 0) {
+      out.push([start, cp - 1]);
+      start = -1;
+    }
   }
+  return out;
 }
-Object.assign(fold, { ß: 'ss', ẞ: 'ss', æ: 'ae', Æ: 'ae', ø: 'o', Ø: 'o', œ: 'oe', Œ: 'oe', ł: 'l', Ł: 'l', đ: 'd', Đ: 'd', ð: 'd', Ð: 'd', þ: 'th', Þ: 'th', ı: 'i', ħ: 'h', Ħ: 'h', ŧ: 't', Ŧ: 't', ŋ: 'n', Ŋ: 'n' });
+const HANGUL_AND_HAN = [[0x2e80, 0x2fdf], [0x3000, 0x9fff], [0xac00, 0xd7af], [0xf900, 0xfaff], [0x20000, 0x3ffff]];
 
-const { about, ...rest } = source;
-const lexicon = { ...rest, fold };
+// Not read at all: marks (accents, Zalgo), format characters and what Unicode says may be left unshown.
+const drop = ranges((c) => /^[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}]$/u.test(c));
+// Between words: punctuation, symbols (emoji among them) and spaces past Latin-1's first half.
+const breaks = ranges((c, cp) => cp >= 0xc0 && /^[\p{P}\p{S}\p{Z}\p{Cc}\p{Co}]$/u.test(c) && !source.hiders.includes(c));
+
+// Each character Unicode writes another way (é, ﬁ, ｆ, 𝐟, ⓕ, ⒡, ſ, ¹ → e, fi, f, f, f, f, s, 1): that way, its marks
+// and brackets gone, Latin letters in lower case; other letters keep their case, for the look-alikes are told by it.
+const fold = {};
+const plain = (s) => s.normalize('NFKD').replace(/[\p{M}()]/gu, '');
+for (let cp = 0xa0; cp <= 0x10ffff; cp++) {
+  if ((cp >= 0xd800 && cp <= 0xdfff) || HANGUL_AND_HAN.some(([a, b]) => cp >= a && cp <= b)) continue;
+  const ch = String.fromCodePoint(cp);
+  const d = plain(ch);
+  if (d === ch || d.length === 0) continue;
+  const cps = [...d];
+  if (/^[A-Za-z0-9]{1,4}$/.test(d)) fold[ch] = d.toLowerCase();
+  else if (cps.length === 1 && /^[\x21-\x7e]$/.test(d)) fold[ch] = d;
+  else if (cps.length <= 4 && cps.every((c) => /^[\p{L}\p{N}]$/u.test(c))) fold[ch] = d.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+// Letters Unicode doesn't write another way but that read as Latin ones (ø, ł, ᴀ, 🅐, 🇦, ...): the lexicon's own.
+Object.assign(fold, { ß: 'ss', ẞ: 'ss', æ: 'ae', Æ: 'ae', œ: 'oe', Œ: 'oe', ð: 'd', Ð: 'd', þ: 'th', Þ: 'th', ŋ: 'n', Ŋ: 'n' });
+for (const [ch, to] of Object.entries(source.letters)) if (!(ch in fold)) fold[ch] = to;
+
+// The lexicon's own words as a message's are read: marks off, the same characters folded, so they meet.
+const dropped = (cp) => drop.some(([a, b]) => cp >= a && cp <= b);
+const asRead = (s) => {
+  let out = '';
+  for (const ch of s) {
+    if (dropped(ch.codePointAt(0))) continue;
+    out += fold[ch] ?? ch;
+  }
+  return out;
+};
+const words = (list) => list.map(asRead);
+const { about, letters, ...rest } = source;
+const lexicon = {
+  ...rest,
+  allow: words(rest.allow),
+  allowPhrases: words(rest.allowPhrases),
+  negations: words(rest.negations),
+  you: words(rest.you),
+  sets: Object.fromEntries(Object.entries(rest.sets).map(([k, v]) => [k, words(v)])),
+  terms: rest.terms.map((t) => ({ ...t, t: asRead(t.t), ...(t.sx ? { sx: words(t.sx) } : {}) })),
+  combos: rest.combos.map((c) => ({ ...c, all: c.all.map(words), ...(c.none ? { none: c.none.map(words) } : {}) })),
+  fold,
+  drop,
+  breaks,
+};
 const json = JSON.stringify(lexicon);
 const head = 'Written by automod/build.mjs from automod/lexicon.json: edit that, not this.';
 
