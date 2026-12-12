@@ -116,8 +116,12 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
   from a history.
   So in a feed, what a leader signed is out of its reach only where the leader's role is of rank 20 or more, or may
   manage messages.
-- A deletion from somebody with no right to it by the roster held is kept and judged again by each roster taken. Of more
-  than 5,000, the sender (as the hub names them) with the most kept loses their oldest: the hub may hand a newcomer a moderator's deletion before the roster that names them one.
+- A deletion from somebody with no right to it by the roster held is kept and judged again by each roster taken: the hub
+  may hand a newcomer a moderator's deletion before the roster that names them one. Of more than 5,000, the sender (as the
+  hub names them) with the most kept loses their oldest.
+  **What is left:** before a roster comes, about 5,000 connections at once can still push out a moderator's one deletion,
+  and fewer the oldest of many. The reader then goes on showing what was taken away, until they open the chat again with
+  the roster held, while the hub still keeps the deletion.
 
   **What an unsigned deletion costs:** who sent it is only the hub's word. A dishonest relay can take any other writer's messages away
   from whoever reads through it, as many as it likes, in the owner's name. It could leave them out already; now it can
