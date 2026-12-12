@@ -527,3 +527,29 @@ test("an unsigned deletion, as the app's are, counts only from above, and never 
   await end;
   assert.deepEqual(ids.filter((m) => !chatR.messages.some((x) => x.id === m)), [ids[0]]);
 });
+
+test("a moderator's deletion heard before the roster that names them one counts once it comes", { skip }, async () => {
+  const [owner, mod, v] = [Keys.generate(), Keys.generate(), Keys.generate()];
+  const space = Space.create('Order', owner);
+  const chatR = await SpaceChat.open(await connect(), space, 'Newcomer');
+  const relay = await stranger(space);
+  const m = await connect(mod);
+  await m.join(space.chatRoom, space.chatToken);
+  const del = (n: number) => JSON.stringify({ t: 'del', id: id(n) });
+  for (const n of [60, 61, 62]) say(relay, space, signPacket(v, space.chatRoom, 'msg', msg(n, 'words')));
+  await hears(chatR, id(62));
+  // The moderator's of one, a stranger's of another, and one of a third said over and over.
+  say(m, space, del(60));
+  say(relay, space, del(61));
+  for (let i = 0; i < 50; i++) say(relay, space, del(62));
+  const marks = [hears(chatR, id(63)), hears(chatR, id(64))];
+  say(relay, space, signPacket(v, space.chatRoom, 'msg', msg(63, 'mark')));
+  say(m, space, signPacket(v, space.chatRoom, 'msg', msg(64, 'mark')));
+  await Promise.all(marks);
+  assert.deepEqual([60, 61, 62].filter((n) => chatR.messages.some((x) => x.id === id(n))), [60, 61, 62]);
+  const gone = chatR.next((e) => (e.type === 'deleted' ? e.id : undefined), 8000);
+  const chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+  chatO.setRole(mod.id, Role.MODERATOR);
+  assert.equal(await gone, id(60));
+  assert.deepEqual([60, 61, 62].filter((n) => chatR.messages.some((x) => x.id === id(n))), [61, 62]);
+});

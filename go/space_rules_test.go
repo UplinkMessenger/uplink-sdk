@@ -478,3 +478,51 @@ func TestAnUnsignedDeletionCountsOnlyFromAbove(t *testing.T) {
 	check(false, "v2", "v", true, true)
 	check(false, "mod", "mod2", true, true)
 }
+
+func TestRulesAModeratorsDeletionHeardBeforeTheirRosterCounts(t *testing.T) {
+	url := liveHub(t)
+	owner, _ := GenerateKeys()
+	mod, _ := GenerateKeys()
+	v, _ := GenerateKeys()
+	space := CreateSpace("Order", owner)
+	reader := openChat(t, connect(t, url, nil), space, "Newcomer")
+	relay := stranger(t, url, space)
+	m := connect(t, url, mod)
+	if _, err := m.Join(context.Background(), space.ChatRoom(), space.ChatToken(), nil); err != nil {
+		t.Fatal(err)
+	}
+	hear := func(by *Hub, n int) {
+		t.Helper()
+		here := heardMessage(t, reader, idOf(n))
+		say(t, by, space, SignPacket(v, space.ChatRoom(), "msg", fieldsOf(idOf(n), "words", nowMs())))
+		here()
+	}
+	del := func(by *Hub, n int) { say(t, by, space, string(JSON(Obj{{"t", "del"}, {"id", idOf(n)}}))) }
+	here := func(n int) bool { _, ok := reader.Message(idOf(n)); return ok }
+	hear(relay, 60)
+	hear(relay, 61)
+	del(m, 60)
+	del(relay, 61)
+	hear(m, 62)
+	hear(relay, 63)
+	if !here(60) || !here(61) {
+		t.Fatal("deleted on nobody's word")
+	}
+	gone := reader.Expect(func(e ChatEvent) bool { d, ok := e.(DeletedEvent); return ok && d.ID == idOf(60) })
+	chatO := openChat(t, connect(t, url, owner), space, "Owner")
+	if err := chatO.SetRole(mod.ID(), RoleModerator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gone(within(8 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if here(60) || !here(61) {
+		t.Fatal("not only the moderator's counted")
+	}
+	// The stranger's is kept still, the one that counted is not.
+	reader.mu.Lock()
+	defer reader.mu.Unlock()
+	if len(reader.refused) != 1 {
+		t.Fatalf("%d kept", len(reader.refused))
+	}
+}

@@ -45,6 +45,16 @@ const entryMost = 64_000
 // The most messages waiting for the post their thread hangs from.
 const waitingMost = 1000
 
+// refusedMost is how many deletions refused for want of a role are kept to be judged by the next roster: as many packets as the relay
+// keeps of a room, so nobody can push out one it hands a newcomer before any roster.
+const refusedMost = 5000
+
+// A refusal is a deletion of message id by who had no right to it by the roster then held.
+type refusal struct {
+	by, id string
+	signed bool
+}
+
 // PresentMost is the most people held as here.
 const PresentMost = 1000
 
@@ -305,8 +315,12 @@ func mayDelete(r *Roster, by string, signed bool, m *Message) bool {
 	if by == m.From {
 		return signed || !m.Signed
 	}
-	above := r.IsOwner(by) || (r.Can(by, PermManageMessages) && r.Outranks(by, m.From))
-	return above && (signed || !m.Signed || !runsChat(r, m.From))
+	return above(r, by, m.From) && (signed || !m.Signed || !runsChat(r, m.From))
+}
+
+// above says whether by may take away what writer wrote: the owner, or one above them with the right to manage messages.
+func above(r *Roster, by, writer string) bool {
+	return r.IsOwner(by) || (r.Can(by, PermManageMessages) && r.Outranks(by, writer))
 }
 
 // runsChat is the owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or
@@ -461,6 +475,8 @@ type SpaceChat struct {
 	automod *SpaceAutomod
 	// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
 	automodGone *SpaceAutomod
+	// refused are the deletions of messages here refused for want of a role, oldest first.
+	refused []refusal
 	// Rules signed rightly but by someone the roster held doesn't trust yet, taken once a newer roster makes their
 	// signer the owner or an admin: each signer's newest, in the order received (a newer one goes to the back), at
 	// most rulesSigners, so no one signer's can keep out another's.
@@ -900,9 +916,32 @@ func (c *SpaceChat) heardAutomod(a *SpaceAutomod) []ChatEvent {
 	return nil
 }
 
+// refusedAgain judges the deletions refused before by the roster just taken. Holds c.mu.
+func (c *SpaceChat) refusedAgain() []ChatEvent {
+	var out []ChatEvent
+	c.refused = slices.DeleteFunc(c.refused, func(f refusal) bool {
+		m, ok := c.byID[f.id]
+		if !ok {
+			m, ok = c.held[f.id]
+		}
+		if !ok {
+			return true
+		}
+		if !above(c.roster, f.by, m.From) || !mayDelete(c.roster, f.by, f.signed, m) {
+			return false
+		}
+		c.drop(f.id)
+		out = append(out, DeletedEvent{f.id, m.From})
+		return true
+	})
+	return out
+}
+
 // rosterTaken takes the newest of the rules waiting whose signer the roster just taken trusts, where it is newer than
 // the rules held, and looks again at what is held. Holds c.mu.
 func (c *SpaceChat) rosterTaken() []ChatEvent {
+	// Deletions heard before it from who it lets delete, before anything held is let through.
+	out := c.refusedAgain()
 	// Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
 	gone := c.automod != nil && !c.roster.CanManage(c.automod.By)
 	if gone {
@@ -919,9 +958,8 @@ func (c *SpaceChat) rosterTaken() []ChatEvent {
 		}
 	}
 	if best != nil && c.newerAutomod(best) {
-		return c.takeAutomod(best) // its signature checked when it was kept; takeAutomod drops what it overtakes
+		return append(out, c.takeAutomod(best)...) // its signature checked when it was kept; it drops what it overtakes
 	}
-	var out []ChatEvent
 	if gone {
 		out = append(out, AutomodEvent{c.rules().clone()})
 	}
@@ -1583,9 +1621,22 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 		if !ok {
 			msg, ok = c.held[id]
 		}
-		if ok && mayDelete(roster, writer, signed, msg) {
+		if !ok {
+			break
+		}
+		if mayDelete(roster, writer, signed, msg) {
 			c.drop(id)
 			out.events = append(out.events, DeletedEvent{id, msg.From})
+		} else if writer != msg.From && !above(roster, writer, msg.From) {
+			// Perhaps a moderator's, heard before the roster that says so.
+			f := refusal{writer, id, signed}
+			if i := slices.IndexFunc(c.refused, func(x refusal) bool { return x.by == f.by && x.id == f.id }); i >= 0 {
+				f.signed = f.signed || c.refused[i].signed
+				c.refused = slices.Delete(c.refused, i, i+1)
+			} else if len(c.refused) >= refusedMost {
+				c.refused = slices.Delete(c.refused, 0, 1)
+			}
+			c.refused = append(c.refused, f)
 		}
 	case "roster":
 		if r := RosterFromJSON(m.Get("r")); r != nil && r.Replaces(roster) && r.TrustedIn(c.space.Owner, c.room) {

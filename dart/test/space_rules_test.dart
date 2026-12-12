@@ -367,6 +367,34 @@ void main() {
     }
   }, skip: skip);
 
+  test("a moderator's deletion heard before the roster that names them one counts once it comes", () async {
+    final owner = Keys.generate(), mod = Keys.generate(), v = Keys.generate();
+    final space = Space.create('Order', owner);
+    final chatR = await SpaceChat.open(await connect(), space, 'Newcomer');
+    final relay = await stranger(space);
+    final m = await connect(mod);
+    await m.join(space.chatRoom, space.chatToken);
+    Future<void> hear(Hub by, int n) async {
+      final here = message(chatR, id(n));
+      say(by, space, signPacket(v, space.chatRoom, 'msg', msg(id(n), 'words', now())));
+      await here;
+    }
+
+    await hear(relay, 60);
+    await hear(relay, 61);
+    say(m, space, jsonEncode({'t': 'del', 'id': id(60)}));
+    say(relay, space, jsonEncode({'t': 'del', 'id': id(61)}));
+    await hear(m, 62);
+    await hear(relay, 63);
+    bool here(int n) => chatR.messages.any((x) => x.id == id(n));
+    expect((here(60), here(61)), (true, true));
+    final gone = chatR.next((e) => e is DeletedEvent ? e.id : null, timeout: const Duration(seconds: 8));
+    final chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+    chatO.setRole(mod.id, Role.moderator);
+    expect(await gone, id(60));
+    expect((here(60), here(61)), (false, true));
+  }, skip: skip);
+
   test('a hub with only the old sign-in, or a short number, is refused', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

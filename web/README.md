@@ -33,7 +33,8 @@ space, open the dashboard now and then, which says it again.
 Uplink's app and Uplink Admin don't sign their deletions yet, so the chat takes the relay's word that the owner or a
 moderator sent one. A dishonest relay could use that to hide visitors' messages from the people reading through it, also
 ones already on the screen. It can't change what anyone wrote, write in their name, or hide what the owner, the admins and
-the moderators signed here.
+the moderators signed here. In a feed, give whoever posts a role of rank 20 or more, or one that may manage messages, and
+their signed posts are out of its reach too.
 
 The link is in the page, so anyone who can read the page can read the chat. That is what a site's chat is for; for
 anything private, use a space whose link you don't publish.

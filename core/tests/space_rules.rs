@@ -670,3 +670,45 @@ async fn a_ban_takes_an_admins_role_and_only_the_owner_lifts_one_that_left_it() 
     chat_o.unban(&a.id()).unwrap();
     assert!(chat_o.roster().can_manage(&a.id()));
 }
+
+#[tokio::test]
+async fn a_moderators_deletion_heard_before_the_roster_that_names_them_one_counts_once_it_comes() {
+    let Some(url) = hub_url() else { return };
+    let (owner, moder, v) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let space = Space::create("Order", Some(&owner));
+    let room = space.chat_room();
+    let hub_r = Hub::connect(&url, Keys::generate(), "rules").await.unwrap();
+    let reader = SpaceChat::open(&hub_r, space.clone(), "Newcomer")
+        .await
+        .unwrap();
+    let mut rx = reader.events();
+    let relay = stranger(&url, &space).await;
+    let m = Hub::connect(&url, moder.clone(), "rules").await.unwrap();
+    m.join(&room, &space.chat_token(), None).await.unwrap();
+    let words = |n: u8| sign_packet(&v, &room, "msg", msg(&id(n), "words", now()));
+    let del = |n: u8| json!({"t": "del", "id": id(n)}).to_string();
+    let here = |n: u8| reader.messages().iter().any(|x| x.id == id(n));
+    for n in [60, 61] {
+        say(&relay, &space, &words(n));
+        message(&mut rx, &id(n)).await.expect("heard");
+    }
+    say(&m, &space, &del(60));
+    say(&relay, &space, &del(61));
+    for (by, n) in [(&m, 62), (&relay, 63)] {
+        say(by, &space, &words(n));
+        message(&mut rx, &id(n)).await.expect("heard");
+    }
+    assert!(here(60) && here(61));
+    let hub_o = Hub::connect(&url, owner, "rules").await.unwrap();
+    let chat_o = SpaceChat::open(&hub_o, space.clone(), "Owner")
+        .await
+        .unwrap();
+    chat_o.set_role(&moder.id(), Role::MODERATOR).unwrap();
+    until(&mut rx, 8, |e| match e {
+        ChatEvent::Deleted { id: gone, .. } if *gone == id(60) => Some(()),
+        _ => None,
+    })
+    .await
+    .expect("deleted once the roster came");
+    assert!(!here(60) && here(61));
+}

@@ -52,6 +52,10 @@ const _entryMost = 64000;
 /// The most messages waiting for the post their thread hangs from.
 const _waitingMost = 1000;
 
+/// How many deletions refused for want of a role are kept to be judged by the next roster: as many packets as the relay
+/// keeps of a room, so nobody can push out one it hands a newcomer before any roster.
+const _refusedMost = 5000;
+
 /// The most people held as here.
 const presentMost = 1000;
 
@@ -426,6 +430,9 @@ class SpaceChat {
 
   /// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
   SpaceAutomod? _automodGone;
+
+  /// Deletions of messages here by who had no right to them by the roster held, oldest first, to whether signed.
+  final _refused = <({String by, String id}), bool>{};
 
   /// Rules heard that are signed rightly by someone the roster held doesn't let set them yet, by signer, each signer's
   /// newest (the one heard last at the back): taken when a newer roster lets their signer set them, since an admin's
@@ -935,6 +942,15 @@ class SpaceChat {
   void _takeRoster(Roster r) {
     _roster = r;
     _emit(RosterEvent(r.clone()));
+    // Deletions heard before it from who it lets delete, before anything held is let through.
+    for (final MapEntry(key: (:by, :id), value: signed) in _refused.entries.toList()) {
+      final m = _byId[id] ?? _held[id]?.message;
+      if (m != null) {
+        if (!_above(r, by, m.from) || !_mayDelete(r, by, signed, m)) continue;
+        _drop(id);
+      }
+      _refused.remove((by: by, id: id));
+    }
     // Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
     final held = _automod, gone = held != null && !r.canManage(held.by);
     if (gone) {
@@ -1097,7 +1113,15 @@ class SpaceChat {
         final id = m['id'];
         if (id is! String) break;
         final msg = _byId[id] ?? _held[id]?.message;
-        if (msg != null && _mayDelete(roster, writer, signed, msg)) _drop(id);
+        if (msg == null) break;
+        if (_mayDelete(roster, writer, signed, msg)) {
+          _drop(id);
+        } else if (writer != msg.from && !_above(roster, writer, msg.from)) {
+          // Perhaps a moderator's, heard before the roster that says so.
+          final key = (by: writer, id: id);
+          _refused[key] = (_refused.remove(key) ?? false) || signed;
+          if (_refused.length > _refusedMost) _refused.remove(_refused.keys.first);
+        }
       case 'roster':
         final r = Roster.fromJson(m['r']);
         if (r != null && r.replaces(roster) && r.trustedIn(space.owner, room)) _takeRoster(r);
@@ -1199,9 +1223,12 @@ Uint8List? _openSealed(List<int> key, List<int> sealed) => open(key, sealed);
 /// never from its writer, and never of one by whoever runs the chat ([_runsChat]).
 bool _mayDelete(Roster r, String by, bool signed, Message m) {
   if (by == m.from) return signed || !m.signed;
-  final above = r.isOwner(by) || (r.can(by, Perm.manageMessages) && r.outranks(by, m.from));
-  return above && (signed || !m.signed || !_runsChat(r, m.from));
+  return _above(r, by, m.from) && (signed || !m.signed || !_runsChat(r, m.from));
 }
+
+/// Whether [by] may take away what [writer] wrote: the owner, or one above them with the right to manage messages.
+bool _above(Roster r, String by, String writer) =>
+    r.isOwner(by) || (r.can(by, Perm.manageMessages) && r.outranks(by, writer));
 
 /// The owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or above.
 bool _runsChat(Roster r, String id) =>

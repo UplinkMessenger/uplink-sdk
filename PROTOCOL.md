@@ -114,7 +114,12 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
   nor of a message by whoever runs the chat: the owner, and anyone not banned who may manage messages, may change the
   roster, or has a role of rank 20 (a moderator's) or more. It is one message a packet, as a signed one, and isn't taken
   from a history.
-  **What this costs:** who sent it is only the hub's word. A dishonest relay can take any other writer's messages away
+  So in a feed, what a leader signed is out of its reach only where the leader's role is of rank 20 or more, or may
+  manage messages.
+- A deletion from somebody with no right to it by the roster held is kept (the newest 5,000), and judged again by each
+  roster taken: the hub may hand a newcomer a moderator's deletion before the roster that names them one.
+
+  **What an unsigned deletion costs:** who sent it is only the hub's word. A dishonest relay can take any other writer's messages away
   from whoever reads through it, as many as it likes, in the owner's name. It could leave them out already; now it can
   also take away what is on the screen. It can't change words, write in anybody's name, or take away what the owner, the
   admins and the moderators signed.

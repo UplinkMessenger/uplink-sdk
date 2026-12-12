@@ -156,9 +156,9 @@ test('the automod: blocked unsent, held until the owner lets it through, the app
 
   // The owner turns it off: what it would have held is shown. A member can't set it.
   assert.throws(() => chatB.setAutomod({ ...chatB.automod, level: 'off' }), /only the owner and admins/);
-  const off = chatC.next((e) => (e.type === 'automod' && e.rules.level === 'off' ? true : undefined));
+  const off = Promise.all([chatB, chatC].map((x) => x.next((e) => (e.type === 'automod' && e.rules.level === 'off' ? true : undefined))));
   chatA.setAutomod({ ...chatA.automod, level: 'off' });
-  assert.ok(await off, 'c took the owner\'s rules');
+  await off; // who writes next, and who reads it
   const plain = chatC.next(said('kys'));
   await chatB.send('kys');
   assert.ok(await plain, 'nothing held with the automod off');

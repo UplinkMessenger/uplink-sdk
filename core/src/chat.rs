@@ -51,6 +51,9 @@ const BOTH_MOST: usize = 24_000;
 const ENTRY_MOST: usize = 64_000;
 /// The most messages waiting for the post their thread hangs from.
 const WAITING_MOST: usize = 1000;
+/// How many deletions refused for want of a role are kept to be judged by the next roster: as many packets as the relay
+/// keeps of a room, so nobody can push out one it hands a newcomer before any roster.
+const REFUSED_MOST: usize = 5000;
 /// The most people held as here.
 pub const PRESENT_MOST: usize = 1000;
 /// How often one asker's catching up is answered: this many times in this long (a device coming back after a dropped
@@ -347,6 +350,9 @@ struct State {
     automod: Option<SpaceAutomod>,
     /// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
     automod_gone: Option<SpaceAutomod>,
+    /// Deletions of messages here by who had no right to them by the roster held, oldest first: who, the message, and
+    /// whether signed.
+    refused: VecDeque<(String, String, bool)>,
     /// Messages the automod held or blocked, by id (with the order they were held in), until a moderator lets them
     /// through or takes them away.
     held: HashMap<String, (u64, HeldMessage)>,
@@ -377,6 +383,7 @@ impl State {
             present: HashMap::new(),
             automod: None,
             automod_gone: None,
+            refused: VecDeque::new(),
             held: HashMap::new(),
             held_count: 0,
             approvals: HashMap::new(),
@@ -685,6 +692,18 @@ impl State {
         self.roster = r.clone();
         let by = r.by.clone().unwrap_or_default();
         let _ = ev.send(ChatEvent::Roster(r));
+        // Deletions heard before it from who it lets delete, before anything held is let through.
+        for (by, id, signed) in std::mem::take(&mut self.refused) {
+            let held = self.held.get(&id).map(|(_, h)| &h.message);
+            let Some(m) = self.get(&id).or(held) else {
+                continue;
+            };
+            if above(&self.roster, &by, &m.from) && may_delete(&self.roster, &by, signed, m) {
+                self.drop_id(&id, ev);
+            } else {
+                self.refused.push_back((by, id, signed));
+            }
+        }
         // Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
         let gone = self
             .automod
@@ -1536,15 +1555,23 @@ impl SpaceChat {
             }
             "del" => {
                 let Some(id) = m["id"].as_str() else { return };
-                let ok = {
-                    let s = self.state.lock().unwrap();
-                    let held = s.held.get(id).map(|(_, h)| &h.message);
-                    s.get(id)
-                        .or(held)
-                        .map(|msg| may_delete(&roster, &writer, signed, msg))
+                let mut s = self.state.lock().unwrap();
+                let held = s.held.get(id).map(|(_, h)| &h.message);
+                let Some(msg) = s.get(id).or(held) else {
+                    return;
                 };
-                if ok == Some(true) {
-                    self.drop_message(id);
+                if may_delete(&roster, &writer, signed, msg) {
+                    s.drop_id(id, &self.events);
+                } else if writer != msg.from && !above(&roster, &writer, &msg.from) {
+                    // Perhaps a moderator's, heard before the roster that says so.
+                    let mut f = (writer, id.to_string(), signed);
+                    let was = s.refused.iter().position(|x| x.0 == f.0 && x.1 == f.1);
+                    if let Some(was) = was.and_then(|i| s.refused.remove(i)) {
+                        f.2 |= was.2;
+                    } else if s.refused.len() >= REFUSED_MOST {
+                        s.refused.pop_front();
+                    }
+                    s.refused.push_back(f);
                 }
             }
             "roster" => {
@@ -1723,8 +1750,12 @@ fn may_delete(r: &Roster, by: &str, signed: bool, m: &Message) -> bool {
     if by == m.from {
         return signed || !m.signed;
     }
-    let above = r.is_owner(by) || (r.can(by, Perm::ManageMessages) && r.outranks(by, &m.from));
-    above && (signed || !m.signed || !runs_chat(r, &m.from))
+    above(r, by, &m.from) && (signed || !m.signed || !runs_chat(r, &m.from))
+}
+
+/// Whether `by` may take away what `writer` wrote: the owner, or one above them with the right to manage messages.
+fn above(r: &Roster, by: &str, writer: &str) -> bool {
+    r.is_owner(by) || (r.can(by, Perm::ManageMessages) && r.outranks(by, writer))
 }
 
 /// The owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or above.
