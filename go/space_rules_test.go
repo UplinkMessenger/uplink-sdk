@@ -501,12 +501,6 @@ func TestRulesAModeratorsDeletionHeardBeforeTheirRosterCounts(t *testing.T) {
 	here := func(n int) bool { _, ok := reader.Message(idOf(n)); return ok }
 	hear(relay, 60)
 	hear(relay, 61)
-	// As many as are kept already, of older ones: the newest push out the oldest, and no more are ever kept.
-	reader.mu.Lock()
-	for i := range refusedMost {
-		reader.refused = append(reader.refused, refusal{by: fmt.Sprint(i), id: idOf(61)})
-	}
-	reader.mu.Unlock()
 	del(m, 60)
 	del(relay, 61)
 	hear(m, 62)
@@ -524,10 +518,5 @@ func TestRulesAModeratorsDeletionHeardBeforeTheirRosterCounts(t *testing.T) {
 	}
 	if here(60) || !here(61) {
 		t.Fatal("not only the moderator's counted")
-	}
-	reader.mu.Lock()
-	defer reader.mu.Unlock()
-	if n := len(reader.refused); n != refusedMost-1 || reader.refused[0].by != "2" {
-		t.Fatalf("%d kept, the oldest by %s", n, reader.refused[0].by)
 	}
 }

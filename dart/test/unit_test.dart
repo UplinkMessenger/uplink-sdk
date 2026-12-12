@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:test/test.dart';
+import 'package:uplink_sdk/src/refused.dart';
 import 'package:uplink_sdk/uplink_sdk.dart';
 
 void main() {
@@ -217,5 +218,27 @@ void main() {
       expect(await why(url), isNot(contains('ws:// (no TLS)')), reason: url);
     }
     expect(await why('http://relay.example/hub'), contains('wss://'));
+  });
+
+  test('of deletions waiting for a roster, the sender with the most loses their oldest', () {
+    final r = Refused()..add('mod', 'mod', 'real', false);
+    // A few senders, each under as many keys as they like.
+    for (var i = 0; i < refusedMost * 2; i++) {
+      r.add('xyz'[i % 3], 'key$i', 'post', false);
+    }
+    r
+      ..add('mod', 'mod', 'real', true)
+      ..add('mod', 'mod', 'real', false);
+    expect(r.length, refusedMost);
+    final all = <String>[];
+    r.judge((by, id, signed) {
+      all.add('$by $id $signed');
+      return true;
+    });
+    expect(all, hasLength(refusedMost));
+    expect(all.where((x) => x.startsWith('mod')), ['mod real true'], reason: 'said again, kept once, as signed');
+    expect(all, contains('key${refusedMost * 2 - 1} post false'));
+    expect(all, isNot(contains('key0 post false')));
+    expect(r.length, 0);
   });
 }

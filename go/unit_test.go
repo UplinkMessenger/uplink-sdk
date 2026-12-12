@@ -3,6 +3,7 @@ package uplink
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -588,5 +589,27 @@ func TestWhatIsTooBigToHandOnIsLeftOut(t *testing.T) {
 	m.Packet = "P"
 	if st := m.stored(); len(st) != 1 {
 		t.Errorf("%d entries of a small one", len(st))
+	}
+}
+
+func TestTheSenderWithTheMostRefusalsLosesTheirOldest(t *testing.T) {
+	var r refusals
+	r.add("mod", refusal{"mod", "real", false})
+	// A few senders, each under as many keys as they like.
+	for i := range refusedMost * 2 {
+		r.add(string("xyz"[i%3]), refusal{fmt.Sprint("key", i), "post", false})
+	}
+	r.add("mod", refusal{"mod", "real", true})
+	r.add("mod", refusal{"mod", "real", false})
+	if r.size != refusedMost {
+		t.Fatalf("%d kept", r.size)
+	}
+	all := map[refusal]bool{}
+	r.judge(func(f refusal) bool { all[f] = true; return true })
+	if len(all) != refusedMost || !all[refusal{"mod", "real", true}] || all[refusal{"mod", "real", false}] {
+		t.Fatalf("%d kept, the real one: %v", len(all), all[refusal{"mod", "real", true}])
+	}
+	if !all[refusal{fmt.Sprint("key", refusedMost*2-1), "post", false}] || all[refusal{"key0", "post", false}] || r.size != 0 {
+		t.Fatal("not the newest of the others'")
 	}
 }

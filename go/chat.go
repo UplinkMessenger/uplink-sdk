@@ -45,16 +45,6 @@ const entryMost = 64_000
 // The most messages waiting for the post their thread hangs from.
 const waitingMost = 1000
 
-// refusedMost is how many deletions refused for want of a role are kept to be judged by the next roster: as many packets as the relay
-// keeps of a room, so nobody can push out one it hands a newcomer before any roster.
-const refusedMost = 5000
-
-// A refusal is a deletion of message id by who had no right to it by the roster then held.
-type refusal struct {
-	by, id string
-	signed bool
-}
-
 // PresentMost is the most people held as here.
 const PresentMost = 1000
 
@@ -475,8 +465,8 @@ type SpaceChat struct {
 	automod *SpaceAutomod
 	// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
 	automodGone *SpaceAutomod
-	// refused are the deletions of messages here refused for want of a role, oldest first.
-	refused []refusal
+	// refused are the deletions refused for want of a role, until a roster comes.
+	refused refusals
 	// Rules signed rightly but by someone the roster held doesn't trust yet, taken once a newer roster makes their
 	// signer the owner or an admin: each signer's newest, in the order received (a newer one goes to the back), at
 	// most rulesSigners, so no one signer's can keep out another's.
@@ -919,7 +909,7 @@ func (c *SpaceChat) heardAutomod(a *SpaceAutomod) []ChatEvent {
 // refusedAgain judges the deletions refused before by the roster just taken. Holds c.mu.
 func (c *SpaceChat) refusedAgain() []ChatEvent {
 	var out []ChatEvent
-	c.refused = slices.DeleteFunc(c.refused, func(f refusal) bool {
+	c.refused.judge(func(f refusal) bool {
 		m, ok := c.byID[f.id]
 		if !ok {
 			m, ok = c.held[f.id]
@@ -1629,14 +1619,7 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 			out.events = append(out.events, DeletedEvent{id, msg.From})
 		} else if writer != msg.From && !above(roster, writer, msg.From) {
 			// Perhaps a moderator's, heard before the roster that says so.
-			f := refusal{writer, id, signed}
-			if i := slices.IndexFunc(c.refused, func(x refusal) bool { return x.by == f.by && x.id == f.id }); i >= 0 {
-				f.signed = f.signed || c.refused[i].signed
-				c.refused = slices.Delete(c.refused, i, i+1)
-			} else if len(c.refused) >= refusedMost {
-				c.refused = slices.Delete(c.refused, 0, 1)
-			}
-			c.refused = append(c.refused, f)
+			c.refused.add(sender, refusal{writer, id, signed})
 		}
 	case "roster":
 		if r := RosterFromJSON(m.Get("r")); r != nil && r.Replaces(roster) && r.TrustedIn(c.space.Owner, c.room) {

@@ -780,3 +780,86 @@ async fn a_deletion_older_than_any_roster_the_relay_keeps_still_counts_for_a_new
     assert!(newcomer.roster().role_of(&moder.id()).rank >= 20);
     assert!(!newcomer.messages().iter().any(|m| m.id == pv.id));
 }
+
+/// More false deletions than are kept, said to a reader who waits for a roster (found by the check of 2026-12-12).
+#[tokio::test]
+async fn a_waiting_deletion_is_not_pushed_out_by_false_ones() {
+    let Some(url) = hub_url() else { return };
+    let (owner, moder, v) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let space = Space::create("Room", Some(&owner));
+    let o = Hub::connect(&url, owner.clone(), "re").await.unwrap();
+    let chat_o = SpaceChat::open(&o, space.clone(), "Owner").await.unwrap();
+    chat_o.set_role(&moder.id(), Role::MODERATOR).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The roster ages out of what the relay keeps.
+    let x = joined(&url, &Keys::generate(), &space).await;
+    for i in 0..5010 {
+        say_kept(&x, &space, "{\"t\":\"x\"}");
+        if i % 50 == 49 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let vh = Hub::connect(&url, v.clone(), "re").await.unwrap();
+    let chat_v = SpaceChat::open(&vh, space.clone(), "Visitor")
+        .await
+        .unwrap();
+    let pv = chat_v.send("removed by a moderator").await.unwrap();
+    // A hundred more posts by a visitor, for the false deletions to name.
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let ids: Vec<String> = (0..100)
+        .map(|i| format!("{:016x}", 0xabc000u64 + i))
+        .collect();
+    for (i, id) in ids.iter().enumerate() {
+        say_kept(
+            &x,
+            &space,
+            &json!({"t": "msg", "id": id, "x": format!("post {i}"), "at": at + i as u64, "n": "X"})
+                .to_string(),
+        );
+    }
+    assert!(shown(&chat_o, &pv.id, true).await);
+    let mh = joined(&url, &moder, &space).await;
+    say_kept(&mh, &space, &json!({"t": "del", "id": pv.id}).to_string());
+    assert!(!shown(&chat_o, &pv.id, false).await, "gone for who is here");
+    // Everyone who holds the roster leaves; a reader comes and holds none.
+    let named = chat_o.roster();
+    chat_v.close();
+    chat_o.close();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let r = Hub::connect(&url, Keys::generate(), "re").await.unwrap();
+    let reader = SpaceChat::open(&r, space.clone(), "Reader").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(reader.roster().sig.is_none() && reader.messages().iter().any(|m| m.id == pv.id));
+    // False deletions, not kept by the hub: `senders` people with no role, each naming the hundred posts.
+    for _ in 0..51 {
+        let h = joined(&url, &Keys::generate(), &space).await;
+        for id in &ids {
+            say(&h, &space, &json!({"t": "del", "id": id}).to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // The owner comes back and says the roster.
+    let o2 = Hub::connect(&url, owner.clone(), "re").await.unwrap();
+    o2.join(&space.chat_room(), &space.chat_token(), None)
+        .await
+        .unwrap();
+    say_kept(
+        &o2,
+        &space,
+        &json!({"t": "roster", "r": named.to_json()}).to_string(),
+    );
+    for _ in 0..60 {
+        if reader.roster().role_of(&moder.id()).rank >= 20 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(reader.roster().role_of(&moder.id()).rank >= 20);
+    assert!(!reader.messages().iter().any(|m| m.id == pv.id));
+}

@@ -22,6 +22,7 @@ import 'crypto.dart';
 import 'embed.dart';
 import 'hub.dart';
 import 'json.dart';
+import 'refused.dart';
 import 'roster.dart';
 import 'space.dart';
 import 'text.dart';
@@ -51,10 +52,6 @@ const _entryMost = 64000;
 
 /// The most messages waiting for the post their thread hangs from.
 const _waitingMost = 1000;
-
-/// How many deletions refused for want of a role are kept to be judged by the next roster: as many packets as the relay
-/// keeps of a room, so nobody can push out one it hands a newcomer before any roster.
-const _refusedMost = 5000;
 
 /// The most people held as here.
 const presentMost = 1000;
@@ -431,8 +428,7 @@ class SpaceChat {
   /// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
   SpaceAutomod? _automodGone;
 
-  /// Deletions of messages here by who had no right to them by the roster held, oldest first, to whether signed.
-  final _refused = <({String by, String id}), bool>{};
+  final _refused = Refused();
 
   /// Rules heard that are signed rightly by someone the roster held doesn't let set them yet, by signer, each signer's
   /// newest (the one heard last at the back): taken when a newer roster lets their signer set them, since an admin's
@@ -943,14 +939,13 @@ class SpaceChat {
     _roster = r;
     _emit(RosterEvent(r.clone()));
     // Deletions heard before it from who it lets delete, before anything held is let through.
-    for (final MapEntry(key: (:by, :id), value: signed) in _refused.entries.toList()) {
+    _refused.judge((by, id, signed) {
       final m = _byId[id] ?? _held[id]?.message;
-      if (m != null) {
-        if (!_above(r, by, m.from) || !_mayDelete(r, by, signed, m)) continue;
-        _drop(id);
-      }
-      _refused.remove((by: by, id: id));
-    }
+      if (m == null) return true;
+      if (!_above(r, by, m.from) || !_mayDelete(r, by, signed, m)) return false;
+      _drop(id);
+      return true;
+    });
     // Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
     final held = _automod, gone = held != null && !r.canManage(held.by);
     if (gone) {
@@ -1118,9 +1113,7 @@ class SpaceChat {
           _drop(id);
         } else if (writer != msg.from && !_above(roster, writer, msg.from)) {
           // Perhaps a moderator's, heard before the roster that says so.
-          final key = (by: writer, id: id);
-          _refused[key] = (_refused.remove(key) ?? false) || signed;
-          if (_refused.length > _refusedMost) _refused.remove(_refused.keys.first);
+          _refused.add(sender, writer, id, signed);
         }
       case 'roster':
         final r = Roster.fromJson(m['r']);

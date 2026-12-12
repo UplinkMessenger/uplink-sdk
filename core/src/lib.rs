@@ -22,6 +22,7 @@ pub mod chat;
 pub mod crypto;
 pub mod embed;
 pub mod hub;
+mod refused;
 pub mod roster;
 pub mod space;
 pub mod text;

@@ -17,6 +17,7 @@ import { type Embed, type EmbedInput, EMBEDS_MOST, checkEmbed, embedFallback, em
 import { Emitter } from './emitter.ts';
 import type { Hub, HubEvent } from './hub.ts';
 import { isObject, parse, stringify } from './json.ts';
+import { Refused } from './refused.ts';
 import { permToWrite, Role, Roster } from './roster.ts';
 import type { Space } from './space.ts';
 import {
@@ -44,11 +45,6 @@ const BOTH_MOST = 24_000;
 const ENTRY_MOST = 64_000;
 /** The most messages waiting for the post their thread hangs from. */
 const WAITING_MOST = 1000;
-/**
- * How many deletions refused for want of a role are kept to be judged by the next roster: as many packets as the relay
- * keeps of a room, so nobody can push out one it hands a newcomer before any roster.
- */
-const REFUSED_MOST = 5000;
 /** The most people held as here. */
 export const PRESENT_MOST = 1000;
 /**
@@ -323,8 +319,7 @@ export class SpaceChat {
   #automod: SpaceAutomod | null = null;
   /** The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them. */
   #automodGone: SpaceAutomod | null = null;
-  /** Deletions of messages here by who had no right to them by the roster held, oldest first: `<by> <id>`, to whether signed. */
-  #refused = new Map<string, boolean>();
+  #refused = new Refused();
   /** Messages the automod held or blocked, by id, until a moderator lets them through or takes them away. */
   #held = new Map<string, { message: Message; verdict: AutomodVerdict }>();
   /** Approvals heard, by message id: a message may come after its approval, and newcomers are handed them. */
@@ -837,13 +832,12 @@ export class SpaceChat {
     this.#roster = r;
     this.#events.emit({ type: 'roster', roster: r.clone() });
     // Deletions heard before it from who it lets delete, before anything held is let through.
-    for (const [key, signed] of [...this.#refused]) {
-      const [by, id] = [key.slice(0, key.indexOf(' ')), key.slice(key.indexOf(' ') + 1)];
+    this.#refused.judge((by, id, signed) => {
       const m = this.#byId.get(id) ?? this.#held.get(id)?.message;
-      if (m && above(r, by, m.from) && mayDelete(r, by, signed, m)) this.#drop(id);
-      else if (m) continue;
-      this.#refused.delete(key);
-    }
+      if (m && !(above(r, by, m.from) && mayDelete(r, by, signed, m))) return false;
+      if (m) this.#drop(id);
+      return true;
+    });
     // Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
     const gone = this.#automod !== null && !r.canManage(this.#automod.by);
     if (gone) {
@@ -983,14 +977,8 @@ export class SpaceChat {
         const msg = typeof m.id === 'string' ? (this.#byId.get(m.id) ?? this.#held.get(m.id)?.message) : undefined;
         if (!msg) break;
         if (mayDelete(roster, writer, signed, msg)) this.#drop(msg.id);
-        else if (writer !== msg.from && !above(roster, writer, msg.from)) {
-          // Perhaps a moderator's, heard before the roster that says so.
-          const key = `${writer} ${msg.id}`;
-          const was = this.#refused.get(key) ?? false;
-          this.#refused.delete(key);
-          this.#refused.set(key, signed || was);
-          if (this.#refused.size > REFUSED_MOST) this.#refused.delete(this.#refused.keys().next().value!);
-        }
+        // Perhaps a moderator's, heard before the roster that says so.
+        else if (writer !== msg.from && !above(roster, writer, msg.from)) this.#refused.add(from, writer, msg.id, signed);
         break;
       }
       case 'roster': {

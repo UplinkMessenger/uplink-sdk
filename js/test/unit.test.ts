@@ -4,6 +4,7 @@ import {
   Hub, type HubEvent, Keys, SpaceChat, depth, messageOf, ReadOnlyRoom, Role, Roster, Space, VERSION_MOST, TIME_MOST, type WebSocketLike, cut, embedOf, hostOf, intIn,
   isFormat, isLocal, open, parse, randomBytes, seal, stringify, timeOf, trim, verify,
 } from '../src/index.ts';
+import { REFUSED_MOST, Refused } from '../src/refused.ts';
 
 test('seals and opens', () => {
   const key = randomBytes(32);
@@ -272,4 +273,20 @@ test('a history says the words as last edited, in `w` too where a message holds 
     assert.deepEqual([m.text, m.edited], fixed ? ['old', null] : ['new', 9], String(j.id));
     assert.equal('w' in j, j.id !== 'plain');
   }
+});
+
+test('of deletions waiting for a roster, the sender with the most loses their oldest', () => {
+  const r = new Refused();
+  r.add('mod', 'mod', 'real', false);
+  // A few senders, each under as many keys as they like.
+  for (let i = 0; i < REFUSED_MOST * 2; i++) r.add('xyz'[i % 3]!, `key${i}`, 'post', false);
+  r.add('mod', 'mod', 'real', true);
+  r.add('mod', 'mod', 'real', false);
+  assert.equal(r.size, REFUSED_MOST);
+  const all: string[] = [];
+  r.judge((by, id, signed) => (all.push(`${by} ${id} ${signed}`), true));
+  assert.equal(all.length, REFUSED_MOST);
+  assert.deepEqual(all.filter((x) => x.startsWith('mod')), ['mod real true'], 'said again, kept once, as signed');
+  assert.ok(all.includes(`key${REFUSED_MOST * 2 - 1} post false`) && !all.includes('key0 post false'));
+  assert.equal(r.size, 0);
 });
