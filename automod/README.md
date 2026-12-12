@@ -166,14 +166,18 @@ over them.
 - **Numbers**: `v`, `e`, `amv` and `ame` are JSON integers (no `.` or exponent) up to 2^53 − 1, `v` from 1; `m` is 1 to 64
   characters. Anything else isn't read (`../PROTOCOL.md`).
 - **Letting a message through**: `{t: "amok", a: {m, e, by, k, h, s}}`, kept: message `m` as it stood when edited at `e`
-  (0: never edited), where what the automod reads of it (its words, then each card's title, description, footer and
-  fields as `name value`, a line each) has the SHA-256 `h` (64 hex, of its UTF-8). Signed over `ghost-hangout automod ok|`
+  (0: never edited), where what the automod reads of it (below) has the SHA-256 `h` (64 hex, of its UTF-8). Signed over `ghost-hangout automod ok|`
   and `{c, m, e, by, k, h}`. For a message that is here at the same `e` with other words it isn't kept. It counts where its signer is the
   owner, or may manage messages and outranks the writer. An edit after `e` is looked at again. One is kept for each
   signer of a message (their newest), eight signers a message at most, and the message is let through where any of
   them counts; one that doesn't count for a writer who is here is not kept, so nobody stands in a moderator's way by
   approving first. (Approvals of a message not yet here can't be weighed: eight signers' can push out an earlier one,
   which comes again with the moderator's kept `amok` and their `amoks`.)
+- **What is read of a message**, and approved, in this order: its words; a poll's answers (`pl.o`) and then the files'
+  names (`n` of each in `a`), of each list the first ten entries, those that are strings, trimmed as `../PROTOCOL.md`
+  says; then for each card its title (its kind where it has none, as that is shown then), description, footer, facts
+  (`name value`, or the value alone) and its buttons' labels, as the cards are read. Empty parts are left out and the
+  rest joined with a line feed. Held by `texts` in `../vectors/automod.json`.
 - **Catching up**: whoever answers a `sync?` hands on held messages with the rest, then the approvals of what it handed
   on (`{t: "amoks", to, a: [...]}`, a hundred at a time, each still signed by its moderator), and the rules where the
   asker's `ame` and `amv` (the epoch and version they hold) are older. A new roster looks at what is held again.

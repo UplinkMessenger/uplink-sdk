@@ -237,11 +237,28 @@ class Message {
   String toString() => 'Message($name: $text)';
 }
 
-/// What the automod reads of a message: its words, and its cards' titles and lines.
-String automodText(Message m) => [
-      m.text,
-      for (final e in m.embeds) ...[e.title, e.description, e.footer, for (final f in e.fields) '${f.name} ${f.value}'],
-    ].join('\n');
+/// What the automod reads of a message: its words, its poll's answers, its files' names, and of each card the title (else
+/// its kind, as that is shown then), the words, the footer, the facts and the buttons' labels. What is empty is left out, one
+/// to a line. An approval is of exactly this (`automod/README.md`), so every library and the app build it alike.
+String automodText(Message m) {
+  // The first ten of a list: a poll's answers, the files.
+  Iterable<Object?> ten(Object? list) => list is List ? list.take(10) : const [];
+  final poll = m.raw['pl'];
+  return [
+    m.text,
+    for (final o in ten(poll is Map ? poll['o'] : null))
+      if (o is String) trimText(o),
+    for (final f in ten(m.raw['a']))
+      if (f case {'n': final String n}) trimText(n),
+    for (final e in m.embeds) ...[
+      e.title.isEmpty ? e.kind : e.title,
+      e.description,
+      e.footer,
+      for (final f in e.fields) f.name.isEmpty ? f.value : '${f.name} ${f.value}',
+      for (final a in e.actions) a.label,
+    ],
+  ].where((x) => x.isNotEmpty).join('\n');
+}
 
 /// A message the automod held or blocked, and why: for a moderator to let through ([SpaceChat.approve]) or take away.
 class HeldMessage {

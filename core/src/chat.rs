@@ -132,15 +132,36 @@ pub struct Message {
     pub edit_packet: Option<String>,
 }
 
-/// What the automod reads of a message: its words, and its cards' titles and lines.
+/// What the automod reads of a message: its words, its poll's answers, its files' names, and of each card the title (else
+/// its kind, as that is shown then), the words, the footer, the facts and the buttons' labels. What is empty is left out, one
+/// to a line. An approval is of exactly this (`automod/README.md`), so every library and the app build it alike.
 pub fn automod_text(m: &Message) -> String {
+    // The first ten of a list: a poll's answers, the files.
+    let ten = |list: &Value| -> Vec<Value> {
+        let all = list.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        all.iter().take(10).cloned().collect()
+    };
+    let said = |v: &Value| v.as_str().map(|s| crate::text::trim(s).to_string());
     let mut parts = vec![m.text.clone()];
+    parts.extend(ten(&m.raw["pl"]["o"]).iter().filter_map(said));
+    parts.extend(ten(&m.raw["a"]).iter().filter_map(|f| said(&f["n"])));
     for e in &m.embeds {
-        parts.push(e.title.clone());
-        parts.push(e.description.clone());
-        parts.push(e.footer.clone());
-        parts.extend(e.fields.iter().map(|f| format!("{} {}", f.name, f.value)));
+        let head = if e.title.is_empty() {
+            &e.kind
+        } else {
+            &e.title
+        };
+        parts.extend([head, &e.description, &e.footer].map(String::clone));
+        for f in &e.fields {
+            parts.push(if f.name.is_empty() {
+                f.value.clone()
+            } else {
+                format!("{} {}", f.name, f.value)
+            });
+        }
+        parts.extend(e.actions.iter().map(|a| a.label.clone()));
     }
+    parts.retain(|p| !p.is_empty());
     parts.join("\n")
 }
 
@@ -1743,6 +1764,17 @@ mod automod_tests {
             State::new(me, "Viewer", space, roster),
             broadcast::channel(64).0,
         )
+    }
+
+    #[test]
+    fn reads_of_a_message_what_the_vectors_say() {
+        let v: Value = serde_json::from_str(include_str!("../../vectors/automod.json")).unwrap();
+        for c in v["texts"].as_array().unwrap() {
+            let m = Message::from_json(&c["message"], "someone").unwrap();
+            let text = automod_text(&m);
+            assert_eq!(text, c["text"].as_str().unwrap(), "{}", c["about"]);
+            assert_eq!(automod::automod_words(&text), c["h"].as_str().unwrap());
+        }
     }
 
     fn message(id: &str, from: &str, text: &str) -> Message {

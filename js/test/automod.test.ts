@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
+  automodText, automodWords, messageOf,
   automodCheck, automodCheckName, automodRulesOf, automodRulesJson, AUTOMOD_DEFAULT, AutomodApproval, Keys, Roster, SpaceAutomod, toHex,
 } from '../src/index.ts';
 
@@ -98,4 +99,12 @@ test('rules at the highest version: no admin goes past them, the owner does; nob
     assert.ok(!SpaceAutomod.sign(room, AUTOMOD_DEFAULT, 1, admin, 2000, sig).trustedFor(room, roster));
   const j = first.toJson();
   for (const bad of [{ ...j, e: 0 }, { ...j, es: undefined }, { ...j, e: undefined }, { ...j, es: 'no' }]) assert.equal(SpaceAutomod.fromJson(bad), null);
+});
+
+test('what is read of a message, and an approval is of', () => {
+  for (const c of v.texts) {
+    const text = automodText(messageOf(c.message, 'someone')!);
+    assert.equal(text, c.text, c.about);
+    assert.equal(automodWords(text), c.h, c.about);
+  }
 });

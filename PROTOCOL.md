@@ -128,8 +128,9 @@ What it finds, and its two signed packets (`automod`, `amok`), are in `automod/R
 - The rules have epochs, as form 2's rosters have: only the owner starts one, and rules of a later epoch win whatever
   their versions. With a roster that no longer lets their signer set them, the rules are let go.
 
-What this doesn't do: the words are what the automod reads (a message's text, and its cards' titles, lines and fields).
-A writer who changes only what it doesn't read, as a card's link, keeps the approval.
+What this doesn't do: the words are what the automod reads (a message's text, its poll's answers, its files' names, and
+what its cards say). A writer who changes only what it doesn't read, as a card's link or what is in a file, keeps the
+approval.
 
 ## People here
 

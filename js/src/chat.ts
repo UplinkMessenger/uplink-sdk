@@ -141,9 +141,28 @@ export interface Message {
   editPacket: string | null;
 }
 
-/** What the automod reads of a message: its words, and its cards' titles and lines. */
+/** The first ten of `list` that are strings (looked at by `of`), trimmed: a poll's answers, the files' names. */
+function tenOf(list: unknown, of: (x: unknown) => unknown): string[] {
+  return (Array.isArray(list) ? list.slice(0, 10) : []).map(of).filter((x) => typeof x === 'string').map(trim);
+}
+
+/**
+ * What the automod reads of a message: its words, its poll's answers, its files' names, and of each card the title (else
+ * its kind, as that is shown then), the words, the footer, the facts and the buttons' labels. What is empty is left out, one
+ * to a line. An approval is of exactly this (`automod/README.md`), so every library and the app build it alike.
+ */
 export function automodText(m: Message): string {
-  return [m.text, ...m.embeds.flatMap((e) => [e.title, e.description, e.footer, ...e.fields.map((f) => `${f.name} ${f.value}`)])].join('\n');
+  const raw = isObject(m.raw) ? m.raw : {};
+  return [
+    m.text,
+    ...tenOf(isObject(raw.pl) ? raw.pl.o : null, (x) => x),
+    ...tenOf(raw.a, (x) => (isObject(x) ? x.n : null)),
+    ...m.embeds.flatMap((e) => [
+      e.title || e.kind, e.description, e.footer,
+      ...e.fields.map((f) => (f.name ? `${f.name} ${f.value}` : f.value)),
+      ...e.actions.map((a) => a.label),
+    ]),
+  ].filter((x) => x !== '').join('\n');
 }
 
 /** A message as said in the room: who wrote it is not in it, since the hub says who sent it. */

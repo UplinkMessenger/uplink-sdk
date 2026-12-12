@@ -111,6 +111,14 @@ void main() {
     expect(SpaceAutomod.sign(room, k.rules, k.version, keys).toJson(), k.toJson());
   });
 
+  test('what is read of a message, and an approval is of', () {
+    for (final c in (v['texts'] as List).cast<Map<String, Object?>>()) {
+      final text = automodText(Message.fromJson(c['message'] as Map<String, Object?>, 'someone')!);
+      expect(text, c['text'], reason: c['about'] as String);
+      expect(automodWords(text), c['h']);
+    }
+  });
+
   test('rules at the highest version: no admin goes past them, the owner does; nobody else starts an epoch', () {
     final owner = Keys.generate(), admin = Keys.generate();
     final roster = Roster.first(owner.publicHex, SpaceKind.text).next()..grantAdmin(owner, admin.id);

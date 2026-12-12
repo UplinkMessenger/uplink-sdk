@@ -141,16 +141,47 @@ type Message struct {
 	EditPacket string
 }
 
-// AutomodText answers what the automod reads of a message: its words, and its cards' titles and lines.
+// AutomodText answers what the automod reads of a message: its words, its poll's answers, its files' names, and of each card the title (else
+// its kind, as that is shown then), the words, the footer, the facts and the buttons' labels. What is empty is left out, one
+// to a line. An approval is of exactly this (`automod/README.md`), so every library and the app build it alike.
 func AutomodText(m Message) string {
 	parts := []string{m.Text}
-	for _, e := range m.Embeds {
-		parts = append(parts, e.Title, e.Description, e.Footer)
-		for _, f := range e.Fields {
-			parts = append(parts, f.Name+" "+f.Value)
+	// The first ten of a list: a poll's answers, the files.
+	ten := func(list any) []any {
+		l, _ := list.([]any)
+		return l[:min(len(l), 10)]
+	}
+	if poll, ok := m.Raw.Get("pl").(Obj); ok {
+		for _, o := range ten(poll.Get("o")) {
+			if s, ok := o.(string); ok {
+				parts = append(parts, strings.TrimSpace(s))
+			}
 		}
 	}
-	return strings.Join(parts, "\n")
+	for _, f := range ten(m.Raw.Get("a")) {
+		if o, ok := f.(Obj); ok {
+			n, _ := o.Str("n")
+			parts = append(parts, strings.TrimSpace(n))
+		}
+	}
+	for _, e := range m.Embeds {
+		head := e.Title
+		if head == "" {
+			head = e.Kind
+		}
+		parts = append(parts, head, e.Description, e.Footer)
+		for _, f := range e.Fields {
+			if f.Name == "" {
+				parts = append(parts, f.Value)
+			} else {
+				parts = append(parts, f.Name+" "+f.Value)
+			}
+		}
+		for _, a := range e.Actions {
+			parts = append(parts, a.Label)
+		}
+	}
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")
 }
 
 // JSON answers the message as said in the room: who wrote it is not in it, since the hub says who sent it.
@@ -1211,7 +1242,7 @@ func (c *SpaceChat) Edit(id, text string) error {
 	words := firstRunes(t, WordsMost)
 	var verdict *AutomodVerdict
 	if !c.exempt(c.me) {
-		v := AutomodCheck(AutomodText(Message{Text: words, Embeds: m.Embeds}), c.rules())
+		v := AutomodCheck(AutomodText(Message{Text: words, Embeds: m.Embeds, Raw: m.Raw}), c.rules())
 		switch v.Action {
 		case AutomodBlock:
 			return &AutomodBlockedError{v}

@@ -861,3 +861,20 @@ func TestNoAdminsVersionKeepsTheOwnerFromSettingTheRules(t *testing.T) {
 		t.Errorf("the next admin's: %s", got)
 	}
 }
+
+func TestVectorAutomodTexts(t *testing.T) {
+	texts := automodVectors(t).Get("texts").([]any)
+	for _, x := range texts {
+		c := x.(Obj)
+		about, _ := c.Str("about")
+		want, _ := c.Str("text")
+		h, _ := c.Str("h")
+		m, ok := MessageFromJSON(c.Get("message").(Obj), "someone")
+		if got := AutomodText(m); !ok || got != want || AutomodWords(got) != h {
+			t.Errorf("%s: read %q, want %q", about, got, want)
+		}
+	}
+	if len(texts) == 0 {
+		t.Error("no texts")
+	}
+}

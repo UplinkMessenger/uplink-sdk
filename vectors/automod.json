@@ -1853,6 +1853,148 @@
       "category": "slur"
     }
   ],
+  "texts": [
+    {
+      "about": "words alone",
+      "message": {
+        "id": "0123456789abcdef",
+        "at": 1765400000000,
+        "n": "Writer",
+        "x": "hello there"
+      },
+      "text": "hello there",
+      "h": "12998c017066eb0d2a70b94e6ed3192985855ce390f321bbdb832022888bd251"
+    },
+    {
+      "about": "a card with no description, a fact with a name and one without, and a button",
+      "message": {
+        "id": "0123456789abcdef",
+        "at": 1765400000000,
+        "n": "Writer",
+        "x": "[trade] Long\nlook",
+        "w": "look",
+        "em": [
+          {
+            "k": "trade",
+            "ti": "Long",
+            "fl": [
+              {
+                "n": "Entry",
+                "v": "64,200"
+              },
+              {
+                "v": "open now"
+              }
+            ],
+            "ac": [
+              {
+                "l": " Take it ",
+                "id": "take"
+              },
+              {
+                "l": "left out: nothing to do"
+              }
+            ],
+            "ft": "Signals"
+          }
+        ]
+      },
+      "text": "look\nLong\nSignals\nEntry 64,200\nopen now\nTake it",
+      "h": "ec9aee81192626f14d229623ffa875e888758d992b918dedf64b6f5d2852fb78"
+    },
+    {
+      "about": "a card with no title: its kind",
+      "message": {
+        "id": "0123456789abcdef",
+        "at": 1765400000000,
+        "n": "Writer",
+        "x": "",
+        "w": "",
+        "em": [
+          {
+            "k": "match",
+            "ds": "Two rounds left"
+          },
+          {
+            "k": "NOT A KIND",
+            "u": "https://example.com/"
+          }
+        ]
+      },
+      "text": "match\nTwo rounds left\ncard",
+      "h": "ccbe265a0da767b3553028bf98f7384d13ab1b41d749cf2e55f414bc0730b210"
+    },
+    {
+      "about": "a poll: the first ten answers, strings alone, trimmed as PROTOCOL.md says (U+0085, not U+FEFF)",
+      "message": {
+        "id": "0123456789abcdef",
+        "at": 1765400000000,
+        "n": "Writer",
+        "x": "Poll: Which?",
+        "w": "Which?",
+        "pl": {
+          "o": [
+            " one ",
+            "",
+            7,
+            "\u0085two\u3000",
+            "\ufeffthree",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "eleventh"
+          ]
+        }
+      },
+      "text": "Which?\none\ntwo\n\ufeffthree\n4\n5\n6\n7\n8",
+      "h": "8176ef62e200c968a6dac79fcf176b88a31ce12246f81e19eea31db4d26c09ce"
+    },
+    {
+      "about": "files: their names",
+      "message": {
+        "id": "0123456789abcdef",
+        "at": 1765400000000,
+        "n": "Writer",
+        "x": "",
+        "w": "",
+        "a": [
+          {
+            "n": " notes.pdf ",
+            "s": 12
+          },
+          {
+            "s": 3
+          },
+          "no.txt",
+          {
+            "n": "ünïcode 🚀.png"
+          }
+        ]
+      },
+      "text": "notes.pdf\nünïcode 🚀.png",
+      "h": "f01f445a8b8f9d1237cd1aee7c4eb305f3fae0dae39457a1fde77e3088c88576"
+    },
+    {
+      "about": "a poll and files of the wrong shape",
+      "message": {
+        "id": "0123456789abcdef",
+        "at": 1765400000000,
+        "n": "Writer",
+        "x": "hi",
+        "w": "hi",
+        "pl": [
+          "o"
+        ],
+        "a": {
+          "n": "x"
+        }
+      },
+      "text": "hi",
+      "h": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+    }
+  ],
   "signed": {
     "about": "Signed with keys[0] of core.json. Each library writes these bytes (as UTF-8) and takes the packet: trusted for a roster whose owner is that key.",
     "room": "space-chat-room-for-vectors",
