@@ -196,6 +196,14 @@ export class Store {
     return true;
   }
 
+  /** One's own, held by the automod as it went, let through: no longer marked. */
+  released(id: string): boolean {
+    const m = this.#byId.get(id);
+    if (!m?.automod) return false;
+    delete m.automod;
+    return true;
+  }
+
   drop(id: string): boolean {
     if (!this.#byId.delete(id)) return false;
     this.#sorted = null;
@@ -241,6 +249,25 @@ function attr(s: string): string {
 }
 
 /** A message in a line: its words, or its first card's title where it has none. */
+const AUTOMOD_CATEGORY: Record<string, string> = {
+  slur: 'a slur',
+  hate: 'hate',
+  threat: 'a threat',
+  selfharm: 'urging self-harm',
+  harassment: 'abuse',
+  sexual: 'something sexual',
+  profanity: 'swearing',
+  spam: 'spam or a scam',
+  custom: 'a word this space blocks',
+};
+
+/** What a visitor is told where the automod wouldn't send their words; null where `error` is something else. */
+export function automodRefusal(error: string): string | null {
+  const m = /^blocked by the automod: ([a-z]+)$/.exec(error);
+  if (!m) return null;
+  return `Not sent: this space's automod blocks ${AUTOMOD_CATEGORY[m[1]!] ?? 'it'}. Change it and send again.`;
+}
+
 export function summary(m: Message): string {
   return m.text || m.embeds?.[0]?.title || m.embeds?.[0]?.kind || '';
 }

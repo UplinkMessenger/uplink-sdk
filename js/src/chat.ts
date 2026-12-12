@@ -22,10 +22,22 @@ import type { Space } from './space.ts';
 import {
   AHEAD_MOST_MS, MESSAGE_DEPTH_MOST, NAME_MOST, VERSION_MOST, WORDS_MOST, cut, depth, first, intIn, isHex, timeOf, trim,
 } from './text.ts';
+import {
+  type AutomodRules, type AutomodVerdict, AUTOMOD_DEFAULT, automodCheck, automodCheckName, automodStandIn,
+} from './automod.ts';
+import { AutomodApproval, SpaceAutomod } from './automod_signed.ts';
 
 /** The most messages kept here and handed to someone catching up. */
 export const KEEP = 5000;
 const ANSWER_MOST = 1000;
+/** Whether rules `a` win over `b`: a later version, or at the same one, the signature that sorts last. */
+function newer(a: SpaceAutomod, b: SpaceAutomod): boolean {
+  return a.version > b.version || (a.version === b.version && a.sig > b.sig);
+}
+
+/** The most moderators' approvals kept of one message, and handed on in one packet (each about 290 bytes as said). */
+const SIGNERS_MOST = 8;
+const APPROVALS_AT_ONCE = 100;
 /** The most bytes in a message as said, to go in one of the hub's packets (64 KB, sealed) and one lot of a history. */
 export const MESSAGE_MOST = 48_000;
 /**
@@ -119,6 +131,11 @@ export interface Message {
    */
   raw: Json;
   /**
+   * Where the automod held or blocked it ({@link SpaceChat.held}): why. On this install's own message, held: the others
+   * see it only once a moderator lets it through.
+   */
+  automod?: AutomodVerdict;
+  /**
    * Whether its writer signed it: `from` is then the name of the key that signed, whatever the relay said. Where false,
    * `from` is only who the relay (or, in a history, a manager of the space) says wrote it.
    */
@@ -127,6 +144,11 @@ export interface Message {
   packet: string | null;
   /** Its latest signed edit's packet, handed on after it. */
   editPacket: string | null;
+}
+
+/** What the automod reads of a message: its words, and its cards' titles and lines. */
+export function automodText(m: Message): string {
+  return [m.text, ...m.embeds.flatMap((e) => [e.title, e.description, e.footer, ...e.fields.map((f) => `${f.name} ${f.value}`)])].join('\n');
 }
 
 /** A message as said in the room: who wrote it is not in it, since the hub says who sent it. */
@@ -218,6 +240,12 @@ export type ChatEvent =
   | { type: 'typing'; id: string; on: boolean }
   /** A newer roster was taken. */
   | { type: 'roster'; roster: Roster }
+  /** The automod held or blocked a message ({@link SpaceChat.held}); a moderator may let it through. */
+  | { type: 'held'; message: Message; verdict: AutomodVerdict }
+  /** A moderator let a held message through: a `message` event follows. */
+  | { type: 'released'; id: string; by: string }
+  /** The space's automod rules changed. */
+  | { type: 'automod'; rules: AutomodRules }
   /** This install was put out of the space. */
   | { type: 'removed'; banned: boolean }
   /** The relay connection closed (`code` as the hub's {@link HubEvent} said it). */
@@ -241,6 +269,14 @@ export class SpaceChat {
   #waitingCount = 0;
   /** When each asker's catching up was last answered. */
   #answered = new Map<string, number[]>();
+  /** The space's automod rules as signed; null: none yet, so the default's. */
+  #automod: SpaceAutomod | null = null;
+  /** Messages the automod held or blocked, by id, until a moderator lets them through or takes them away. */
+  #held = new Map<string, { message: Message; verdict: AutomodVerdict }>();
+  /** Approvals heard, by message id: a message may come after its approval, and newcomers are handed them. */
+  #approvals = new Map<string, Map<string, AutomodApproval>>();
+  /** Rules signed by someone the roster doesn't trust yet (an admin whose roster hasn't come): tried again with each. */
+  #waitingAutomod = new Map<string, SpaceAutomod>();
   #events = new Emitter<ChatEvent>();
   #off: () => void;
 
@@ -310,6 +346,144 @@ export class SpaceChat {
     this.#greet(null, false);
   }
 
+  // --- the automod (automod/README.md) ----------------------------------------------------------------------------
+
+  /** The space's automod rules: as its owner or an admin set them, else the default (on, standard). */
+  get automod(): AutomodRules {
+    return this.#automod?.rules ?? AUTOMOD_DEFAULT;
+  }
+
+  /** The messages the automod held or blocked, oldest first, with why: for a moderator to let through or take away. */
+  get held(): { message: Message; verdict: AutomodVerdict }[] {
+    return [...this.#held.values()].sort((a, b) => order(a.message, b.message));
+  }
+
+  /** Whether this install may review what the automod holds: the owner, and whoever may manage messages. */
+  get mayReview(): boolean {
+    return this.#exempt(this.#me);
+  }
+
+  /** Sets the space's automod rules for everyone in it, signed. Only the owner and admins can. */
+  setAutomod(rules: AutomodRules): void {
+    if (!this.#roster.canManage(this.#me)) throw new Error('not allowed: only the owner and admins set the automod');
+    const next = SpaceAutomod.sign(this.room, rules, (this.#automod?.version ?? 0) + 1, this.hub.keys);
+    this.#say({ t: 'automod', a: next.toJson() }, true, null);
+    this.#takeAutomod(next);
+  }
+
+  /** Lets a held or blocked message through, for everyone: the owner, or one who manages messages above its writer. */
+  approve(id: string): void {
+    const h = this.#held.get(id);
+    if (!h) throw new Error('no such held message');
+    const a = AutomodApproval.sign(this.room, id, h.message.edited ?? 0, this.hub.keys);
+    if (!a.countsFor(h.message.from, this.#roster)) throw new Error("not allowed: you can't let their messages through");
+    this.#say({ t: 'amok', a: a.toJson() }, true, null);
+    this.#takeApproval(a);
+  }
+
+  /** Whose messages the automod doesn't look at: the owner's, and those of whoever may manage messages. */
+  #exempt(id: string): boolean {
+    return this.#roster.isOwner(id) || this.#roster.can(id, 'manageMessages');
+  }
+
+  /** `name` as others are shown it: a stand-in where the automod finds it unfit. */
+  #shownName(id: string, name: string): string {
+    return id === this.#me || this.#exempt(id) || automodCheckName(name, this.automod).ok ? name : automodStandIn(id);
+  }
+
+  /** Shows `msg`, or holds it for review where the automod says so. */
+  #consider(msg: Message): void {
+    msg.name = this.#shownName(msg.from, msg.name);
+    const verdict = this.#verdict(msg);
+    if (verdict) this.#hold(msg, verdict);
+    else this.#show(msg);
+  }
+
+  #hold(message: Message, verdict: AutomodVerdict): void {
+    message.automod = verdict;
+    this.#held.set(message.id, { message, verdict });
+    // The newest kept, as many as the chat keeps.
+    while (this.#held.size > KEEP) this.#held.delete(this.#held.keys().next().value!);
+    this.#events.emit({ type: 'held', message, verdict });
+  }
+
+  /** Puts `message` in the timeline, and the comments that were waiting for it, each looked at in turn. */
+  #show(message: Message): void {
+    if (!this.#add(message)) return;
+    this.#events.emit({ type: 'message', message });
+    if (message.thread !== null) return;
+    const lot = this.#waiting.get(message.id) ?? [];
+    this.#waiting.delete(message.id);
+    this.#waitingCount -= lot.length;
+    for (const c of lot) if (this.#roster.can(c.from, 'comment')) this.#consider(c);
+  }
+
+  /** Why `msg` is held or blocked; null where it is shown (its writer's own, a moderator's, let through, or fine). */
+  #verdict(msg: Message): AutomodVerdict | null {
+    if (msg.from === this.#me || this.#exempt(msg.from)) return null;
+    for (const a of this.#approvals.get(msg.id)?.values() ?? []) {
+      if (a.edited >= (msg.edited ?? 0) && a.countsFor(msg.from, this.#roster)) return null;
+    }
+    const v = automodCheck(automodText(msg), this.automod);
+    return v.action === 'allow' ? null : v;
+  }
+
+  #release(id: string, by: string): void {
+    const h = this.#held.get(id);
+    if (!h) return;
+    this.#held.delete(id);
+    delete h.message.automod;
+    this.#events.emit({ type: 'released', id, by });
+    this.#show(h.message);
+  }
+
+  /**
+   * Keeps an approval: one for each signer of a message (their newest), a few signers a message. Where the message is
+   * here, only one that counts for its writer is kept, so nobody can stand in a moderator's way by approving first.
+   */
+  #takeApproval(a: AutomodApproval): void {
+    const m = this.#byId.get(a.id) ?? this.#held.get(a.id)?.message;
+    if (m && !a.countsFor(m.from, this.#roster)) return;
+    const bySigner = this.#approvals.get(a.id) ?? new Map<string, AutomodApproval>();
+    const had = bySigner.get(a.by);
+    if (had && had.edited >= a.edited) return;
+    bySigner.delete(a.by);
+    bySigner.set(a.by, a);
+    while (bySigner.size > SIGNERS_MOST) bySigner.delete(bySigner.keys().next().value!);
+    this.#approvals.delete(a.id);
+    this.#approvals.set(a.id, bySigner);
+    while (this.#approvals.size > KEEP) this.#approvals.delete(this.#approvals.keys().next().value!);
+    const h = this.#held.get(a.id);
+    if (h && this.#verdict(h.message) === null) this.#release(a.id, a.by);
+    // This install's own, held as it went: no longer marked, and told so.
+    const own = this.#byId.get(a.id);
+    if (own && own.from === this.#me && own.automod && a.edited >= (own.edited ?? 0)) {
+      delete own.automod;
+      this.#events.emit({ type: 'released', id: a.id, by: a.by });
+    }
+  }
+
+  /** What is held, looked at again: a new roster may make its writer, or whoever let it through, a moderator. */
+  #lookAgain(by: string): void {
+    for (const [id, h] of [...this.#held]) {
+      const v = this.#verdict(h.message);
+      if (v === null) this.#release(id, by);
+      else h.verdict = h.message.automod = v;
+    }
+  }
+
+  #takeAutomod(a: SpaceAutomod): void {
+    this.#automod = a;
+    for (const [by, w] of [...this.#waitingAutomod]) if (!newer(w, a)) this.#waitingAutomod.delete(by);
+    this.#events.emit({ type: 'automod', rules: a.rules });
+    // What the new rules let through is shown now.
+    for (const [id, h] of [...this.#held]) {
+      const v = this.#verdict(h.message);
+      if (v === null) this.#release(id, a.by);
+      else h.verdict = h.message.automod = v;
+    }
+  }
+
   get #me(): string {
     return this.hub.id;
   }
@@ -348,33 +522,29 @@ export class SpaceChat {
   }
 
   /**
-   * Takes `m` where the roster lets its writer write it, its thread's post held (or holds it for later where the post
-   * isn't here yet). Answers what was added: itself, and the comments that were waiting for it.
+   * Takes `m`, heard or handed on, where the roster lets its writer write it and its thread's post is held (kept for
+   * later where the post isn't shown yet): shown, or held for review.
    */
-  #admit(m: Message): Message[] {
-    if (this.#byId.has(m.id) || m.at > Date.now() + AHEAD_MOST_MS) return [];
+  #take(m: Message): void {
+    if (this.#byId.has(m.id) || this.#held.has(m.id) || m.at > Date.now() + AHEAD_MOST_MS) return;
     if (m.thread === null) {
-      if (!this.#roster.can(m.from, 'chat') || !this.#add(m)) return [];
-      const lot = this.#waiting.get(m.id) ?? [];
-      this.#waiting.delete(m.id);
-      this.#waitingCount -= lot.length;
-      return [m, ...lot.filter((c) => this.#roster.can(c.from, 'comment') && this.#add(c))];
+      if (this.#roster.can(m.from, 'chat')) this.#consider(m);
+      return;
     }
     const post = this.#byId.get(m.thread);
     // A thread hangs from a post, not from a comment.
-    if (post) return post.thread === null && this.#roster.can(m.from, 'comment') && this.#add(m) ? [m] : [];
+    if ((post ?? this.#held.get(m.thread)?.message)?.thread != null) return;
+    if (post) {
+      if (this.#roster.can(m.from, 'comment')) this.#consider(m);
+      return;
+    }
+    // Its post isn't here yet, or the automod holds it: the comment waits for it.
     const lot = this.#waiting.get(m.thread);
     if (this.#waitingCount < WAITING_MOST && !lot?.some((w) => w.id === m.id)) {
       this.#waitingCount++;
       if (lot) lot.push(m);
       else this.#waiting.set(m.thread, [m]);
     }
-    return [];
-  }
-
-  /** Takes a message where the roster and its thread let it in, and tells of it (and of the comments it let in). */
-  #take(m: Message): void {
-    for (const message of this.#admit(m)) this.#events.emit({ type: 'message', message });
   }
 
   #say(what: Json, keep: boolean, to: string | null): void {
@@ -407,7 +577,7 @@ export class SpaceChat {
   #askSync(): void {
     const since = this.#messages.at(-1)?.at ?? 0;
     try {
-      this.#say({ t: 'sync?', since, v: this.#roster.version, e: this.#roster.epoch, av: 0, pv: 0 }, false, null);
+      this.#say({ t: 'sync?', since, v: this.#roster.version, e: this.#roster.epoch, av: 0, pv: 0, amv: this.#automod?.version ?? 0 }, false, null);
     } catch {
       // closed
     }
@@ -434,6 +604,10 @@ export class SpaceChat {
           ? "not allowed: this space's roles let you comment, not post"
           : "not allowed: this space's roles don't let you write",
       );
+    const draft: Message = { id: '', from: this.#me, name: this.#name, text: first(t, WORDS_MOST), at: 0, edited: null, replyTo: null, thread: null, embeds, raw: {}, signed: true, packet: null, editPacket: null };
+    // What the automod would block isn't sent at all; what it would hold goes, and waits for a moderator.
+    const verdict = this.#exempt(this.#me) ? null : automodCheck(automodText(draft), this.automod);
+    if (verdict?.action === 'block') throw new Error(`blocked by the automod: ${verdict.reasons[0]!.category}`);
     const m: Message = {
       id: toHex(randomBytes(8)),
       from: this.#me,
@@ -454,9 +628,10 @@ export class SpaceChat {
     // With its signer's key, which nests nothing.
     if (depth(fields) > MESSAGE_DEPTH_MOST)
       throw new Error(`too deep: a message nests ${MESSAGE_DEPTH_MOST} objects and lists at most`);
+    if (verdict?.action === 'hold') m.automod = verdict;
     m.packet = this.#saySigned('msg', fields, true);
     m.raw = { ...fields, k: this.hub.keys.publicHex };
-    this.#admit(m);
+    this.#take(m);
     return m;
   }
 
@@ -466,16 +641,21 @@ export class SpaceChat {
     if (!m) throw new Error('no such message');
     if (m.from !== this.#me) throw new Error('not allowed: only its writer edits a message');
     const x = cut(text, WORDS_MOST);
+    // Changed into what the automod would block: not changed. Into what it would hold: changed, and held elsewhere.
+    const verdict = this.#exempt(this.#me) ? null : automodCheck(automodText({ ...m, text: x }), this.automod);
+    if (verdict?.action === 'block') throw new Error(`blocked by the automod: ${verdict.reasons[0]!.category}`);
     // Later than the last edit, or no reader would take it.
     const at = Math.max(Date.now(), m.edited === null ? 0 : m.edited + 1);
     m.editPacket = this.#saySigned('edit', { id, x, ed: at }, true);
+    if (verdict?.action === 'hold') m.automod = verdict;
+    else delete m.automod;
     m.text = x;
     m.edited = at;
   }
 
   /** Takes a message away: one's own, or anyone's below one with the right to manage messages. */
   delete(id: string): void {
-    const m = this.#byId.get(id);
+    const m = this.#byId.get(id) ?? this.#held.get(id)?.message;
     const r = this.#roster;
     if (m && !(m.from === this.#me || r.isOwner(this.#me) || (r.can(this.#me, 'manageMessages') && r.outranks(this.#me, m.from))))
       throw new Error("not allowed: you can't delete that message");
@@ -566,6 +746,10 @@ export class SpaceChat {
   }
 
   #drop(id: string): void {
+    if (this.#held.delete(id)) {
+      this.#events.emit({ type: 'deleted', id });
+      return;
+    }
     const m = this.#byId.get(id);
     if (!m) return;
     this.#byId.delete(id);
@@ -577,6 +761,14 @@ export class SpaceChat {
   #takeRoster(r: Roster): void {
     this.#roster = r;
     this.#events.emit({ type: 'roster', roster: r.clone() });
+    // Rules from an admin this roster makes one, heard before it.
+    let best: SpaceAutomod | null = null;
+    for (const w of this.#waitingAutomod.values()) {
+      if (w.trustedFor(this.room, r) && (!best || newer(w, best))) best = w;
+    }
+    const cur = this.#automod;
+    if (best && (!cur || newer(best, cur))) this.#takeAutomod(best);
+    else if (this.#held.size) this.#lookAgain(r.by ?? '');
   }
 
   /** Whether this install answers `asker`'s catching up: the lowest name of those here besides them. */
@@ -641,7 +833,7 @@ export class SpaceChat {
         if (this.#present.size >= PRESENT_MOST && !this.#present.has(writer)) break;
         const p: Person = {
           id: writer,
-          name: typeof m.n === 'string' ? cut(m.n, NAME_MOST) : '',
+          name: this.#shownName(writer, typeof m.n === 'string' ? cut(m.n, NAME_MOST) : ''),
           username: typeof m.u === 'string' ? cut(m.u, NAME_MOST) : null,
         };
         this.#present.set(writer, p);
@@ -675,17 +867,29 @@ export class SpaceChat {
         const { id, x } = m;
         const at = timeOf(m.ed);
         if (typeof id !== 'string' || typeof x !== 'string' || at === null || at > Date.now() + AHEAD_MOST_MS) break;
-        const msg = this.#byId.get(id);
-        if (msg && msg.from === writer && (signed || !msg.signed) && at > (msg.edited ?? 0)) {
-          msg.text = cut(x, WORDS_MOST);
-          msg.edited = at;
-          msg.editPacket = signed ? clear : null;
+        const held = this.#held.get(id);
+        const msg = held?.message ?? this.#byId.get(id);
+        // Only a later edit by its writer, and only a signed one of a signed message.
+        if (!msg || msg.from !== writer || (msg.signed && !signed) || at <= (msg.edited ?? 0)) break;
+        msg.text = cut(x, WORDS_MOST);
+        msg.edited = at;
+        msg.editPacket = signed ? clear : null;
+        const v = this.#verdict(msg);
+        if (held) {
+          // Held, and changed: let through where it is fine now.
+          if (v === null) this.#release(id, writer);
+          else held.verdict = msg.automod = v;
+        } else if (v) {
+          // Changed into what the automod holds: taken out of sight until a moderator lets it through.
+          this.#drop(id);
+          this.#hold(msg, v);
+        } else {
           this.#events.emit({ type: 'edited', id, text: msg.text });
         }
         break;
       }
       case 'del': {
-        const msg = typeof m.id === 'string' ? this.#byId.get(m.id) : undefined;
+        const msg = typeof m.id === 'string' ? (this.#byId.get(m.id) ?? this.#held.get(m.id)?.message) : undefined;
         if (
           msg &&
           (signed || !msg.signed) &&
@@ -710,6 +914,34 @@ export class SpaceChat {
       case 'sync?':
         if (writer !== me && this.#mayAnswer(writer)) this.#answerSync(writer, m, roster);
         break;
+      case 'automod': {
+        const a = SpaceAutomod.fromJson(m.a);
+        const cur = this.#automod;
+        // Two admins writing the same version at once: the one whose signature sorts last, on every device alike.
+        if (!a || (cur && !newer(a, cur))) break;
+        if (a.trustedFor(this.room, roster)) this.#takeAutomod(a);
+        else {
+          // One for each signer, their newest, a few signers: nobody's own rules keep an admin's out.
+          const had = this.#waitingAutomod.get(a.by);
+          if (had && !newer(a, had)) break;
+          this.#waitingAutomod.delete(a.by);
+          this.#waitingAutomod.set(a.by, a);
+          while (this.#waitingAutomod.size > SIGNERS_MOST) this.#waitingAutomod.delete(this.#waitingAutomod.keys().next().value!);
+        }
+        break;
+      }
+      case 'amok': {
+        const a = AutomodApproval.fromJson(m.a);
+        if (a && a.by === writer && a.signedIn(this.room)) this.#takeApproval(a);
+        break;
+      }
+      case 'amoks':
+        // Approvals handed on with a history: each signed by its moderator, whoever passes it.
+        for (const j of Array.isArray(m.a) ? m.a.slice(0, ANSWER_MOST) : []) {
+          const a = AutomodApproval.fromJson(j);
+          if (a && a.signedIn(this.room)) this.#takeApproval(a);
+        }
+        break;
     }
   }
 
@@ -718,10 +950,13 @@ export class SpaceChat {
       const since = timeOf(m.since) ?? 0;
       const have = Array.isArray(m.have) ? new Set(m.have.filter((x): x is string => typeof x === 'string')) : null;
       const fromAt = timeOf(m.from) ?? 0;
-      const all = this.#messages.filter((x) =>
+      // What the automod held is handed on with the rest: the asker's own automod decides.
+      const known = [...this.#messages, ...[...this.#held.values()].map((h) => h.message)].sort(order);
+      const all = known.filter((x) =>
         have === null ? x.at > since : (x.at >= fromAt || x.at > since) && !have.has(first(x.id, 12)),
       );
-      const missed = all.slice(Math.max(0, all.length - ANSWER_MOST)).flatMap(stored);
+      const handed = all.slice(Math.max(0, all.length - ANSWER_MOST));
+      const missed = handed.flatMap(stored);
       // In lots that fit one packet of the relay's 64 KB.
       let lot: Json[] = [];
       let size = 0;
@@ -737,7 +972,13 @@ export class SpaceChat {
         lot.push(x);
       }
       if (lot.length) this.#say({ t: 'hist', to: from, m: lot }, false, from);
+      // The approvals of what was handed on, after it: an older build has no case for `amoks` and passes over it.
+      const ids = new Set(handed.map((x) => x.id));
+      const approvals = [...this.#approvals.values()].flatMap((m) => [...m.values()]).filter((a) => ids.has(a.id)).map((a) => a.toJson());
+      for (let i = 0; i < approvals.length; i += APPROVALS_AT_ONCE) this.#say({ t: 'amoks', to: from, a: approvals.slice(i, i + APPROVALS_AT_ONCE) }, false, from);
     }
+    const am = this.#automod;
+    if (am && am.version > (timeOf(m.amv) ?? 0)) this.#say({ t: 'automod', to: from, a: am.toJson() }, false, from);
     const epoch = intIn(m.e, 0, VERSION_MOST) ?? 0;
     const version = intIn(m.v, 0, VERSION_MOST) ?? -1;
     if (roster.sig !== null && (roster.epoch > epoch || (roster.epoch === epoch && roster.version > version)))

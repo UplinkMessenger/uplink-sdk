@@ -129,6 +129,9 @@ type Message struct {
 	Embeds []Embed
 	// Raw is everything it said, for what this library doesn't read yet (files, stickers, polls…).
 	Raw Obj
+	// Automod is why the automod held or blocked it ([SpaceChat.Held]); nil where it didn't. On this install's own
+	// message, held: the others see it only once a moderator lets it through.
+	Automod *AutomodVerdict
 	// Signed is whether its writer signed it: From is then the name of the key that signed, whatever the relay said.
 	// Where false, From is only who the relay (or, in a history, a manager of the space) says wrote it.
 	Signed bool
@@ -136,6 +139,18 @@ type Message struct {
 	Packet string
 	// EditPacket is its latest signed edit's packet, handed on after it; "" where none.
 	EditPacket string
+}
+
+// AutomodText answers what the automod reads of a message: its words, and its cards' titles and lines.
+func AutomodText(m Message) string {
+	parts := []string{m.Text}
+	for _, e := range m.Embeds {
+		parts = append(parts, e.Title, e.Description, e.Footer)
+		for _, f := range e.Fields {
+			parts = append(parts, f.Name+" "+f.Value)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // JSON answers the message as said in the room: who wrote it is not in it, since the hub says who sent it.
@@ -263,6 +278,10 @@ func (m *Message) copy() Message {
 	c := *m
 	c.Raw = slices.Clone(m.Raw)
 	c.Embeds = slices.Clone(m.Embeds)
+	if m.Automod != nil {
+		v := m.Automod.clone()
+		c.Automod = &v
+	}
 	return c
 }
 
@@ -297,23 +316,64 @@ type (
 	RosterEvent struct{ Roster *Roster }
 	// RemovedEvent is this install being put out of the space.
 	RemovedEvent struct{ Banned bool }
+	// HeldEvent is the automod holding or blocking a message ([SpaceChat.Held]); a moderator may let it through.
+	HeldEvent struct {
+		Message Message
+		Verdict AutomodVerdict
+	}
+	// ReleasedEvent is a held message let through, by a moderator (or by its writer's edit): a [MessageEvent] follows.
+	// For one's own, held as it went, it says the mark is gone (no [MessageEvent]: it was shown here all along).
+	ReleasedEvent struct{ ID, By string }
+	// AutomodEvent is the space's automod rules changing.
+	AutomodEvent struct{ Rules AutomodRules }
 )
 
-func (MessageEvent) chatEvent() {}
-func (EditedEvent) chatEvent()  {}
-func (DeletedEvent) chatEvent() {}
-func (HelloEvent) chatEvent()   {}
-func (LeftEvent) chatEvent()    {}
-func (TypingEvent) chatEvent()  {}
-func (RosterEvent) chatEvent()  {}
-func (RemovedEvent) chatEvent() {}
-func (ClosedEvent) chatEvent()  {}
+// HeldMessage is a message the automod held or blocked, and why.
+type HeldMessage struct {
+	Message Message
+	Verdict AutomodVerdict
+}
+
+// AutomodBlockedError is the answer for words the automod would block: they are not sent.
+type AutomodBlockedError struct{ Verdict AutomodVerdict }
+
+func (e *AutomodBlockedError) Error() string {
+	why := "?"
+	if len(e.Verdict.Reasons) > 0 {
+		why = string(e.Verdict.Reasons[0].Category)
+	}
+	return "uplink: blocked by the automod: " + why
+}
+
+func (MessageEvent) chatEvent()  {}
+func (EditedEvent) chatEvent()   {}
+func (DeletedEvent) chatEvent()  {}
+func (HelloEvent) chatEvent()    {}
+func (LeftEvent) chatEvent()     {}
+func (TypingEvent) chatEvent()   {}
+func (RosterEvent) chatEvent()   {}
+func (RemovedEvent) chatEvent()  {}
+func (HeldEvent) chatEvent()     {}
+func (ReleasedEvent) chatEvent() {}
+func (AutomodEvent) chatEvent()  {}
+func (ClosedEvent) chatEvent()   {}
 
 func before(a, b *Message) bool {
 	if a.At != b.At {
 		return a.At < b.At
 	}
 	return a.ID < b.ID
+}
+
+// order is before as a comparison, for sorting.
+func order(a, b *Message) int {
+	switch {
+	case before(a, b):
+		return -1
+	case before(b, a):
+		return 1
+	}
+	return 0
 }
 
 func nowMs() uint64 { return uint64(time.Now().UnixMilli()) }
@@ -327,6 +387,14 @@ type pendingKey struct {
 	id, from string
 	signed   bool
 }
+
+// The most approvals kept for one message, one per signer; the most handed on in one amoks packet; the most signers
+// whose rules are kept waiting.
+const (
+	approvalSigners = 8
+	approvalLot     = 100
+	rulesSigners    = 8
+)
 
 type pendingEdit struct {
 	text   string
@@ -360,6 +428,20 @@ type SpaceChat struct {
 	waitingCount int
 	// When each asker's catching up was last answered.
 	answered map[string][]time.Time
+	// The space's automod rules as signed; nil: none yet, so the default's.
+	automod *SpaceAutomod
+	// Rules signed rightly but by someone the roster held doesn't trust yet, taken once a newer roster makes their
+	// signer the owner or an admin: each signer's newest, in the order received (a newer one goes to the back), at
+	// most rulesSigners, so no one signer's can keep out another's.
+	rulesWaiting []*SpaceAutomod
+	// Messages the automod held or blocked, by id, until a moderator lets them through or takes them away. Never in
+	// messages or byID.
+	held map[string]*Message
+	// Approvals heard, by message id (at most approvalSigners, one per signer, its highest edit, in the order
+	// received), and the ids in the order first heard: a message may come after its approval, and newcomers are handed
+	// them.
+	approvals     map[string][]*AutomodApproval
+	approvalOrder []string
 }
 
 // ChatOption is a choice made in opening a chat, such as [WithRoster].
@@ -412,6 +494,8 @@ func newChat(space Space, room, me, name string, roster *Roster) *SpaceChat {
 		pendingDeletes: map[pendingKey]bool{},
 		waiting:        map[string][]*Message{},
 		answered:       map[string][]time.Time{},
+		held:           map[string]*Message{},
+		approvals:      map[string][]*AutomodApproval{},
 	}
 }
 
@@ -474,6 +558,333 @@ func (c *SpaceChat) Roster() *Roster {
 	return c.roster.Clone()
 }
 
+// --- the automod (../automod/README.md) ----------------------------------------------------------------------------
+
+// Automod answers the space's automod rules: as its owner or an admin set them, else [AutomodDefault].
+func (c *SpaceChat) Automod() AutomodRules {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rules().clone()
+}
+
+// Held answers the messages the automod held or blocked, oldest first, with why: for a moderator to let through
+// ([SpaceChat.Approve]) or take away ([SpaceChat.Delete]).
+func (c *SpaceChat) Held() []HeldMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	held := c.heldInOrder()
+	out := make([]HeldMessage, len(held))
+	for i, m := range held {
+		out[i] = HeldMessage{m.copy(), m.Automod.clone()}
+	}
+	return out
+}
+
+// MayReview answers whether this install may review what the automod holds: the owner, and whoever may manage
+// messages.
+func (c *SpaceChat) MayReview() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.exempt(c.me)
+}
+
+// SetAutomod sets the space's automod rules for everyone in it, signed. Only the owner and admins can.
+func (c *SpaceChat) SetAutomod(rules AutomodRules) error {
+	c.mu.Lock()
+	if !c.roster.CanManage(c.me) {
+		c.mu.Unlock()
+		return ErrNotAllowed("only the owner and admins set the automod")
+	}
+	version := int64(1)
+	if c.automod != nil {
+		version = c.automod.Version + 1
+	}
+	c.mu.Unlock()
+	next := SignSpaceAutomod(c.room, rules, version, c.hub.Keys())
+	if err := c.say(Obj{{"t", "automod"}, {"a", next.JSON()}}, true, ""); err != nil {
+		return err
+	}
+	var out []ChatEvent
+	c.mu.Lock()
+	if c.newerAutomod(next) {
+		out = c.takeAutomod(next)
+	}
+	c.mu.Unlock()
+	c.emit(out)
+	return nil
+}
+
+// Approve lets a held or blocked message through, for everyone: the owner, or one who manages messages above its
+// writer, can.
+func (c *SpaceChat) Approve(id string) error {
+	c.mu.Lock()
+	m, ok := c.held[id]
+	if !ok {
+		c.mu.Unlock()
+		return ErrNoSuchMessage
+	}
+	edited, from := m.Edited, m.From
+	may := (&AutomodApproval{By: c.me}).CountsFor(from, c.roster)
+	c.mu.Unlock()
+	if !may {
+		return ErrNotAllowed("you can't let their messages through")
+	}
+	a := SignAutomodApproval(c.room, id, edited, c.hub.Keys())
+	if err := c.say(Obj{{"t", "amok"}, {"a", a.JSON()}}, true, ""); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	out := c.takeApproval(a)
+	c.mu.Unlock()
+	c.emit(out)
+	return nil
+}
+
+// rules answers the rules in force. Holds c.mu; the slices are shared, to read only.
+func (c *SpaceChat) rules() AutomodRules {
+	if c.automod != nil {
+		return c.automod.Rules
+	}
+	return AutomodDefault()
+}
+
+// exempt says whose messages the automod doesn't look at: the owner's, and those of whoever may manage messages.
+// Holds c.mu.
+func (c *SpaceChat) exempt(id string) bool {
+	return c.roster.IsOwner(id) || c.roster.Can(id, PermManageMessages)
+}
+
+// shownName answers name as others are shown it: a stand-in where the automod finds it unfit. Holds c.mu.
+func (c *SpaceChat) shownName(id, name string) string {
+	if id == c.me || c.exempt(id) || AutomodCheckName(name, c.rules()).OK {
+		return name
+	}
+	return AutomodStandIn(id)
+}
+
+// verdict answers why m is held or blocked; nil where it is shown (its writer's own, a moderator's, let through as it
+// stands, or fine). Holds c.mu.
+func (c *SpaceChat) verdict(m *Message) *AutomodVerdict {
+	if m.From == c.me || c.exempt(m.From) {
+		return nil
+	}
+	for _, a := range c.approvals[m.ID] {
+		if a.Edited >= m.Edited && a.CountsFor(m.From, c.roster) {
+			return nil
+		}
+	}
+	v := AutomodCheck(AutomodText(*m), c.rules())
+	if v.Action == AutomodAllow {
+		return nil
+	}
+	return &v
+}
+
+// consider shows m, or holds it for review where the automod says so; nil where it was deleted before it came. Holds
+// c.mu.
+func (c *SpaceChat) consider(m *Message) []ChatEvent {
+	if !c.settle(m) {
+		return nil
+	}
+	m.Name = c.shownName(m.From, m.Name)
+	if v := c.verdict(m); v != nil {
+		return c.hold(m, v)
+	}
+	return c.show(m)
+}
+
+// hold keeps m out of sight for review: the newest, as many as the chat keeps. Holds c.mu.
+func (c *SpaceChat) hold(m *Message, v *AutomodVerdict) []ChatEvent {
+	m.Automod = v
+	c.held[m.ID] = m
+	if len(c.held) > Keep {
+		delete(c.held, c.heldInOrder()[0].ID)
+	}
+	return []ChatEvent{HeldEvent{m.copy(), v.clone()}}
+}
+
+// show puts m in the timeline, and the comments that were waiting for it, each looked at in turn. Holds c.mu.
+func (c *SpaceChat) show(m *Message) []ChatEvent {
+	c.add(m)
+	out := []ChatEvent{MessageEvent{m.copy()}}
+	if m.Thread != "" {
+		return out
+	}
+	lot := c.waiting[m.ID]
+	delete(c.waiting, m.ID)
+	c.waitingCount -= len(lot)
+	for _, w := range lot {
+		if !c.known(w.ID) && c.roster.Can(w.From, PermComment) {
+			out = append(out, c.consider(w)...)
+		}
+	}
+	return out
+}
+
+// known says whether the message with id is here, shown or held by the automod. Holds c.mu.
+func (c *SpaceChat) known(id string) bool {
+	return c.byID[id] != nil || c.held[id] != nil
+}
+
+// shownChanged looks again at a shown message its writer just edited: taken out of sight where the automod now holds
+// it, until a moderator lets it through. Holds c.mu.
+func (c *SpaceChat) shownChanged(m *Message) []ChatEvent {
+	v := c.verdict(m)
+	if v == nil {
+		return []ChatEvent{EditedEvent{m.ID, m.Text}}
+	}
+	c.drop(m.ID)
+	return append([]ChatEvent{DeletedEvent{m.ID}}, c.hold(m, v)...)
+}
+
+// heldChanged looks again at a held message whose words, or whose rules, just changed: let through by `by` where it
+// is fine now. Holds c.mu.
+func (c *SpaceChat) heldChanged(m *Message, by string) []ChatEvent {
+	v := c.verdict(m)
+	if v == nil {
+		return c.release(m.ID, by)
+	}
+	m.Automod = v
+	return nil
+}
+
+// release shows a held message, let through by by. Holds c.mu.
+func (c *SpaceChat) release(id, by string) []ChatEvent {
+	m, ok := c.held[id]
+	if !ok {
+		return nil
+	}
+	delete(c.held, id)
+	m.Automod = nil
+	return append([]ChatEvent{ReleasedEvent{id, by}}, c.show(m)...)
+}
+
+// heldInOrder answers the held messages, oldest first. Holds c.mu.
+func (c *SpaceChat) heldInOrder() []*Message {
+	out := make([]*Message, 0, len(c.held))
+	for _, m := range c.held {
+		out = append(out, m)
+	}
+	slices.SortFunc(out, order)
+	return out
+}
+
+// wantsApproval says whether a is news: none held from its signer for its message, or one for an older edit. Holds
+// c.mu.
+func (c *SpaceChat) wantsApproval(a *AutomodApproval) bool {
+	for _, had := range c.approvals[a.ID] {
+		if had.By == a.By {
+			return a.Edited > had.Edited
+		}
+	}
+	return true
+}
+
+// takeApproval keeps a, and lets its message through where it is held and a counts for it. Holds c.mu.
+func (c *SpaceChat) takeApproval(a *AutomodApproval) []ChatEvent {
+	if !c.wantsApproval(a) {
+		return nil
+	}
+	// For a message held here, only one that counts for its writer: no one else's keeps a moderator's out.
+	m, known := c.byID[a.ID]
+	if !known {
+		m, known = c.held[a.ID]
+	}
+	if known && !a.CountsFor(m.From, c.roster) {
+		return nil
+	}
+	list, had := c.approvals[a.ID]
+	if !had {
+		c.approvalOrder = append(c.approvalOrder, a.ID)
+	}
+	// One per signer, its newest at the back; the first received goes past approvalSigners.
+	list = slices.DeleteFunc(slices.Clone(list), func(x *AutomodApproval) bool { return x.By == a.By })
+	list = append(list, a)
+	if len(list) > approvalSigners {
+		list = slices.Clone(list[len(list)-approvalSigners:])
+	}
+	c.approvals[a.ID] = list
+	for len(c.approvalOrder) > Keep {
+		delete(c.approvals, c.approvalOrder[0])
+		c.approvalOrder = c.approvalOrder[1:]
+	}
+	if m, ok := c.held[a.ID]; ok && c.verdict(m) == nil {
+		return c.release(a.ID, a.By)
+	}
+	// This install's own, held as it went: no longer marked once an approval that counts covers it, and told so.
+	if own, ok := c.byID[a.ID]; ok && own.From == c.me && own.Automod != nil && a.Edited >= own.Edited && a.CountsFor(own.From, c.roster) {
+		own.Automod = nil
+		return []ChatEvent{ReleasedEvent{a.ID, a.By}}
+	}
+	return nil
+}
+
+// newerAutomod says whether a replaces the rules held. Holds c.mu.
+func (c *SpaceChat) newerAutomod(a *SpaceAutomod) bool { return automodNewer(a, c.automod) }
+
+// automodNewer says whether a replaces than (nil: none): a newer version, or at the same version (two admins at once)
+// the signature that sorts last, on every device alike.
+func automodNewer(a, than *SpaceAutomod) bool {
+	return than == nil || a.Version > than.Version || (a.Version == than.Version && a.Sig > than.Sig)
+}
+
+// heardAutomod takes rules said in the room: believed where the roster held trusts their signer, kept waiting where
+// they are signed rightly by someone it doesn't trust yet. Holds c.mu.
+func (c *SpaceChat) heardAutomod(a *SpaceAutomod) []ChatEvent {
+	if !c.newerAutomod(a) {
+		return nil
+	}
+	if c.roster.CanManage(a.By) {
+		if a.SignedIn(c.room) {
+			return c.takeAutomod(a)
+		}
+		return nil
+	}
+	i := slices.IndexFunc(c.rulesWaiting, func(w *SpaceAutomod) bool { return w.By == a.By })
+	if (i >= 0 && !automodNewer(a, c.rulesWaiting[i])) || !a.SignedIn(c.room) {
+		return nil
+	}
+	if i >= 0 {
+		c.rulesWaiting = slices.Delete(c.rulesWaiting, i, i+1)
+	}
+	c.rulesWaiting = append(c.rulesWaiting, a.clone())
+	if len(c.rulesWaiting) > rulesSigners {
+		c.rulesWaiting = slices.Clone(c.rulesWaiting[len(c.rulesWaiting)-rulesSigners:])
+	}
+	return nil
+}
+
+// rosterTaken takes the newest of the rules waiting whose signer the roster just taken trusts, where it is newer than
+// the rules held, and looks again at what is held. Holds c.mu.
+func (c *SpaceChat) rosterTaken() []ChatEvent {
+	var best *SpaceAutomod
+	for _, w := range c.rulesWaiting {
+		if c.roster.CanManage(w.By) && automodNewer(w, best) {
+			best = w
+		}
+	}
+	if best != nil && c.newerAutomod(best) {
+		return c.takeAutomod(best) // its signature checked when it was kept; takeAutomod drops what it overtakes
+	}
+	return c.lookAgain(c.roster.By)
+}
+
+// lookAgain looks again at what is held, where a new roster or new rules may let it through. Holds c.mu.
+func (c *SpaceChat) lookAgain(by string) []ChatEvent {
+	var out []ChatEvent
+	for _, m := range c.heldInOrder() {
+		out = append(out, c.heldChanged(m, by)...)
+	}
+	return out
+}
+
+// takeAutomod believes a, and shows what the new rules let through. Holds c.mu.
+func (c *SpaceChat) takeAutomod(a *SpaceAutomod) []ChatEvent {
+	c.automod = a.clone()
+	c.rulesWaiting = slices.DeleteFunc(c.rulesWaiting, func(w *SpaceAutomod) bool { return !c.newerAutomod(w) })
+	return append([]ChatEvent{AutomodEvent{a.Rules.clone()}}, c.lookAgain(a.By)...)
+}
+
 func (c *SpaceChat) emit(es []ChatEvent) {
 	for _, e := range es {
 		c.events.emit(e)
@@ -504,30 +915,26 @@ func (c *SpaceChat) hubSaid(e HubEvent) {
 	}
 }
 
-// take takes m where the roster lets its writer write it, its thread's post held (or holds it for later where the post
-// isn't here yet), and answers what that changed: itself, and the comments that were waiting for it. One held already
-// stays as it is: only an edit changes a message. Holds c.mu.
+// take takes m, heard or handed on, where the roster lets its writer write it and its thread's post is held (kept for
+// later where the post isn't shown yet): shown, or held for review. Answers what that changed. One here already stays
+// as it is: only an edit changes a message. Holds c.mu.
 func (c *SpaceChat) take(m *Message) []ChatEvent {
-	if _, held := c.byID[m.ID]; held || m.At > nowMs()+aheadMost {
+	if c.known(m.ID) || m.At > nowMs()+aheadMost {
 		return nil
 	}
 	if m.Thread == "" {
-		if !c.roster.Can(m.From, PermChat) || !c.add(m) {
+		if !c.roster.Can(m.From, PermChat) {
 			return nil
 		}
-		out := []ChatEvent{MessageEvent{m.copy()}}
-		lot := c.waiting[m.ID]
-		delete(c.waiting, m.ID)
-		c.waitingCount -= len(lot)
-		for _, w := range lot {
-			if _, held := c.byID[w.ID]; !held && c.roster.Can(w.From, PermComment) && c.add(w) {
-				out = append(out, MessageEvent{w.copy()})
-			}
-		}
-		return out
+		return c.consider(m)
 	}
-	post, ok := c.byID[m.Thread]
-	if !ok {
+	// A thread hangs from a post, not from a comment.
+	post, shown := c.byID[m.Thread]
+	if h := c.held[m.Thread]; (shown && post.Thread != "") || (h != nil && h.Thread != "") {
+		return nil
+	}
+	if !shown {
+		// Its post isn't here yet, or the automod holds it: the comment waits for it.
 		lot := c.waiting[m.Thread]
 		if c.waitingCount < waitingMost && !slices.ContainsFunc(lot, func(w *Message) bool { return w.ID == m.ID }) {
 			c.waiting[m.Thread] = append(lot, m)
@@ -535,16 +942,14 @@ func (c *SpaceChat) take(m *Message) []ChatEvent {
 		}
 		return nil
 	}
-	// A thread hangs from a post, not from a comment.
-	if post.Thread != "" || !c.roster.Can(m.From, PermComment) || !c.add(m) {
+	if !c.roster.Can(m.From, PermComment) {
 		return nil
 	}
-	return []ChatEvent{MessageEvent{m.copy()}}
+	return c.consider(m)
 }
 
-// add puts m in its place; false where it was deleted before it came. One edited before it came has that done. Holds
-// c.mu.
-func (c *SpaceChat) add(m *Message) bool {
+// settle does to m, new here, what was heard for it before it came: false where it was deleted. Holds c.mu.
+func (c *SpaceChat) settle(m *Message) bool {
 	deleted := false
 	for k := range c.pendingDeletes {
 		if k.id == m.ID {
@@ -562,6 +967,11 @@ func (c *SpaceChat) add(m *Message) bool {
 			m.edit(m.From, signed, e)
 		}
 	}
+	return true
+}
+
+// add puts m, new here, in its place. Holds c.mu.
+func (c *SpaceChat) add(m *Message) {
 	c.byID[m.ID] = m
 	// Mostly at the end: find the place from the back.
 	i := len(c.messages)
@@ -573,11 +983,14 @@ func (c *SpaceChat) add(m *Message) bool {
 		delete(c.byID, c.messages[0].ID)
 		c.messages = c.messages[1:]
 	}
-	return true
 }
 
-// drop takes away the message with id; false where none was held. Holds c.mu.
+// drop takes away the message with id, shown or held by the automod; false where neither. Holds c.mu.
 func (c *SpaceChat) drop(id string) bool {
+	if _, ok := c.held[id]; ok {
+		delete(c.held, id)
+		return true
+	}
 	m, ok := c.byID[id]
 	if !ok {
 		return false
@@ -643,8 +1056,12 @@ func (c *SpaceChat) askSync() {
 		since = c.messages[n-1].At
 	}
 	v, e := c.roster.Version, c.roster.Epoch
+	var amv int64
+	if c.automod != nil {
+		amv = c.automod.Version
+	}
 	c.mu.Unlock()
-	_ = c.say(Obj{{"t", "sync?"}, {"since", since}, {"v", v}, {"e", e}, {"av", 0}, {"pv", 0}}, false, "")
+	_ = c.say(Obj{{"t", "sync?"}, {"since", since}, {"v", v}, {"e", e}, {"av", 0}, {"pv", 0}, {"amv", amv}}, false, "")
 }
 
 // SendOptions says where a message goes: as a reply, or in a thread.
@@ -690,6 +1107,7 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 		return Message{}, errors.New("a thread hangs from a post, not from a comment")
 	}
 	may, comments, name := c.roster.Can(c.me, PermToWrite(o.Thread != "")), c.roster.Can(c.me, PermComment), c.name
+	exempt, rules := c.exempt(c.me), c.rules().clone()
 	c.mu.Unlock()
 	if !may {
 		if comments {
@@ -697,8 +1115,19 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 		}
 		return Message{}, ErrNotAllowed("this space's roles don't let you write")
 	}
+	// What the automod would block isn't sent at all; what it would hold goes, and waits for a moderator.
+	var verdict *AutomodVerdict
+	if !exempt {
+		v := AutomodCheck(AutomodText(Message{Text: firstRunes(t, WordsMost), Embeds: embeds}), rules)
+		switch v.Action {
+		case AutomodBlock:
+			return Message{}, &AutomodBlockedError{v}
+		case AutomodHold:
+			verdict = &v
+		}
+	}
 	m := &Message{ID: hex.EncodeToString(RandomBytes(8)), From: c.me, Name: name, Text: firstRunes(t, WordsMost),
-		At: nowMs(), ReplyTo: o.ReplyTo, Thread: o.Thread, Embeds: embeds, Signed: true}
+		At: nowMs(), ReplyTo: o.ReplyTo, Thread: o.Thread, Embeds: embeds, Signed: true, Automod: verdict}
 	fields := m.JSON()
 	if len(JSON(fields)) > MessageMost {
 		return Message{}, fmt.Errorf("too big: a message is %d bytes at most", MessageMost)
@@ -718,7 +1147,8 @@ func (c *SpaceChat) SendWith(text string, o SendOptions) (Message, error) {
 	return out, nil
 }
 
-// Edit edits one of this install's own messages.
+// Edit edits one of this install's own messages. Words the automod would block are refused, as in sending
+// ([AutomodBlockedError]); words it would hold are said, and the message marked held.
 func (c *SpaceChat) Edit(id, text string) error {
 	t := strings.TrimSpace(text)
 	c.mu.Lock()
@@ -739,22 +1169,40 @@ func (c *SpaceChat) Edit(id, text string) error {
 		c.mu.Unlock()
 		return ErrNothingToSend
 	}
-	// Later than the last edit, or no reader would take it. Said before c.mu is let go, so that two edits at once are
-	// said in the order of their times.
+	// As in sending: what the automod would block isn't said; what it would hold is marked held.
+	// Said before c.mu is let go, so that two edits at once are said in the order of their times.
 	defer c.mu.Unlock()
-	e := pendingEdit{text: firstRunes(t, WordsMost), at: max(nowMs(), m.Edited+1)}
+	words := firstRunes(t, WordsMost)
+	var verdict *AutomodVerdict
+	if !c.exempt(c.me) {
+		v := AutomodCheck(AutomodText(Message{Text: words, Embeds: m.Embeds}), c.rules())
+		switch v.Action {
+		case AutomodBlock:
+			return &AutomodBlockedError{v}
+		case AutomodHold:
+			verdict = &v
+		}
+	}
+	// Later than the last edit, or no reader would take it.
+	e := pendingEdit{text: words, at: max(nowMs(), m.Edited+1)}
 	var err error
 	if e.packet, err = c.saySigned("edit", Obj{{"id", id}, {"x", e.text}, {"ed", e.at}}, true); err != nil {
 		return err
 	}
 	m.edit(c.me, true, e)
+	m.Automod = verdict
 	return nil
 }
 
-// Delete takes a message away: one's own, or anyone's below one with the right to manage messages.
+// Delete takes a message away, shown or held by the automod: one's own, or anyone's below one with the right to
+// manage messages.
 func (c *SpaceChat) Delete(id string) error {
 	c.mu.Lock()
-	if m, ok := c.byID[id]; ok {
+	m, ok := c.byID[id]
+	if !ok {
+		m, ok = c.held[id]
+	}
+	if ok {
 		if !mayDelete(c.roster, c.me, true, m) {
 			c.mu.Unlock()
 			return ErrNotAllowed("you can't delete that message")
@@ -802,21 +1250,19 @@ func (c *SpaceChat) UpdateRoster(change func(r *Roster)) (*Roster, error) {
 	if err := c.say(Obj{{"t", "roster"}, {"r", signed.JSON()}}, true, ""); err != nil {
 		return nil, err
 	}
-	if c.takeRoster(signed) {
-		c.events.emit(RosterEvent{signed.Clone()})
-	}
+	c.emit(c.takeRoster(signed))
 	return signed.Clone(), nil
 }
 
-// takeRoster believes r where it is newer than the one held.
-func (c *SpaceChat) takeRoster(r *Roster) bool {
+// takeRoster believes r where it is newer than the one held, and answers what that changed.
+func (c *SpaceChat) takeRoster(r *Roster) []ChatEvent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !r.NewerThan(c.roster) {
-		return false
+		return nil
 	}
 	c.roster = r
-	return true
+	return append([]ChatEvent{RosterEvent{r.Clone()}}, c.rosterTaken()...)
 }
 
 func (c *SpaceChat) check(p Perm, id, what string) error {
@@ -1027,6 +1473,7 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 		if n, ok := m.Str("n"); ok {
 			p.Name = cutText(n, NameMost)
 		}
+		p.Name = c.shownName(writer, p.Name)
 		if u, ok := m.Str("u"); ok {
 			p.Username = cutText(u, NameMost)
 		}
@@ -1079,20 +1526,29 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 		}
 		// Only its writer's own word: an edit from anyone else is no edit.
 		e := pendingEdit{cutText(x, WordsMost), ed, packet}
-		if msg, ok := c.byID[id]; !ok {
+		if h, ok := c.held[id]; ok {
+			// Held, and changed: let through where it is fine now.
+			if h.edit(writer, signed, e) {
+				out.events = append(out.events, c.heldChanged(h, writer)...)
+			}
+		} else if msg, ok := c.byID[id]; !ok {
 			k := pendingKey{id, writer, signed}
 			if held, ok := c.pendingEdits[k]; (ok && e.at > held.at) || (!ok && len(c.pendingEdits) < pendingKept) {
 				c.pendingEdits[k] = e
 			}
 		} else if msg.edit(writer, signed, e) {
-			out.events = append(out.events, EditedEvent{id, e.text})
+			out.events = append(out.events, c.shownChanged(msg)...)
 		}
 	case "del":
 		id, ok := m.Str("id")
 		if !ok {
 			break
 		}
-		if msg, ok := c.byID[id]; !ok {
+		msg, ok := c.byID[id]
+		if !ok {
+			msg, ok = c.held[id]
+		}
+		if !ok {
 			// Before the message it takes away: held for it.
 			if len(c.pendingDeletes) < pendingKept {
 				c.pendingDeletes[pendingKey{id, writer, signed}] = true
@@ -1105,6 +1561,7 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 		if r := RosterFromJSON(m.Get("r")); r != nil && r.NewerThan(roster) && r.TrustedIn(c.space.Owner, c.room) {
 			c.roster = r
 			out.events = append(out.events, RosterEvent{r.Clone()})
+			out.events = append(out.events, c.rosterTaken()...)
 		}
 	case "kick":
 		if to, _ := m.Str("to"); to == c.me && roster.Can(writer, PermRemoveMembers) && roster.Outranks(writer, c.me) {
@@ -1113,15 +1570,38 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 		}
 	case "sync?":
 		if writer != c.me && c.mayAnswer(writer) {
-			out.replies = append(out.replies, c.answerSync(writer, m, roster)...)
+			for _, p := range c.answerSync(writer, m, roster) {
+				out.replies = append(out.replies, func() { _ = c.say(p, false, writer) })
+			}
+		}
+	case "automod":
+		// Signed by the owner or an admin, whoever passes it on.
+		if a := SpaceAutomodFromJSON(m.Get("a")); a != nil {
+			out.events = append(out.events, c.heardAutomod(a)...)
+		}
+	case "amok":
+		if a := AutomodApprovalFromJSON(m.Get("a")); a != nil && a.By == writer && c.wantsApproval(a) && a.SignedIn(c.room) {
+			out.events = append(out.events, c.takeApproval(a)...)
+		}
+	case "amoks":
+		// Approvals handed on with a history: each signed by its moderator, whoever passes it.
+		list, _ := m.Get("a").([]any)
+		if len(list) > answerMost {
+			list = list[:answerMost]
+		}
+		for _, j := range list {
+			if a := AutomodApprovalFromJSON(j); a != nil && c.wantsApproval(a) && a.SignedIn(c.room) {
+				out.events = append(out.events, c.takeApproval(a)...)
+			}
 		}
 	}
 }
 
-// answerSync answers what asker missed, where this install is the one to, and the roster where theirs is older. Holds
-// c.mu; answers what to say once it is let go.
-func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
-	var says []func()
+// answerSync answers what asker missed, where this install is the one to (held messages too, then the approvals of
+// what it hands on), and the automod's rules and the roster where theirs are older. Holds c.mu; answers what to say to
+// asker alone once it is let go.
+func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []Obj {
+	var says []Obj
 	if c.answers(asker) {
 		since, _ := timeIn(m, "since")
 		fromAt, _ := timeIn(m, "from")
@@ -1134,8 +1614,16 @@ func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 				}
 			}
 		}
+		known := c.messages
+		if len(c.held) > 0 {
+			known = slices.Clone(c.messages)
+			for _, h := range c.held {
+				known = append(known, h)
+			}
+			slices.SortFunc(known, order)
+		}
 		var all []*Message
-		for _, x := range c.messages {
+		for _, x := range known {
 			if have == nil {
 				if x.At > since {
 					all = append(all, x)
@@ -1151,8 +1639,7 @@ func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 		var lot []any
 		size := 0
 		flush := func() {
-			l := lot
-			says = append(says, func() { _ = c.say(Obj{{"t", "hist"}, {"to", asker}, {"m", l}}, false, asker) })
+			says = append(says, Obj{{"t", "hist"}, {"to", asker}, {"m", lot}})
 			lot, size = nil, 0
 		}
 		for _, x := range all {
@@ -1168,6 +1655,27 @@ func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 		if len(lot) > 0 {
 			flush()
 		}
+		// The approvals of what was handed on, after it: an older build has no case for amoks and passes over it.
+		ids := make(map[string]bool, len(all))
+		for _, x := range all {
+			ids[x.ID] = true
+		}
+		var approvals []any
+		for _, id := range c.approvalOrder {
+			if ids[id] {
+				for _, a := range c.approvals[id] {
+					approvals = append(approvals, a.JSON())
+				}
+			}
+		}
+		for i := 0; i < len(approvals); i += approvalLot {
+			says = append(says, Obj{{"t", "amoks"}, {"to", asker}, {"a", approvals[i:min(i+approvalLot, len(approvals))]}})
+		}
+	}
+	if am := c.automod; am != nil {
+		if amv, _ := timeIn(m, "amv"); uint64(am.Version) > amv {
+			says = append(says, Obj{{"t", "automod"}, {"to", asker}, {"a", am.JSON()}})
+		}
 	}
 	if roster.Sig != "" {
 		e, _ := intIn(m, "e", 0, VersionMost)
@@ -1177,7 +1685,7 @@ func (c *SpaceChat) answerSync(asker string, m Obj, roster *Roster) []func() {
 		}
 		if roster.Epoch > e || (roster.Epoch == e && roster.Version > v) {
 			r := roster.JSON()
-			says = append(says, func() { _ = c.say(Obj{{"t", "roster"}, {"to", asker}, {"r", r}}, false, asker) })
+			says = append(says, Obj{{"t", "roster"}, {"to", asker}, {"r", r}})
 		}
 	}
 	return says

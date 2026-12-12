@@ -302,6 +302,72 @@ void main() {
     hubs.add(await Hub.connect(at, Keys.generate(), 't'));
   });
 
+  test('what the automod holds is held to the signatures too', () async {
+    final owner = Keys.generate();
+    final space = Space.create('Held', owner);
+    final room = space.chatRoom;
+    final leader = await SpaceChat.open(await connect(owner), space, 'Owner');
+    final reader = await SpaceChat.open(await connect(), space, 'Reader');
+    final w = await stranger(space), s = await stranger(space);
+    final at = now();
+    const rude = 'you are a stupid bitch';
+    Map<String, (String, bool)> held(SpaceChat c) =>
+        {for (final h in c.held) h.message.id: (h.message.text, h.message.signed)};
+    // The first is too big for a history to carry its fields beside its packet: its entry there has no id of its own.
+    say(w, space, signPacket(w.keys, room, 'msg', {...msg(id(1), rude, at), 'pad': 'x' * 30000}));
+    say(w, space, signPacket(w.keys, room, 'msg', msg(id(2), rude, at + 1)));
+    // A comment on what is held waits with it.
+    say(s, space, signPacket(s.keys, room, 'msg', {...msg(id(3), 'well said', at + 2), 'th': id(1)}));
+    await sleep(500);
+
+    // Only its writer's signature changes it, or a moderator's takes it away.
+    final edit = {'id': id(1), 'x': 'have a nice day', 'ed': at + 9};
+    say(s, space, signPacket(s.keys, room, 'edit', edit));
+    say(w, space, jsonEncode({'t': 'edit', ...edit}));
+    say(s, space, signPacket(s.keys, room, 'del', {'id': id(1)}));
+    say(w, space, jsonEncode({'t': 'del', 'id': id(1)}));
+    await sleep(500);
+    expect(held(reader)[id(1)], (rude, true));
+    expect(reader.messages, isEmpty, reason: 'nothing held is shown, nor a comment on it');
+
+    // Let through, it is shown, and the comment after it.
+    final both = [message(reader, id(1)), message(reader, id(3))];
+    leader.approve(id(1));
+    expect((await Future.wait(both)).first.automod, isNull);
+
+    // An edit older than the one held isn't taken; its writer's later one is, and is fine.
+    void fix(String x, int ahead) =>
+        say(w, space, signPacket(w.keys, room, 'edit', {'id': id(2), 'x': x, 'ed': at + ahead}));
+    fix('ok you dumb bitch', 20);
+    fix('have a nice day', 10);
+    await sleep(500);
+    expect(held(reader)[id(2)], ('ok you dumb bitch', true));
+    final fine = message(reader, id(2));
+    fix('have a nice day', 30);
+    expect((await fine).text, 'have a nice day');
+
+    // A latecomer is handed the packets and the approval.
+    final late = await SpaceChat.open(await connect(), space, 'Late');
+    await sleep(1500);
+    expect(
+      [for (final m in late.messages) (m.id, m.text, m.signed)],
+      [(id(1), rude, true), (id(2), 'have a nice day', true), (id(3), 'well said', true)],
+    );
+    expect(late.held, isEmpty);
+  }, skip: skip);
+
+  test("the automod's versions and times are whole numbers every library holds", () {
+    final keys = Keys.generate();
+    final rules = SpaceAutomod.sign('room', AutomodRules.defaults, 1, keys).toJson();
+    final ok = AutomodApproval.sign('room', 'a1', 1, keys).toJson();
+    expect(SpaceAutomod.fromJson(rules), isNotNull);
+    expect(AutomodApproval.fromJson(ok), isNotNull);
+    for (final n in ['1.0', '1e0', '-1', '9007199254740992', '"1"']) {
+      expect(SpaceAutomod.fromJson({...rules, 'v': readJson(n)}), isNull, reason: n);
+      expect(AutomodApproval.fromJson({...ok, 'e': readJson(n)}), isNull, reason: n);
+    }
+  });
+
   test('a signed packet reads only as it was signed', () {
     final keys = Keys.generate();
     final room = 'ab' * 16;

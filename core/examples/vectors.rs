@@ -123,6 +123,7 @@ fn main() {
         signed: false,
         packet: None,
         edit_packet: None,
+        automod: None,
     };
     let card_only = Message {
         text: String::new(),

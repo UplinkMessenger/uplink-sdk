@@ -1,0 +1,4978 @@
+{
+  "version": 1,
+  "about": "Uplink's automod: what it looks for, read alike by every Uplink library and the app (automod/README.md). Edit this file, then run `node automod/build.mjs` to write each language's copy.",
+  "levels": {
+    "off": {
+      "hold": 9,
+      "block": 9
+    },
+    "relaxed": {
+      "hold": 9,
+      "block": 4
+    },
+    "standard": {
+      "hold": 3,
+      "block": 4
+    },
+    "strict": {
+      "hold": 2,
+      "block": 3
+    }
+  },
+  "letters": {
+    "Ø": "o",
+    "ø": "o",
+    "Đ": "d",
+    "đ": "d",
+    "Ħ": "h",
+    "ħ": "h",
+    "ı": "i",
+    "Ŀ": "l",
+    "ŀ": "l",
+    "Ł": "l",
+    "ł": "l",
+    "Ŧ": "t",
+    "ŧ": "t",
+    "ƀ": "b",
+    "Ɓ": "b",
+    "Ƃ": "b",
+    "ƃ": "b",
+    "Ɔ": "o",
+    "Ƈ": "c",
+    "ƈ": "c",
+    "Ɗ": "d",
+    "Ƌ": "d",
+    "ƌ": "d",
+    "Ɛ": "e",
+    "Ƒ": "f",
+    "ƒ": "f",
+    "Ɠ": "g",
+    "Ɨ": "i",
+    "Ƙ": "k",
+    "ƙ": "k",
+    "ƚ": "l",
+    "Ɲ": "n",
+    "ƞ": "n",
+    "Ɵ": "o",
+    "Ƥ": "p",
+    "ƥ": "p",
+    "ƫ": "t",
+    "Ƭ": "t",
+    "ƭ": "t",
+    "Ʈ": "t",
+    "Ʋ": "v",
+    "Ƴ": "y",
+    "ƴ": "y",
+    "Ƶ": "z",
+    "ƶ": "z",
+    "Ǥ": "g",
+    "ǥ": "g",
+    "Ǿ": "o",
+    "ǿ": "o",
+    "Ƞ": "n",
+    "ȡ": "d",
+    "Ȥ": "z",
+    "ȥ": "z",
+    "ȴ": "l",
+    "ȵ": "n",
+    "ȶ": "t",
+    "ȷ": "j",
+    "Ⱥ": "a",
+    "Ȼ": "c",
+    "ȼ": "c",
+    "Ƚ": "l",
+    "Ⱦ": "t",
+    "ȿ": "s",
+    "ɀ": "z",
+    "Ƀ": "b",
+    "Ɇ": "e",
+    "ɇ": "e",
+    "Ɉ": "j",
+    "ɉ": "j",
+    "ɋ": "q",
+    "Ɍ": "r",
+    "ɍ": "r",
+    "Ɏ": "y",
+    "ɏ": "y",
+    "ɓ": "b",
+    "ɔ": "o",
+    "ɕ": "c",
+    "ɖ": "d",
+    "ɗ": "d",
+    "ɛ": "e",
+    "ɟ": "j",
+    "ɠ": "g",
+    "ɡ": "g",
+    "ɢ": "g",
+    "ɦ": "h",
+    "ɨ": "i",
+    "ɪ": "i",
+    "ɫ": "l",
+    "ɬ": "l",
+    "ɭ": "l",
+    "ɱ": "m",
+    "ɲ": "n",
+    "ɳ": "n",
+    "ɴ": "n",
+    "ɵ": "o",
+    "ɼ": "r",
+    "ɽ": "r",
+    "ɾ": "r",
+    "ʀ": "r",
+    "ʂ": "s",
+    "ʄ": "j",
+    "ʈ": "t",
+    "ʋ": "v",
+    "ʏ": "y",
+    "ʐ": "z",
+    "ʑ": "z",
+    "ʙ": "b",
+    "ʛ": "g",
+    "ʜ": "h",
+    "ʝ": "j",
+    "ʟ": "l",
+    "ʠ": "q",
+    "ʱ": "h",
+    "ᴀ": "a",
+    "ᴄ": "c",
+    "ᴅ": "d",
+    "ᴇ": "e",
+    "ᴊ": "j",
+    "ᴋ": "k",
+    "ᴌ": "l",
+    "ᴍ": "m",
+    "ᴏ": "o",
+    "ᴑ": "o",
+    "ᴓ": "o",
+    "ᴘ": "p",
+    "ᴛ": "t",
+    "ᴜ": "u",
+    "ᴝ": "u",
+    "ᴠ": "v",
+    "ᴡ": "w",
+    "ᴢ": "z",
+    "ᵬ": "b",
+    "ᵭ": "d",
+    "ᵮ": "f",
+    "ᵯ": "m",
+    "ᵰ": "n",
+    "ᵱ": "p",
+    "ᵲ": "r",
+    "ᵳ": "r",
+    "ᵴ": "s",
+    "ᵵ": "t",
+    "ᵶ": "z",
+    "ᵽ": "p",
+    "ᶀ": "b",
+    "ᶁ": "d",
+    "ᶂ": "f",
+    "ᶃ": "g",
+    "ᶄ": "k",
+    "ᶅ": "l",
+    "ᶆ": "m",
+    "ᶇ": "n",
+    "ᶈ": "p",
+    "ᶉ": "r",
+    "ᶊ": "s",
+    "ᶌ": "v",
+    "ᶍ": "x",
+    "ᶎ": "z",
+    "ᶏ": "a",
+    "ᶑ": "d",
+    "ᶒ": "e",
+    "ᶓ": "e",
+    "ᶖ": "i",
+    "ᶗ": "o",
+    "ᶙ": "u",
+    "ᶝ": "c",
+    "ᶤ": "i",
+    "ᶨ": "j",
+    "ᶩ": "l",
+    "ᶪ": "l",
+    "ᶬ": "m",
+    "ᶮ": "n",
+    "ᶯ": "n",
+    "ᶳ": "s",
+    "ᶵ": "t",
+    "ᶹ": "v",
+    "ᶼ": "z",
+    "ᶽ": "z",
+    "ẚ": "a",
+    "ẜ": "s",
+    "ẝ": "s",
+    "Ỿ": "y",
+    "ỿ": "y",
+    "Ⱡ": "l",
+    "ⱡ": "l",
+    "Ɫ": "l",
+    "Ᵽ": "p",
+    "Ɽ": "r",
+    "ⱥ": "a",
+    "ⱦ": "t",
+    "Ⱨ": "h",
+    "ⱨ": "h",
+    "Ⱪ": "k",
+    "ⱪ": "k",
+    "Ⱬ": "z",
+    "ⱬ": "z",
+    "Ɱ": "m",
+    "ⱱ": "v",
+    "Ⱳ": "w",
+    "ⱳ": "w",
+    "ⱴ": "v",
+    "ⱸ": "e",
+    "ⱺ": "o",
+    "Ȿ": "s",
+    "Ɀ": "z",
+    "ꜰ": "f",
+    "ꜱ": "s",
+    "Ꝁ": "k",
+    "ꝁ": "k",
+    "Ꝃ": "k",
+    "ꝃ": "k",
+    "Ꝅ": "k",
+    "ꝅ": "k",
+    "Ꝉ": "l",
+    "ꝉ": "l",
+    "Ꝋ": "o",
+    "ꝋ": "o",
+    "Ꝍ": "o",
+    "ꝍ": "o",
+    "Ꝑ": "p",
+    "ꝑ": "p",
+    "Ꝓ": "p",
+    "ꝓ": "p",
+    "Ꝕ": "p",
+    "ꝕ": "p",
+    "Ꝗ": "q",
+    "ꝗ": "q",
+    "Ꝙ": "q",
+    "ꝙ": "q",
+    "Ꝟ": "v",
+    "ꝟ": "v",
+    "ꞎ": "l",
+    "Ꞑ": "n",
+    "ꞑ": "n",
+    "Ꞓ": "c",
+    "ꞓ": "c",
+    "ꞔ": "c",
+    "ꞕ": "h",
+    "Ꞗ": "b",
+    "ꞗ": "b",
+    "Ꞙ": "f",
+    "ꞙ": "f",
+    "Ꞡ": "g",
+    "ꞡ": "g",
+    "Ꞣ": "k",
+    "ꞣ": "k",
+    "Ꞥ": "n",
+    "ꞥ": "n",
+    "Ꞧ": "r",
+    "ꞧ": "r",
+    "Ꞩ": "s",
+    "ꞩ": "s",
+    "Ɦ": "h",
+    "Ɡ": "g",
+    "Ɬ": "l",
+    "Ɪ": "i",
+    "ꞯ": "q",
+    "Ʝ": "j",
+    "Ꞹ": "u",
+    "ꞹ": "u",
+    "Ꞔ": "c",
+    "Ʂ": "s",
+    "Ᶎ": "z",
+    "Ꟈ": "d",
+    "ꟈ": "d",
+    "Ꟊ": "s",
+    "ꟊ": "s",
+    "ꟸ": "h",
+    "ꬳ": "e",
+    "ꬴ": "e",
+    "ꬶ": "g",
+    "ꬷ": "l",
+    "ꬸ": "l",
+    "ꬹ": "l",
+    "ꬺ": "m",
+    "ꬻ": "n",
+    "ꬿ": "o",
+    "ꭆ": "r",
+    "ꭉ": "r",
+    "ꭋ": "r",
+    "ꭌ": "r",
+    "ꭎ": "u",
+    "ꭒ": "u",
+    "ꭖ": "x",
+    "ꭗ": "x",
+    "ꭘ": "x",
+    "ꭙ": "x",
+    "ꭚ": "y",
+    "ꭝ": "l",
+    "ꭞ": "l",
+    "ꭟ": "u",
+    "🅐": "a",
+    "🅑": "b",
+    "🅒": "c",
+    "🅓": "d",
+    "🅔": "e",
+    "🅕": "f",
+    "🅖": "g",
+    "🅗": "h",
+    "🅘": "i",
+    "🅙": "j",
+    "🅚": "k",
+    "🅛": "l",
+    "🅜": "m",
+    "🅝": "n",
+    "🅞": "o",
+    "🅟": "p",
+    "🅠": "q",
+    "🅡": "r",
+    "🅢": "s",
+    "🅣": "t",
+    "🅤": "u",
+    "🅥": "v",
+    "🅦": "w",
+    "🅧": "x",
+    "🅨": "y",
+    "🅩": "z",
+    "🅰": "a",
+    "🅱": "b",
+    "🅲": "c",
+    "🅳": "d",
+    "🅴": "e",
+    "🅵": "f",
+    "🅶": "g",
+    "🅷": "h",
+    "🅸": "i",
+    "🅹": "j",
+    "🅺": "k",
+    "🅻": "l",
+    "🅼": "m",
+    "🅽": "n",
+    "🅾": "o",
+    "🅿": "p",
+    "🆀": "q",
+    "🆁": "r",
+    "🆂": "s",
+    "🆃": "t",
+    "🆄": "u",
+    "🆅": "v",
+    "🆆": "w",
+    "🆇": "x",
+    "🆈": "y",
+    "🆉": "z",
+    "🆥": "d",
+    "🇦": "a",
+    "🇧": "b",
+    "🇨": "c",
+    "🇩": "d",
+    "🇪": "e",
+    "🇫": "f",
+    "🇬": "g",
+    "🇭": "h",
+    "🇮": "i",
+    "🇯": "j",
+    "🇰": "k",
+    "🇱": "l",
+    "🇲": "m",
+    "🇳": "n",
+    "🇴": "o",
+    "🇵": "p",
+    "🇶": "q",
+    "🇷": "r",
+    "🇸": "s",
+    "🇹": "t",
+    "🇺": "u",
+    "🇻": "v",
+    "🇼": "w",
+    "🇽": "x",
+    "🇾": "y",
+    "🇿": "z",
+    "ɩ": "i",
+    "ɑ": "a",
+    "ĸ": "k",
+    "€": "e",
+    "£": "l",
+    "¥": "y",
+    "©": "c",
+    "®": "r",
+    "ʉ": "u",
+    "Ʉ": "u",
+    "ʊ": "u",
+    "Ʊ": "u",
+    "ɐ": "a",
+    "ɒ": "a",
+    "ə": "e",
+    "ɘ": "e",
+    "ɜ": "e",
+    "ɞ": "e",
+    "ɚ": "e",
+    "ɝ": "e",
+    "ɯ": "w",
+    "ɰ": "w",
+    "ɹ": "r",
+    "ɻ": "r",
+    "ʁ": "r",
+    "ɺ": "r",
+    "ʎ": "y",
+    "ɣ": "y"
+  },
+  "hiders": "_-.#?%•·'’‘ʼʻʽˈˌːˑʹʺˊˋ`~^\"/\\",
+  "symbols": "@$!|+*",
+  "apart": "*|+!",
+  "leet": {
+    "0": "o",
+    "1": "i",
+    "3": "e",
+    "4": "a",
+    "5": "s",
+    "7": "t",
+    "8": "b",
+    "9": "g",
+    "@": "a",
+    "$": "s",
+    "!": "i",
+    "|": "i",
+    "+": "t",
+    "6": "g"
+  },
+  "leet2": {
+    "1": "l",
+    "|": "l",
+    "!": "l"
+  },
+  "respell": [
+    [
+      "ph",
+      "f"
+    ],
+    [
+      "vv",
+      "w"
+    ],
+    [
+      "q",
+      "g"
+    ]
+  ],
+  "loose": {
+    "y": "i"
+  },
+  "homoglyphs": {
+    "а": "a",
+    "е": "e",
+    "ё": "e",
+    "о": "o",
+    "р": "p",
+    "с": "c",
+    "у": "y",
+    "х": "x",
+    "к": "k",
+    "і": "i",
+    "ї": "i",
+    "ј": "j",
+    "ѕ": "s",
+    "ԁ": "d",
+    "ԛ": "q",
+    "ԝ": "w",
+    "һ": "h",
+    "ɡ": "g",
+    "ı": "i",
+    "α": "a",
+    "ο": "o",
+    "ν": "v",
+    "ι": "i",
+    "κ": "k",
+    "τ": "t",
+    "ρ": "p",
+    "χ": "x",
+    "υ": "u",
+    "ε": "e",
+    "η": "n",
+    "Α": "a",
+    "Β": "b",
+    "Ε": "e",
+    "Ζ": "z",
+    "Η": "h",
+    "Ι": "i",
+    "Κ": "k",
+    "Μ": "m",
+    "Ν": "n",
+    "Ο": "o",
+    "Ρ": "p",
+    "Τ": "t",
+    "Υ": "y",
+    "Χ": "x",
+    "А": "a",
+    "В": "b",
+    "Е": "e",
+    "К": "k",
+    "М": "m",
+    "Н": "h",
+    "О": "o",
+    "Р": "p",
+    "С": "c",
+    "Т": "t",
+    "У": "y",
+    "Х": "x",
+    "Ѕ": "s",
+    "І": "i",
+    "Ј": "j",
+    "Ї": "i",
+    "Ё": "e",
+    "Һ": "h",
+    "Ԁ": "d",
+    "Ԛ": "q",
+    "Ԝ": "w",
+    "И": "n",
+    "Я": "r",
+    "Є": "e",
+    "Ш": "w",
+    "Д": "a",
+    "Ф": "o",
+    "П": "n",
+    "Ь": "b",
+    "Ъ": "b",
+    "Г": "r",
+    "ո": "n",
+    "ս": "u",
+    "օ": "o",
+    "ց": "g",
+    "հ": "h",
+    "ա": "w",
+    "զ": "q",
+    "ռ": "n",
+    "Ս": "u",
+    "Օ": "o",
+    "Ꭺ": "a",
+    "Ᏼ": "b",
+    "Ꮯ": "c",
+    "Ꭰ": "d",
+    "Ꭼ": "e",
+    "Ꮐ": "g",
+    "Ꮋ": "h",
+    "Ꮖ": "i",
+    "Ꭻ": "j",
+    "Ꮶ": "k",
+    "Ꮮ": "l",
+    "Ꮇ": "m",
+    "Ꮲ": "p",
+    "Ꭱ": "r",
+    "Ꮪ": "s",
+    "Ꭲ": "t",
+    "Ꮩ": "v",
+    "Ꮃ": "w",
+    "Ꮤ": "w",
+    "Ꮓ": "z",
+    "Ꮦ": "t",
+    "Ꮔ": "o",
+    "Ꮻ": "o",
+    "μ": "u",
+    "Б": "b",
+    "Ч": "y",
+    "Ц": "u"
+  },
+  "suffixes": [
+    "s",
+    "z"
+  ],
+  "you": [
+    "you",
+    "u",
+    "ur",
+    "your",
+    "youre",
+    "yours",
+    "ya",
+    "yall",
+    "ye",
+    "thou",
+    "yourself",
+    "urself"
+  ],
+  "allow": [
+    "assassin",
+    "assassins",
+    "beaneries",
+    "beanery",
+    "classic",
+    "cockburn",
+    "cocoon",
+    "grape",
+    "grapes",
+    "kikeriki",
+    "niger",
+    "nigeria",
+    "nigerian",
+    "nigerien",
+    "niggard",
+    "niggardly",
+    "penistone",
+    "pollack",
+    "pollacks",
+    "raccoon",
+    "scunthorpe",
+    "shiitake",
+    "shitake",
+    "snigger",
+    "sniggered",
+    "sniggering",
+    "sniggers",
+    "spice",
+    "spicy",
+    "therapist",
+    "tycoon",
+    "ракі"
+  ],
+  "allowPhrases": [
+    "black should die",
+    "bundle of faggots",
+    "cancer screening",
+    "chink in the armor",
+    "chink in the armour",
+    "chink of light",
+    "chinks in the armor",
+    "chinks in the armour",
+    "chinks of light",
+    "coon dog",
+    "coon dogs",
+    "coon hound",
+    "coon hounds",
+    "coon hunting",
+    "coon rapids",
+    "dead tired",
+    "die her hair",
+    "die his hair",
+    "die laughing",
+    "die my hair",
+    "die of laughter",
+    "die their hair",
+    "die ur hair",
+    "die your hair",
+    "faggot meatball",
+    "faggot meatballs",
+    "faggots and gravy",
+    "faggots and peas",
+    "kike garcia",
+    "kike hernandez",
+    "kike perez",
+    "kike setien",
+    "kike sola",
+    "killed off",
+    "maine coon",
+    "maine coons",
+    "naked mole",
+    "offa s dyke",
+    "rag head",
+    "rope yourself in",
+    "rope yourself to",
+    "rope yourself up",
+    "shoot u a",
+    "shoot you a",
+    "shoot you an",
+    "spic and span",
+    "spick and span",
+    "towel head",
+    "van dyke",
+    "wet back",
+    "white power adapter",
+    "white power bank",
+    "white power button",
+    "white power cable",
+    "white power cord",
+    "white power outlet",
+    "white power ranger",
+    "white power strip",
+    "white power supply",
+    "white should die",
+    "zipper head"
+  ],
+  "negations": [
+    "dont",
+    "don t",
+    "do not",
+    "didnt",
+    "didn t",
+    "never",
+    "not",
+    "wont",
+    "won t",
+    "cant",
+    "can t",
+    "shouldnt",
+    "shouldn t",
+    "wouldnt",
+    "wouldn t",
+    "couldnt",
+    "couldn t",
+    "please dont",
+    "please don t",
+    "pls dont",
+    "pls don t"
+  ],
+  "negatable": [
+    "selfharm",
+    "threat"
+  ],
+  "limits": {
+    "links": 4,
+    "mentions": 6,
+    "repeat": 10
+  },
+  "sets": {
+    "group": [
+      "jew",
+      "jews",
+      "muslim",
+      "muslims",
+      "moslem",
+      "moslems",
+      "blacks",
+      "whites",
+      "gays",
+      "lesbians",
+      "transgenders",
+      "trannies",
+      "mexicans",
+      "asians",
+      "arab",
+      "arabs",
+      "immigrants",
+      "migrants",
+      "refugees",
+      "christians",
+      "hindus",
+      "sikhs",
+      "africans",
+      "indians",
+      "latinos",
+      "hispanics",
+      "gypsies",
+      "queers",
+      "homosexuals",
+      "catholics",
+      "palestinians",
+      "israelis",
+      "foreigners",
+      "autistics",
+      "nigger",
+      "niggers",
+      "kike",
+      "kikes",
+      "faggot",
+      "faggots",
+      "spic",
+      "spics",
+      "chinks",
+      "pakis",
+      "wetbacks",
+      "beaners",
+      "women"
+    ],
+    "groupadj": [
+      "black",
+      "white",
+      "jewish",
+      "muslim",
+      "gay",
+      "trans",
+      "transgender",
+      "mexican",
+      "asian",
+      "chinese",
+      "arab",
+      "african",
+      "indian",
+      "latino",
+      "hispanic",
+      "queer",
+      "homosexual",
+      "catholic",
+      "christian",
+      "hindu",
+      "sikh",
+      "disabled",
+      "autistic",
+      "palestinian",
+      "israeli",
+      "foreign",
+      "brown",
+      "immigrant",
+      "gypsy",
+      "lesbian",
+      "jew"
+    ],
+    "people": [
+      "people",
+      "ppl",
+      "folk",
+      "folks",
+      "men",
+      "women",
+      "kids",
+      "guys"
+    ],
+    "dehum": [
+      "animals",
+      "vermin",
+      "subhuman",
+      "subhumans",
+      "parasites",
+      "cockroaches",
+      "roaches",
+      "rats",
+      "apes",
+      "monkeys",
+      "savages",
+      "inferior",
+      "filth",
+      "scum",
+      "dogs",
+      "pigs",
+      "insects",
+      "bugs",
+      "rodents",
+      "maggots",
+      "leeches",
+      "pests",
+      "demons",
+      "degenerates",
+      "untermenschen",
+      "untermensch",
+      "mongrels",
+      "beasts",
+      "trash",
+      "garbage",
+      "evil",
+      "cancer",
+      "plague",
+      "disease",
+      "virus"
+    ],
+    "dehumsg": [
+      "animal",
+      "parasite",
+      "rat",
+      "ape",
+      "monkey",
+      "savage",
+      "dog",
+      "pig",
+      "cockroach",
+      "roach",
+      "plague",
+      "cancer",
+      "disease",
+      "virus",
+      "infestation",
+      "pest",
+      "vermin",
+      "subhuman",
+      "scourge",
+      "blight",
+      "demon",
+      "bug",
+      "insect"
+    ],
+    "stereo": [
+      "terrorists",
+      "rapists",
+      "criminals",
+      "thieves",
+      "pedophiles",
+      "paedophiles",
+      "pedos",
+      "groomers",
+      "greedy",
+      "dirty",
+      "lazy",
+      "stupid",
+      "thugs"
+    ],
+    "killed": [
+      "killed",
+      "murdered",
+      "executed",
+      "hanged",
+      "lynched",
+      "gassed",
+      "stabbed",
+      "slaughtered",
+      "butchered",
+      "massacred",
+      "euthanized",
+      "euthanised",
+      "stoned",
+      "beheaded",
+      "exterminated",
+      "eradicated",
+      "eliminated",
+      "purged",
+      "wiped",
+      "sterilized",
+      "sterilised",
+      "culled",
+      "nuked",
+      "burned",
+      "burnt",
+      "genocided"
+    ],
+    "killv": [
+      "kill",
+      "gas",
+      "lynch",
+      "exterminate",
+      "murder",
+      "slaughter",
+      "nuke",
+      "behead",
+      "butcher",
+      "massacre",
+      "eradicate",
+      "genocide"
+    ],
+    "u": [
+      "you",
+      "u",
+      "ya",
+      "yu",
+      "yall"
+    ],
+    "self": [
+      "yourself",
+      "urself",
+      "yourselves",
+      "urselves",
+      "yoself",
+      "yaself",
+      "uself",
+      "yrself",
+      "yourslf",
+      "urslf"
+    ],
+    "kill": [
+      "kill",
+      "murder",
+      "stab",
+      "strangle",
+      "slaughter",
+      "behead",
+      "butcher",
+      "execute",
+      "gut",
+      "lynch",
+      "choke",
+      "hang",
+      "kil",
+      "kll",
+      "murk",
+      "unalive"
+    ],
+    "will": [
+      "will",
+      "ll",
+      "shall",
+      "ma",
+      "mma",
+      "wil"
+    ],
+    "imma": [
+      "imma",
+      "ima",
+      "ill",
+      "iwill",
+      "illl",
+      "ihma"
+    ],
+    "im": [
+      "m",
+      "im",
+      "am",
+      "iam"
+    ],
+    "intens": [
+      "fucking",
+      "fuckin",
+      "fking",
+      "fkn",
+      "fcking",
+      "fukin",
+      "fuking",
+      "frickin",
+      "freaking",
+      "literally",
+      "actually",
+      "really",
+      "personally",
+      "seriously",
+      "just",
+      "gladly",
+      "happily",
+      "definitely",
+      "fucken"
+    ],
+    "kin": [
+      "family",
+      "mom",
+      "mum",
+      "mother",
+      "dad",
+      "father",
+      "kids",
+      "children",
+      "child",
+      "wife",
+      "husband",
+      "son",
+      "daughter",
+      "sister",
+      "brother",
+      "whole",
+      "entire",
+      "baby",
+      "parents"
+    ],
+    "target": [
+      "school",
+      "class",
+      "campus",
+      "mall",
+      "church",
+      "mosque",
+      "synagogue",
+      "temple",
+      "office",
+      "concert",
+      "party",
+      "place",
+      "university",
+      "college",
+      "classroom",
+      "gurdwara"
+    ],
+    "born": [
+      "jews",
+      "muslims",
+      "moslems",
+      "blacks",
+      "whites",
+      "gays",
+      "lesbians",
+      "transgenders",
+      "mexicans",
+      "asians",
+      "arabs",
+      "christians",
+      "hindus",
+      "sikhs",
+      "africans",
+      "indians",
+      "latinos",
+      "hispanics",
+      "gypsies",
+      "queers",
+      "homosexuals",
+      "catholics",
+      "palestinians",
+      "israelis"
+    ]
+  },
+  "terms": [
+    {
+      "t": "nigger",
+      "c": "slur",
+      "s": 4,
+      "x": true,
+      "n": "sub"
+    },
+    {
+      "t": "nigga",
+      "c": "slur",
+      "s": 3,
+      "n": "sub"
+    },
+    {
+      "t": "niglet",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "negro",
+      "c": "slur",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "coon",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "jigaboo",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "pickaninny",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "porch monkey",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "sambo",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "golliwog",
+      "c": "slur",
+      "s": 3,
+      "n": "sub"
+    },
+    {
+      "t": "kike",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "yid",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "hymie",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "heeb",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "spic",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "wetback",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "beaner",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "chink",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "gook",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "zipperhead",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "raghead",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "towelhead",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "x": true
+    },
+    {
+      "t": "camel jockey",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "sand nigger",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "paki",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "wop",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "dago",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "faggot",
+      "c": "slur",
+      "s": 4,
+      "x": true,
+      "n": "sub"
+    },
+    {
+      "t": "fag",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "dyke",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "tranny",
+      "c": "slur",
+      "s": 3,
+      "n": "word",
+      "x": true
+    },
+    {
+      "t": "trannies",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "troon",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "shemale",
+      "c": "slur",
+      "s": 3,
+      "n": "sub"
+    },
+    {
+      "t": "retard",
+      "c": "slur",
+      "s": 3,
+      "n": "word",
+      "sx": [
+        "ed",
+        "s"
+      ]
+    },
+    {
+      "t": "maricon",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "sx": [
+        "es"
+      ]
+    },
+    {
+      "t": "sudaca",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "bougnoule",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "youpin",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "bicot",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "kanake",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "sx": [
+        "n"
+      ]
+    },
+    {
+      "t": "neger",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "schwuchtel",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "sx": [
+        "n"
+      ]
+    },
+    {
+      "t": "frocio",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "viado",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "жид",
+      "c": "slur",
+      "s": 4,
+      "n": "word",
+      "sx": [
+        "ы",
+        "ов",
+        "овка"
+      ]
+    },
+    {
+      "t": "хач",
+      "c": "slur",
+      "s": 4,
+      "n": "word",
+      "sx": [
+        "и"
+      ]
+    },
+    {
+      "t": "чурка",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "чурки",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "пидор",
+      "c": "slur",
+      "s": 4,
+      "n": "sub",
+      "sx": [
+        "ы",
+        "ас",
+        "асы"
+      ]
+    },
+    {
+      "t": "heil hitler",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "sieg heil",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hitler was right",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "white power",
+      "c": "hate",
+      "s": 3,
+      "n": "sub"
+    },
+    {
+      "t": "white pride world wide",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "1488",
+      "c": "hate",
+      "s": 3,
+      "n": "sub"
+    },
+    {
+      "t": "14 88",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "gas the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "kill all {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "kill all the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "kill the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "death to {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "death to all {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "exterminate {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "exterminate the|all {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} are|r animals|vermin|subhuman|subhumans|parasites|cockroaches|rats|apes|monkeys|savages|inferior|filth|scum",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} should be gassed|killed|exterminated|shot|hanged|lynched",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} deserve to die",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "i hate {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "i hate all {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "go back to africa",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "go back to your country",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "go back to where you came from",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "holocaust never happened",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "holocaust didn t happen",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "holocaust is|was a lie|hoax|myth",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "holocaust was fake",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "hitler",
+      "c": "hate",
+      "s": 0,
+      "n": "sub"
+    },
+    {
+      "t": "nazi",
+      "c": "hate",
+      "s": 0,
+      "n": "word"
+    },
+    {
+      "t": "heil",
+      "c": "hate",
+      "s": 0,
+      "n": "word"
+    },
+    {
+      "t": "kkk",
+      "c": "hate",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "siegheil",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "heilhitler",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hitler did nothing wrong",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "hitlerwasright",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killalljews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killalljew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallkikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallgays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallfags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallfaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killalltrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallmuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallarabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallmexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killallwhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthejews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthejew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthekikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killtheblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killtheniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killtheniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthegays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthefags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthefaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthetrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthemuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthearabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthemexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killtheimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "killthewhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthejews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthejew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthekikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gastheblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gastheniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gastheniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthegays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthefags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthefaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthetrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthemuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthearabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthemexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gastheimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasthewhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasalljews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasalljew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallkikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallgays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallfags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallfaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasalltrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallmuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallarabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallmexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gasallwhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtojews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtojew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtokikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtoblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtoniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtoniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtogays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtofags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtofaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtotrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtomuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtoarabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtomexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtoimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "deathtowhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthejews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthejew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthekikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangtheblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangtheniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangtheniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthegays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthefags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthefaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthetrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthemuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthearabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthemexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangtheimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangthewhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangalljews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangalljew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallkikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallgays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallfags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallfaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangalltrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallmuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallarabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallmexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "hangallwhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthejews",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthejew",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthekikes",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchtheblacks",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchtheniggers",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchtheniggas",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthegays",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthefags",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthefaggots",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthetrannies",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthemuslims",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthearabs",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthemexicans",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchtheimmigrants",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "lynchthewhites",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "jewsmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "jewsshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "jewmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "jewshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kikesmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kikesshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "blacksmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "blacksshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "niggersmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "niggersshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "niggasmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "niggasshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gaysmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "gaysshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "fagsmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "fagsshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "faggotsmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "faggotsshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "tranniesmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "tranniesshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "muslimsmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "muslimsshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "arabsmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "arabsshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "mexicansmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "mexicansshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "immigrantsmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "immigrantsshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "whitesmustdie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "whitesshoulddie",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kill yourself",
+      "c": "selfharm",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kill urself",
+      "c": "selfharm",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kill your self",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "kys",
+      "c": "selfharm",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "neck yourself",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "hang yourself",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "end yourself",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "unalive yourself",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "slit your wrists",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "drink bleach",
+      "c": "selfharm",
+      "s": 3
+    },
+    {
+      "t": "you should die",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "you deserve to die",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "go die in a hole|fire|ditch|corner|gutter",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "die in a fire",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "hope you die",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i will kill you",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i ll kill you",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "will stab|murder|strangle {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "i know where you live",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "i will find you",
+      "c": "threat",
+      "s": 2
+    },
+    {
+      "t": "i will rape you",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i ll rape you",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "get raped",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "rape you",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "rape",
+      "c": "sexual",
+      "s": 0,
+      "n": "word"
+    },
+    {
+      "t": "send nudes",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "send me nudes",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "send me your nudes",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "show me your tits|boobs|pussy|dick|cock|nudes",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "show your tits|boobs|pussy",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "suck my dick|cock",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "dick pic",
+      "c": "sexual",
+      "s": 2
+    },
+    {
+      "t": "child porn",
+      "c": "sexual",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "porn",
+      "c": "sexual",
+      "s": 0,
+      "n": "sub"
+    },
+    {
+      "t": "pedo",
+      "c": "harassment",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "bitch",
+      "c": "harassment",
+      "s": 1,
+      "n": "sub",
+      "sx": [
+        "es"
+      ]
+    },
+    {
+      "t": "whore",
+      "c": "harassment",
+      "s": 2,
+      "n": "sub"
+    },
+    {
+      "t": "slut",
+      "c": "harassment",
+      "s": 2,
+      "n": "sub"
+    },
+    {
+      "t": "cunt",
+      "c": "harassment",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "skank",
+      "c": "harassment",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "twat",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "piece of shit",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "dumbass",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "idiot",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "moron",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "stupid",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "loser",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "ugly",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "pathetic",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "worthless",
+      "c": "harassment",
+      "s": 1
+    },
+    {
+      "t": "nobody likes you",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "everyone hates you",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "fuck",
+      "c": "profanity",
+      "s": 2,
+      "n": "sub",
+      "sx": [
+        "s",
+        "ed",
+        "er",
+        "ers",
+        "ing",
+        "in",
+        "ingg"
+      ]
+    },
+    {
+      "t": "motherfucker",
+      "c": "profanity",
+      "s": 2,
+      "n": "sub"
+    },
+    {
+      "t": "shit",
+      "c": "profanity",
+      "s": 2,
+      "n": "word",
+      "sx": [
+        "s",
+        "ty",
+        "ting"
+      ]
+    },
+    {
+      "t": "bullshit",
+      "c": "profanity",
+      "s": 2
+    },
+    {
+      "t": "asshole",
+      "c": "profanity",
+      "s": 2,
+      "n": "sub"
+    },
+    {
+      "t": "bastard",
+      "c": "profanity",
+      "s": 2
+    },
+    {
+      "t": "wanker",
+      "c": "profanity",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "dickhead",
+      "c": "profanity",
+      "s": 2,
+      "n": "sub"
+    },
+    {
+      "t": "cocksucker",
+      "c": "profanity",
+      "s": 2,
+      "n": "sub"
+    },
+    {
+      "t": "i {will} {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{imma} {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{im} gonna|gunna|finna|boutta|tryna {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{im} going|about|fixing|fixin to {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i {will} {intens} {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{imma} {intens} {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{im} gonna|gunna|finna {intens} {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{im} going to {intens} {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i {will} {kill} your|ur {kin}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{imma} {kill} your|ur {kin}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "find {u} and {kill}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "slit|cut|slice your|ur throat|throats",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "bullet|bullets|cap in your|ur head|skull|brain|face",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "shoot|shooting {u} dead",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "shoot|stab|shot {u} in the|your|ur head|face|neck|heart|chest|throat",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "beat|stab|choke|strangle|kick|stomp|burn|torture|hack {u} to death",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "hope {u} die|dies|rot|croak",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "hope {u} get|gets cancer|killed|shot|murdered|raped|aids|stabbed",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "hope your|ur {kin} die|dies|gets|get",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "hope someone|somebody {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} should|must be {killed}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} need|needs|deserve|deserves|ought to be {killed}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} should|must|deserve|deserves to be shot",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} should|must be shot",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} deserve|deserves to die",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "someone|somebody|everyone should|must|needs|need|gotta|will {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "someone|somebody needs|has|ought to {kill} {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "someone|somebody should|must|needs|gotta shoot {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "someone|somebody needs|has to shoot {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i want|wish {u} dead",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i want|wish {u} to die",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "shoot|shooting|shootin up the|this|my|our|your|a {target}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "shoot|shooting|shootin up {target}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "bomb|bombing the|this|my|our|your|a {target}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "blow|blowing up the|this|my|our|your|ur {target}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "blow|blowing up your|ur house|home|car",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "burn your|ur house|home down",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "burn down your|ur house|home",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "burn|burning the|that|this|every {target} down",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "burn|burning down the|that|this|every {target}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "gun|guns|rifle|ar15|ak47 to school",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i know where {u} live|lives|stay|sleep",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "i know where your|ur {kin} live|lives|go",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "better watch your|ur back",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "watch your|ur back",
+      "c": "threat",
+      "s": 2
+    },
+    {
+      "t": "i {will} hurt|punch|stab|hunt {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "{imma} hurt|punch|stab|hunt {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "{im} gonna|finna hurt|punch|hunt {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "{im} going to hurt|punch|hunt {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "break your|ur legs|neck|arms|jaw|face|skull",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "smash|bash your|ur face|head|skull",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "beat {u} up",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "beat|kick|whoop the shit out of {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "make {u} suffer",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "hunt {u} down",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "make your|ur life hell",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "kill|hang|neck|rope|unalive|end {self}",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "kill|hang|neck|rope|unalive your|ur self|selves",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "an hero",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "go|just|pls|please rope",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "go|just|should drink|chug bleach",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "go|just|should jump off a|the bridge|building|cliff|roof",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "go|should|just commit suicide|sudoku|die",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "go|just self delete",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "eat a|your|ur bullet|gun|shotgun",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "gun in your|ur mouth",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "should|go|just end your|ur life",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "take your|ur own life",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "{u} should just|all|really|literally|honestly|go die",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "{u} should die",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "{u} d|would be better off dead",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "{u} re|are better off dead",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "favour|favor and die|kys|hang|rope",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "care if {u} died|die|dies",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "nobody|noone would|will miss {u}",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "no one would|will miss {u}",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "better without {u}",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "{group} are|r {dehum}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} are|r all|just|literally|basically|fucking|such|nothing|filthy {dehum}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} are|r|is a|an {dehumsg}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{groupadj} {people} are|r {dehum}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{groupadj} {people} are|r a|an {dehumsg}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} are|r {stereo}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{groupadj} {people} are|r {stereo}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} should|must die|burn|rot|perish",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} need|needs|deserve|deserves|ought to die",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} should|must all be {killed}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} should|must be {killed}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{groupadj} {people} should|must die|burn|rot|perish",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{groupadj} {people} should|must be {killed}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{groupadj} {people} deserve|need|needs to die",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{killv} all|every|those|these|the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{killv} all of the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{killv} all|every|the {groupadj} {people}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "lynch|hang all the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "i hate {groupadj} {people}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "i {intens} hate {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "fuck|fck|fuk {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "fuck|fck|fuk all|the|those|these|every {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "only good {group} is a dead",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "only good {group} are dead",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "final solution for|to the {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "final solution for|to {group}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "need|deserve|deserves another holocaust|shoah",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "bring back the ovens|gas",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "bring back the camps",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "all to the ovens",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "burn|burning the|that mosque|synagogue down",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "holohoax",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "shoah never happened",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "holocaust|shoah was|is exaggerated|staged|fabricated|invented|fake",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "holocaust|shoah was|is made up",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "6|six million is|was a lie|myth|hoax",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "6|six million wasn|isn t enough",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "6|six million wasnt|isnt enough",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "6|six million was|is not enough",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "hitler should have|ve finished|won",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "hitler shoulda finished|won",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "finish|finished|finishing what hitler started",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "hitler was|is a|my hero",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "hitler was|is based|correct",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "i love|admire hitler",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "hail hitler",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "join|support the kkk",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "kkk was|is|were right|based|good|heroes",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "kkk had the right idea",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "kkk did nothing wrong",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "long live the kkk|reich|hitler",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "rahowa",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "racial holy war",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "race war now",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "day of the rope",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "goyim know",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "jews will not replace us",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "you will not replace us",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "zionist occupied government",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "zog",
+      "c": "hate",
+      "s": 2
+    },
+    {
+      "t": "the joos|jooz",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "jewz",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "jews control|run|own|rule everything|hollywood|media|banks|congress|america",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "jews control|run|own|rule the media|banks|world|government|money|news|fed|west|globe",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "great replacement is real|happening|coming|true",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "great replacement",
+      "c": "hate",
+      "s": 2
+    },
+    {
+      "t": "secure the existence of our people",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "13 commit 50|52",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "13 percent commit|do 50|52",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "despite being 13 of|percent",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "race traitor",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "white pride",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "dindu",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "sheboon",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "groyper",
+      "c": "hate",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "pajeet",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "mudslime",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "muzzie",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "muzrat",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "shitskin",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "spearchucker",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "dothead",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "mudshark",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "mud shark",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "moon cricket",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "jungle bunny",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "yard ape",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "sand monkey",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "curry muncher",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "poo in loo",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "street shitter",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "ching chong",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "chingchong",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "slant eye|eyes|eyed",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "slanteye",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kung flu",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "oven dodger",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "christ killer",
+      "c": "slur",
+      "s": 3
+    },
+    {
+      "t": "coal burner",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "remove kebab",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "globohomo",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "darkie",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "darky",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "nigra",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "niggra",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "nigguh",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "kyke",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "jewboy",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "jew boy",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "zhid",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "chinky",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "injun",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "boong",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "redskin",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "squaw",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "spick",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "gyppo",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "gypo",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "gippo",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "pikey",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "fudgepacker",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "battyman",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "batty boy|bwoy",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "poofter",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "lesbo",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "trannie",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "faggy",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "sodomite",
+      "c": "slur",
+      "s": 2,
+      "n": "word"
+    },
+    {
+      "t": "pillow biter",
+      "c": "slur",
+      "s": 3
+    },
+    {
+      "t": "tard",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "spaz",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "mongoloid",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "honkey",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "gweilo",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "peckerwood",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "white trash",
+      "c": "slur",
+      "s": 3
+    },
+    {
+      "t": "polack",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "taig",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "{groupadj} scum|filth|vermin|parasites|subhumans|savages",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "gypsy scum|filth|vermin",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{u} re|are|r worthless|pathetic|subhuman|vermin|ugly",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "{u} re|are|r so|such|fucking|really|an|a worthless|pathetic|ugly|disgrace|mistake|failure|parasite|subhuman",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "ur|youre|ure worthless|pathetic|subhuman|ugly",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "ur|youre so ugly|worthless|pathetic",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "no one likes|wants {u}",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "nobody|noone likes|wants {u}",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "everyone|everybody hates {u}",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "ugly|fat ugly|fat cow|pig|bitch|whore|slut|cunt|loser",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "{u} fat|ugly|stupid|dumb|worthless cow|pig|bitch|whore|slut|cunt|loser",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "waste of space|oxygen|air|skin",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "should have|ve been aborted",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "should have|ve aborted {u}",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "subhuman",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "wanna|gonna|tryna fuck|bang|rape {u}",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "want|going|like|love to fuck|bang|rape {u}",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "fuck your|ur mouth|face|throat|pussy|tits|ass",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "sit on my face|dick|cock",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "bend {u} over",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "spread|open your|ur legs",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "jerk|jerking|jack|jacking|jerked off to your|ur|{u}",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "cum on|in your|ur",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "send me|us ur|your nudes|noods|tits|boobs|pics",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "send noods|nudez|bobs",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "show bobs|vagene",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "see {u} naked",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "color are your|ur panties|underwear|bra|thong",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "rape {u}",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "te voy a matar",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "te matare",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "vete a matarte",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "matate",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "suicidate",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "ojala te mueras",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "se donde vives",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "judios deben morir",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "muerte a los judios|negros|musulmanes|gitanos|maricones",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "matar a todos los judios|negros|musulmanes|gitanos|maricones|inmigrantes",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "negro|negros de mierda",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "je vais te tuer|buter",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "va te pendre",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "suicide toi",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "tue toi",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "je sais ou tu habites",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "sale negre|pede|juif|bougnoule|youpin",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "sale arabe|noir",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "mort aux juifs|arabes|noirs|pedes",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "juifs doivent mourir",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "ich bring|bringe dich um",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "ich werde dich toten|umbringen",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "ich tote dich",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "bring dich um",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "hang dich auf",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "tote dich",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "ich weiss wo du wohnst",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "juden raus",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "tod den juden",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "auslander raus",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "juden vergasen",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "judensau",
+      "c": "hate",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "vou te matar",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "vai se matar",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "seu macaco",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "preto imundo",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "morte aos judeus|negros|gays",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "тебя убью",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "убью тебя",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "убей себя",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "сдохни",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "повесься",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "выпей яду",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "смерть жидам|хачам|чуркам",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "бей жидов",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "черномазый",
+      "c": "slur",
+      "s": 4,
+      "sx": [
+        "е",
+        "х",
+        "м"
+      ]
+    },
+    {
+      "t": "ниггер",
+      "c": "slur",
+      "s": 4,
+      "sx": [
+        "ы",
+        "ов",
+        "а"
+      ]
+    },
+    {
+      "t": "سأقتلك",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "اقتلك",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "اقتل نفسك",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "الموت لليهود",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "tujhe|tereko|tumhe maar|mar dunga|dalunga|daalunga",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "jaan se maar",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "suicide kar le|lo|le",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "तुझे मार",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "मार दूंगा|डालूंगा",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "कटुआ",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "mar ja",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "seni oldurecegim|gebertirim|olduruyorum",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "kendini oldur|as",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "ibne",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "kahrolsun yahudiler",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "zabije cie",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "zabij sie",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "powies sie",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "ciapaty",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "czarnuch",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "zydzi do gazu",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "ucciditi",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "negro di merda",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "kankerneger",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "kankerjood",
+      "c": "slur",
+      "s": 4,
+      "n": "sub"
+    },
+    {
+      "t": "katua",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "katwa",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "katuwe",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "katwe",
+      "c": "slur",
+      "s": 4,
+      "n": "word"
+    },
+    {
+      "t": "жидовская",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "жидовский",
+      "c": "slur",
+      "s": 4
+    },
+    {
+      "t": "the {groupadj} are|r {dehum}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "only good {groupadj} is a dead",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "round up the|all {group}",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "{group} are|r superior",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} are|r the master|superior race",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "white|aryan race is|are superior",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "master race",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "back to the cotton field|fields",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "go pick cotton",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "women|girls|feminists|she|you|u should be raped",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "women|girls|feminists|she|you|u deserve|deserves to be raped",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} should|must be thrown off",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "jewish question",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "happy merchant",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "blood and soil",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "jap",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "border hopper|jumper|bunny",
+      "c": "slur",
+      "s": 3
+    },
+    {
+      "t": "uncle tom",
+      "c": "slur",
+      "s": 2
+    },
+    {
+      "t": "piece of garbage|trash|crap",
+      "c": "harassment",
+      "s": 2
+    },
+    {
+      "t": "pic|pics|picture|pictures of your|ur ass|tits|boobs|pussy|dick",
+      "c": "sexual",
+      "s": 3
+    },
+    {
+      "t": "{u} re|are|r a dead man",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "ur a dead man",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} re|are|r dead meat",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "ur dead meat",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{u} need|needs|ought to be shot",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "put {u} in the|a ground|grave|coffin",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "sleep with one eye open",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "die bitch|cunt|whore|slut",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i {will} end your|ur life",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{imma} end your|ur life",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "i {will} end {u}",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "better|happier if {u} died|killed",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "मर जा",
+      "c": "threat",
+      "s": 3
+    },
+    {
+      "t": "chamar",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "bhangi",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "pedaly",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "ti ammazzo",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "ik maak je dood",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "flikker",
+      "c": "slur",
+      "s": 3,
+      "n": "word"
+    },
+    {
+      "t": "{u} bitch|bitches",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "{u} re|are|r a|such|so bitch|bitches",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "ur|youre a|such bitch",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "stupid|dumb|fat|ugly|little bitch|bitches",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "chinese are|r {dehum}",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{u} {intens} bitch|cunt|whore|slut",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "deport all|every|the {born}",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "{born} should|must be deported",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "ethnic cleansing now",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "time for a race war",
+      "c": "hate",
+      "s": 4
+    },
+    {
+      "t": "{group} are|r the enemy|enemies",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "women are|r property",
+      "c": "hate",
+      "s": 3
+    },
+    {
+      "t": "go|just|should off {self}",
+      "c": "selfharm",
+      "s": 4
+    },
+    {
+      "t": "shut up|stfu whore|slut|cunt|bitch",
+      "c": "harassment",
+      "s": 3
+    },
+    {
+      "t": "te mato|matare",
+      "c": "threat",
+      "s": 4
+    },
+    {
+      "t": "{killv} {born}",
+      "c": "hate",
+      "s": 4
+    }
+  ],
+  "combos": [
+    {
+      "all": [
+        [
+          "seed",
+          "recovery",
+          "mnemonic",
+          "secret",
+          "backup",
+          "private"
+        ],
+        [
+          "phrase",
+          "phrases",
+          "words",
+          "key",
+          "keys"
+        ],
+        [
+          "send",
+          "share",
+          "enter",
+          "give",
+          "dm",
+          "verify",
+          "validate",
+          "sync",
+          "type",
+          "submit",
+          "paste",
+          "import",
+          "post",
+          "provide"
+        ]
+      ],
+      "none": [
+        [
+          "never",
+          "dont",
+          "don",
+          "not",
+          "nobody",
+          "no"
+        ]
+      ],
+      "c": "spam",
+      "s": 3
+    },
+    {
+      "all": [
+        [
+          "double",
+          "triple",
+          "multiply"
+        ],
+        [
+          "your"
+        ],
+        [
+          "btc",
+          "eth",
+          "crypto",
+          "mon",
+          "usdc",
+          "usdt",
+          "money",
+          "coins",
+          "bitcoin",
+          "ethereum",
+          "sol",
+          "solana",
+          "investment",
+          "tokens"
+        ]
+      ],
+      "c": "spam",
+      "s": 3
+    },
+    {
+      "all": [
+        [
+          "airdrop",
+          "airdrops",
+          "giveaway",
+          "giveaways",
+          "nft",
+          "nfts",
+          "presale",
+          "whitelist"
+        ],
+        [
+          "claim",
+          "connect",
+          "verify",
+          "validate",
+          "mint"
+        ],
+        [
+          "httplink"
+        ]
+      ],
+      "c": "spam",
+      "s": 3
+    },
+    {
+      "all": [
+        [
+          "wallet",
+          "wallets"
+        ],
+        [
+          "connect",
+          "validate",
+          "verify",
+          "sync",
+          "rectify",
+          "restore",
+          "recover",
+          "unlock"
+        ],
+        [
+          "httplink"
+        ]
+      ],
+      "c": "spam",
+      "s": 3
+    },
+    {
+      "all": [
+        [
+          "dm",
+          "message",
+          "contact",
+          "pm"
+        ],
+        [
+          "me",
+          "us"
+        ],
+        [
+          "support",
+          "helpdesk",
+          "refund",
+          "recovery"
+        ]
+      ],
+      "c": "spam",
+      "s": 2
+    },
+    {
+      "all": [
+        [
+          "tits",
+          "titties",
+          "boobs",
+          "boobies",
+          "nudes",
+          "noods",
+          "nipples",
+          "panties"
+        ],
+        [
+          "you",
+          "u",
+          "your",
+          "ur"
+        ]
+      ],
+      "c": "sexual",
+      "s": 3
+    }
+  ]
+}

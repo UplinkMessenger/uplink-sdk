@@ -42,6 +42,7 @@ through `parse`, not `JSON.parse`, which can't tell `1.0` from `1`.
 | `Hub` | Signing in to a relay's hub; rooms, packets to a room or a person, reactions, presence, the directory |
 | `Roster`, `Role` | A space's signed roles: who may write (or only comment, under posts), moderate, remove and ban |
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
+| `automodCheck`, `automodCheckName`, `AutomodRules`, `SpaceAutomod`, `AutomodApproval` | The automod (`../automod/README.md`): a message shown, held or blocked; `chat.held`, `chat.approve`, `chat.setAutomod` |
 | `Embed`, `checkEmbed`, `embedFallback` | Cards in messages (`send(text, { embeds })`): title, facts, buttons, a link and the app's own data |
 
 ## Tests

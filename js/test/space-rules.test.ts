@@ -2,7 +2,7 @@
 // `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm test`. Skipped without it.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type ChatEvent, Hub, Keys, Role, Roster, Space, SpaceChat, open, openSigned, seal, signPacket } from '../src/index.ts';
+import { AutomodApproval, AUTOMOD_DEFAULT, type ChatEvent, Hub, Keys, Role, Roster, Space, SpaceAutomod, SpaceChat, open, openSigned, seal, signPacket } from '../src/index.ts';
 
 const url = process.env.UPLINK_TEST_HUB;
 const skip = !url;
@@ -254,4 +254,73 @@ test('a signed packet reads only as it was signed', () => {
   assert.equal(openSigned(p, 'msg', 'cd'.repeat(16)), null, 'in another room');
   assert.equal(openSigned(p.replace('words', 'sword'), 'msg', room), null, 'changed');
   assert.equal(openSigned(`{"t":"msg",${p.slice(1)}`, 'msg', room), null, 'dressed up');
+});
+
+test('what the automod holds is held to the signatures too', { skip }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Held', owner);
+  const room = space.chatRoom;
+  const chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+  const chatR = await SpaceChat.open(await connect(), space, 'Reader');
+  const w = await stranger(space);
+  const s = await stranger(space);
+  const held = (n: number) => {
+    const h = chatR.held.find((x) => x.message.id === id(n));
+    return h && [h.message.text, h.message.signed];
+  };
+  const at = Date.now();
+  const rude = 'you are a stupid bitch';
+  // The first is too big for a history to carry its fields beside its packet: its entry there has no id of its own.
+  const big = { ...msg(1, rude, at), pad: 'x'.repeat(30_000) };
+  say(w, space, signPacket(w.keys, room, 'msg', big));
+  say(w, space, signPacket(w.keys, room, 'msg', msg(2, rude, at + 1)));
+  // A comment on what is held waits with it.
+  say(s, space, signPacket(s.keys, room, 'msg', { ...msg(3, 'well said', at + 2), th: id(1) }));
+  await sleep(500);
+  assert.deepEqual(held(1), [rude, true]);
+
+  // Only its writer's signature changes it, or a moderator's takes it away.
+  const edit = { id: id(1), x: 'have a nice day', ed: at + 9 };
+  say(s, space, signPacket(s.keys, room, 'edit', edit));
+  say(w, space, JSON.stringify({ t: 'edit', ...edit }));
+  say(s, space, signPacket(s.keys, room, 'del', { id: id(1) }));
+  say(w, space, JSON.stringify({ t: 'del', id: id(1) }));
+  await sleep(500);
+  assert.deepEqual(held(1), [rude, true]);
+  assert.equal(chatR.messages.length, 0, 'nothing held is shown, nor a comment on it');
+
+  // Let through, it is shown, and the comment after it.
+  const both = Promise.all([hears(chatR, id(1)), hears(chatR, id(3))]);
+  chatO.approve(id(1));
+  assert.equal((await both)[0].automod, undefined);
+
+  // An edit older than the one held isn't taken; its writer's later one is, and is fine.
+  const fix = (x: string, ahead: number) => say(w, space, signPacket(w.keys, room, 'edit', { id: id(2), x, ed: at + ahead }));
+  fix('ok you dumb bitch', 20);
+  fix('have a nice day', 10);
+  await sleep(500);
+  assert.deepEqual(held(2), ['ok you dumb bitch', true]);
+  const fine = hears(chatR, id(2));
+  fix('have a nice day', 30);
+  assert.equal((await fine).text, 'have a nice day');
+
+  // A latecomer is handed the packets and the approval.
+  const chatL = await SpaceChat.open(await connect(), space, 'Late');
+  await sleep(1500);
+  assert.deepEqual(
+    chatL.messages.map((m) => [m.id, m.text, m.signed]),
+    [[id(1), rude, true], [id(2), 'have a nice day', true], [id(3), 'well said', true]],
+  );
+  assert.equal(chatL.held.length, 0);
+});
+
+test("the automod's versions and times are whole numbers every library holds", () => {
+  const keys = Keys.generate();
+  const rules = SpaceAutomod.sign('room', AUTOMOD_DEFAULT, 1, keys).toJson();
+  const ok = AutomodApproval.sign('room', 'a1', 1, keys).toJson();
+  assert.ok(SpaceAutomod.fromJson(rules) && AutomodApproval.fromJson(ok));
+  for (const n of [1.5, -1, 2 ** 53, '1', null]) {
+    assert.equal(SpaceAutomod.fromJson({ ...rules, v: n }), null);
+    assert.equal(AutomodApproval.fromJson({ ...ok, e: n }), null);
+  }
 });

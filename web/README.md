@@ -138,7 +138,9 @@ It makes a space (and the key that owns it), gives the two lines for a site, and
 - people here, with a role, or who wrote lately: give roles, remove, ban, and mute in calls for a space with calls;
 - the banned, to unban;
 - writing as the team;
-- the newest messages, to delete for everyone.
+- the newest messages, to delete for everyone;
+- the automod: its level, whether unfit names are hidden, and the space's own blocked and held words;
+- what the automod held for review, with why: let it through for everyone, or remove it.
 
 Its page has a `Content-Security-Policy` of its own: only its own script and style run, and it connects to relays alone.
 Where you host it, send `Content-Security-Policy: frame-ancestors 'none'` as a header too (a page can't say that one for

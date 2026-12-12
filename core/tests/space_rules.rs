@@ -392,9 +392,11 @@ async fn whoever_is_banned_changes_nothing_through_somebody_else() {
     );
     message(&mut rx, &id(1)).await.expect("heard");
     chat_o.ban(&a.keys().id()).unwrap();
-    until(&mut rx, 8, |e| matches!(e, ChatEvent::Roster(_)).then_some(()))
-        .await
-        .expect("the ban");
+    until(&mut rx, 8, |e| {
+        matches!(e, ChatEvent::Roster(_)).then_some(())
+    })
+    .await
+    .expect("the ban");
     // Signed by the one banned, sent by somebody who isn't.
     let edit = json!({"id": id(1), "x": "after the ban", "ed": now() + 1});
     say(
@@ -413,4 +415,119 @@ async fn whoever_is_banned_changes_nothing_through_somebody_else() {
         .iter()
         .filter(|m| m.id == id(1))
         .all(|m| m.text == "before"));
+}
+
+#[tokio::test]
+async fn what_the_automod_holds_is_held_to_the_signatures_too() {
+    let Some(url) = hub_url() else { return };
+    let owner = Keys::generate();
+    let space = Space::create("Held", Some(&owner));
+    let room = space.chat_room();
+    let o = Hub::connect(&url, owner.clone(), "rules").await.unwrap();
+    let chat_o = SpaceChat::open(&o, space.clone(), "Owner").await.unwrap();
+    let r = Hub::connect(&url, Keys::generate(), "rules").await.unwrap();
+    let chat_r = SpaceChat::open(&r, space.clone(), "Reader").await.unwrap();
+    let mut rx = chat_r.events();
+    let w = stranger(&url, &space).await;
+    let s = stranger(&url, &space).await;
+    let signed = |keys: &Keys, kind: &str, fields: Value| {
+        sign_packet(keys, &room, kind, fields.as_object().unwrap().clone())
+    };
+    let held = |id: &str| {
+        let h = chat_r.held().into_iter().find(|h| h.message.id == id);
+        h.map(|h| (h.message.text, h.message.signed))
+    };
+    let pause = || tokio::time::sleep(Duration::from_millis(500));
+
+    // Signed and rude: held, and only its writer's signature changes it, or a moderator's takes it away.
+    let at = now();
+    let rude = "you are a stupid bitch";
+    say(
+        &w,
+        &space,
+        &signed(w.keys(), "msg", json!(msg(&id(1), rude, at))),
+    );
+    say(
+        &w,
+        &space,
+        &signed(w.keys(), "msg", json!(msg(&id(2), rude, at + 1))),
+    );
+    // A comment on what is held waits with it.
+    let mut comment = msg(&id(3), "well said", at + 2);
+    comment.insert("th".into(), id(1).into());
+    say(&s, &space, &signed(s.keys(), "msg", json!(comment)));
+    pause().await;
+    assert_eq!(held(&id(1)), Some((rude.to_string(), true)));
+    let edit = |x: &str, ed: u64| json!({"id": id(1), "x": x, "ed": ed});
+    say(
+        &s,
+        &space,
+        &signed(s.keys(), "edit", edit("have a nice day", at + 9)),
+    );
+    let mut plain = edit("have a nice day", at + 9);
+    plain["t"] = "edit".into();
+    say(&w, &space, &plain.to_string());
+    say(&s, &space, &signed(s.keys(), "del", json!({"id": id(1)})));
+    say(&w, &space, &json!({"t": "del", "id": id(1)}).to_string());
+    pause().await;
+    assert_eq!(held(&id(1)), Some((rude.to_string(), true)));
+    assert!(
+        chat_r.messages().is_empty(),
+        "nothing held is shown, nor a comment on it"
+    );
+
+    // Let through, it is shown, and the comment after it.
+    chat_o.approve(&id(1)).unwrap();
+    assert!(message(&mut rx, &id(1))
+        .await
+        .is_some_and(|m| m.signed && m.automod.is_none()));
+    assert!(message(&mut rx, &id(3)).await.is_some());
+    // An edit older than the one held isn't taken; its writer's later one is, and is fine.
+    let fix = |x: &str, ed: u64| signed(w.keys(), "edit", json!({"id": id(2), "x": x, "ed": ed}));
+    say(&w, &space, &fix("ok you dumb bitch", at + 20));
+    say(&w, &space, &fix("have a nice day", at + 10));
+    pause().await;
+    assert_eq!(held(&id(2)), Some(("ok you dumb bitch".into(), true)));
+    say(&w, &space, &fix("have a nice day", at + 30));
+    assert!(message(&mut rx, &id(2))
+        .await
+        .is_some_and(|m| m.text == "have a nice day"));
+
+    // A latecomer is handed the packets and the approval, nothing here being kept by the hub but the approval.
+    let l = Hub::connect(&url, Keys::generate(), "rules").await.unwrap();
+    let chat_l = SpaceChat::open(&l, space.clone(), "Late").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let got: Vec<(String, String, bool)> = chat_l
+        .messages()
+        .into_iter()
+        .map(|m| (m.id, m.text, m.signed))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (id(1), rude.to_string(), true),
+            (id(2), "have a nice day".to_string(), true),
+            (id(3), "well said".to_string(), true),
+        ]
+    );
+    assert!(chat_l.held().is_empty());
+}
+
+#[test]
+fn the_automods_versions_and_times_are_whole_numbers_every_library_holds() {
+    use uplink_core::{AutomodApproval, AutomodRules, SpaceAutomod};
+    let keys = Keys::generate();
+    let rules = SpaceAutomod::sign("room", AutomodRules::default(), 1, &keys).to_json();
+    let ok = AutomodApproval::sign("room", "a1", 1, &keys).to_json();
+    assert!(SpaceAutomod::from_json(&rules).is_some() && AutomodApproval::from_json(&ok).is_some());
+    for n in ["1.0", "1e0", "-1", "9007199254740992", "\"1\""] {
+        let n: Value = serde_json::from_str(n).unwrap();
+        let (mut r, mut a) = (rules.clone(), ok.clone());
+        r["v"] = n.clone();
+        a["e"] = n;
+        assert!(
+            SpaceAutomod::from_json(&r).is_none() && AutomodApproval::from_json(&a).is_none(),
+            "{r}"
+        );
+    }
 }

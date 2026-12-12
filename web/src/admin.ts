@@ -7,6 +7,8 @@ import type { ChatEvent, Message } from '../../js/src/chat.ts';
 import { SpaceChat } from '../../js/src/chat.ts';
 import { Keys } from '../../js/src/crypto.ts';
 import { Hub } from '../../js/src/hub.ts';
+import type { AutomodAction, AutomodCategory, AutomodLevel, AutomodRules } from '../../js/src/automod.ts';
+import { AUTOMOD_KINDS } from '../../js/src/automod.ts';
 import { Role, Roster } from '../../js/src/roster.ts';
 import { Space } from '../../js/src/space.ts';
 import { el, storage } from './dom.ts';
@@ -173,9 +175,111 @@ function draw(): void {
     drawWho();
     drawPeople();
     drawBanned();
+    drawAutomod();
+    drawHeld();
     drawMessages();
   });
 }
+
+const CATEGORY: Record<AutomodCategory, string> = {
+  slur: 'Slur',
+  hate: 'Hate',
+  threat: 'Threat',
+  selfharm: 'Self-harm',
+  harassment: 'Abuse',
+  sexual: 'Sexual',
+  profanity: 'Swearing',
+  spam: 'Spam or scam',
+  custom: 'Your own word',
+};
+
+/** The space's automod as it stands; only the owner and admins change it. Words being typed are left alone. */
+function drawAutomod(): void {
+  const c = chat!;
+  const may = c.roster.canManage(hub!.id);
+  const a = c.automod;
+  const level = $<HTMLSelectElement>('a-level');
+  level.value = a.level;
+  level.disabled = !may;
+  const names = $<HTMLInputElement>('a-names');
+  names.checked = a.names;
+  names.disabled = !may;
+  const kinds = $('a-kinds');
+  if (!kinds.childElementCount) {
+    for (const k of AUTOMOD_KINDS) {
+      const pick = el('select', { id: `a-kind-${k}`, ariaLabel: CATEGORY[k] }) as HTMLSelectElement;
+      for (const [value, label] of [['', 'As the level says'], ['allow', 'Let through'], ['hold', 'Held'], ['block', 'Blocked']]) {
+        pick.append(el('option', { value, textContent: label }));
+      }
+      pick.addEventListener('change', () => {
+        const to = pick.value as AutomodAction | '';
+        setAutomod((r) => {
+          const next = { ...r.kinds };
+          if (to) next[k] = to;
+          else delete next[k];
+          return { ...r, kinds: next };
+        }, `Saved: ${CATEGORY[k].toLowerCase()} ${to ? { allow: 'let through', hold: 'held', block: 'blocked' }[to] : 'as the level says'}.`);
+      });
+      kinds.append(el('label', { htmlFor: pick.id, textContent: CATEGORY[k] }), pick);
+    }
+  }
+  for (const k of AUTOMOD_KINDS) {
+    const pick = $<HTMLSelectElement>(`a-kind-${k}`);
+    pick.value = a.kinds?.[k] ?? '';
+    pick.disabled = !may || a.level === 'off';
+  }
+  for (const [id, words] of [['a-block', a.block], ['a-hold', a.hold]] as const) {
+    const box = $<HTMLTextAreaElement>(id);
+    box.disabled = !may;
+    if (document.activeElement !== box && !box.dataset.typed) box.value = words.join('\n');
+  }
+  ($('a-save') as HTMLButtonElement).disabled = !may;
+}
+
+/** What the automod held here, newest last, with why; let through or taken away by whoever may. */
+function drawHeld(): void {
+  const c = chat!;
+  const box = $('h-list');
+  box.replaceChildren();
+  const held = c.held;
+  if (!c.mayReview) {
+    box.append(el('div', { class: 'empty', textContent: 'Only the owner and whoever may manage messages review what is held.' }));
+    return;
+  }
+  if (!held.length) box.append(el('div', { class: 'empty', textContent: 'Nothing is waiting.' }));
+  for (const { message: m, verdict } of held) {
+    const time = el('time', { textContent: model.timeLabel(m.at), title: new Date(m.at).toLocaleString() });
+    time.dateTime = new Date(m.at).toISOString();
+    const why = [...new Set(verdict.reasons.map((x) => CATEGORY[x.category]))].join(', ');
+    const acts = el('div', { class: 'acts' }, button('Let it through', () => c.approve(m.id)), button('Remove it', () => c.delete(m.id), true));
+    box.append(
+      el(
+        'div',
+        { class: 'msg' },
+        time,
+        el('div', { class: 'n', textContent: model.shownName(m.name, m.from) }),
+        el('div', { class: 't', textContent: m.text + (m.edited != null ? ' (edited)' : '') }),
+        el('div', { class: 'why', textContent: `${verdict.action === 'block' ? 'Blocked' : 'Held'}: ${why}` }),
+        acts,
+      ),
+    );
+  }
+}
+
+function setAutomod(change: (a: AutomodRules) => AutomodRules, note: string): void {
+  const c = chat;
+  if (!c) return;
+  act(() => {
+    c.setAutomod(change(c.automod));
+    say('a-note', note);
+  }, 'a-note');
+}
+
+const lines = (id: string) =>
+  $<HTMLTextAreaElement>(id)
+    .value.split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
 
 function nameOf(id: string): string {
   return model.shownName(names.get(id) ?? '', id);
@@ -435,6 +539,19 @@ $('e-theme').addEventListener('change', drawEmbed);
 for (const input of document.querySelectorAll<HTMLInputElement>('input[name="w"]')) input.addEventListener('change', () => setWho(input.value as Who));
 $('p-give').addEventListener('click', () => byId((c, id) => c.setRole(id, $<HTMLSelectElement>('p-role').value)));
 $('p-ban').addEventListener('click', () => byId((c, id) => c.ban(id)));
+$('a-level').addEventListener('change', () => {
+  const level = $<HTMLSelectElement>('a-level').value as AutomodLevel;
+  setAutomod((a) => ({ ...a, level }), `Saved: ${level}.`);
+});
+$('a-names').addEventListener('change', () => {
+  const names = $<HTMLInputElement>('a-names').checked;
+  setAutomod((a) => ({ ...a, names }), names ? 'Saved: unfit names hidden.' : 'Saved: names left alone.');
+});
+for (const id of ['a-block', 'a-hold']) $(id).addEventListener('input', () => ($(id).dataset.typed = '1'));
+$('a-save').addEventListener('click', () => {
+  setAutomod((a) => ({ ...a, block: lines('a-block'), hold: lines('a-hold') }), 'Saved: the space’s own words.');
+  for (const id of ['a-block', 'a-hold']) delete $(id).dataset.typed;
+});
 $('post-go').addEventListener('click', post);
 $('post').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) post();

@@ -83,6 +83,14 @@ td .btn + .btn { margin-left: 4px; }
 .msg time { grid-row: 1; }
 .msg .n { font-weight: 600; grid-column: 2; }
 .msg .btn { grid-row: 1 / span 2; grid-column: 3; align-self: start; }
+.check { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 4px; font-size: 14px; color: var(--ink); cursor: pointer; }
+.check small { display: block; color: var(--ink-3); font-size: 12px; }
+textarea.short { min-height: 56px; }
+.sub { margin: 14px 0 6px; font-size: 13px; color: var(--ink-3); }
+.kinds { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; font-size: 14px; }
+.kinds select { width: auto; padding: 4px 6px; font-size: 13px; }
+.msg .why { grid-column: 2; color: var(--ink-3); font-size: 12px; }
+.msg .acts { grid-row: 1 / span 3; grid-column: 3; display: flex; gap: 6px; align-self: start; }
 .radio { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 14px; color: var(--ink); cursor: pointer; }
 .radio input { margin-top: 4px; }
 .radio small { display: block; color: var(--ink-2); font-size: 12px; }

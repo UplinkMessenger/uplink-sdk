@@ -62,6 +62,7 @@ machine and refuses a hub with only the old sign-in, unless told `allowInsecure:
 | `SpaceChat` | A space's chat: messages, replies, threads, edits, deletions, typing, catching up, moderation |
 | `Embed`, `EmbedField`, `EmbedAction` | Cards in messages (`send(text, embeds: […])`): title, facts, buttons, a link and the app's own data |
 | `signPacket`, `openSigned`, `readJson` | A signed packet written and read by hand, and JSON read strictly: `1.0` is no integer, in a browser too |
+| `automodCheck`, `automodCheckName`, `AutomodRules`, `SpaceAutomod`, `AutomodApproval` | The automod (`../automod/README.md`): messages shown, held or blocked, names shown or stood in for; in a chat, `held`, `approve(id)`, `setAutomod(rules)`, `mayReview` |
 
 Events are Dart 3 sealed classes (`HubEvent`, `ChatEvent`), so a `switch` over them is checked for every case.
 

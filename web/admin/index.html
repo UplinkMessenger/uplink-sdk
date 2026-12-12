@@ -80,6 +80,30 @@
         <label class="radio"><input type="radio" name="w" value="some"><span>Only people given a role<small>Newcomers read along; give someone Member to let them write.</small></span></label>
         <p id="w-note" class="ok" hidden></p>
       </div>
+      <div class="card">
+        <h2>Automod</h2>
+        <p>Every message is read on each reader’s device as it comes. Slurs, hate and urging self-harm are blocked; threats, targeted abuse and scams are held until a moderator lets them through. At Standard, swearing is fine.</p>
+        <select id="a-level" aria-label="Automod level">
+          <option value="standard">Standard: blocks the worst, holds threats, abuse and scams</option>
+          <option value="strict">Strict: insults and swearing held too</option>
+          <option value="relaxed">Relaxed: only the worst blocked, nothing held</option>
+          <option value="off">Off: nothing looked at</option>
+        </select>
+        <label class="check"><input id="a-names" type="checkbox"> <span>Hide unfit names<small>A name with a slur or hate in it is shown as “Member” and a few letters of its id.</small></span></label>
+        <p class="sub">By kind: let through, hold or block a kind of message whatever the level does.</p>
+        <div id="a-kinds" class="kinds"></div>
+        <label for="a-block">Blocked here too, one a line</label>
+        <textarea id="a-block" class="short" placeholder="A word or phrase of your own" maxlength="13000"></textarea>
+        <label for="a-hold">Held here too, one a line</label>
+        <textarea id="a-hold" class="short" placeholder="A word or phrase of your own" maxlength="13000"></textarea>
+        <div class="actions"><button id="a-save" class="btn small">Save words</button></div>
+        <p id="a-note" class="ok" hidden></p>
+      </div>
+      <div class="card wide">
+        <h2>Held for review</h2>
+        <p>What the automod held or blocked, waiting for you. Let one through and everyone sees it; remove it and nobody does.</p>
+        <div id="h-list" class="msgs"></div>
+      </div>
       <div class="card wide">
         <h2>People</h2>
         <p>Who is here now, who has a role, and who wrote lately.</p>

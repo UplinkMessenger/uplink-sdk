@@ -18,6 +18,8 @@
 /// ```
 library;
 
+export 'src/automod.dart';
+export 'src/automod_signed.dart';
 export 'src/chat.dart';
 export 'src/crypto.dart';
 export 'src/embed.dart';
