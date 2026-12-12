@@ -613,20 +613,32 @@ func (r *Roster) NewerThan(held *Roster) bool {
 // ([Roster.NewerThan]) and, within one epoch of form 2, where held lets its signer change the roster. An admin's grant
 // from the owner doesn't end, so without this one the owner removed could put themselves back.
 //
-// The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own takes
-// the place of one, whatever its version, whose signer it doesn't let change it.
+// The owner signs one roster an epoch, its first ([Roster.NextBy]), and only the owner says who may change it: so in an
+// epoch an admin's that lets someone new change it, or lifts the owner's ban on an admin, isn't taken, and the owner's
+// own takes the place, whatever its version, of an admin's it couldn't have led to.
 func (r *Roster) Replaces(held *Roster) bool {
 	if r.By == "" || held.By == "" || r.Room == "" || held.Room == "" || r.Epoch != held.Epoch {
 		return r.NewerThan(held)
 	}
 	if r.Version > held.Version {
-		return held.CanManage(r.By)
+		return r.IsOwner(r.By) || (held.CanManage(r.By) && r.managersWithin(held))
 	}
-	return r.IsOwner(r.By) && !r.CanManage(held.By)
+	return r.IsOwner(r.By) && !r.IsOwner(held.By) && !(r.CanManage(held.By) && held.managersWithin(r))
+}
+
+// managersWithin answers whether everyone who may change this roster may change other.
+func (r *Roster) managersWithin(other *Roster) bool {
+	for id := range r.Assigned {
+		if r.CanManage(id) && !other.CanManage(id) {
+			return false
+		}
+	}
+	return true
 }
 
 // Next answers the next version, unsigned: change what you like, then [Roster.SignedBy]. It stays at [VersionMost]
-// there: [Roster.NextBy] says whether going on is allowed.
+// there: [Roster.NextBy] says whether going on is allowed. Not for an owner to sign in form 2: an owner's roster starts
+// an epoch ([Roster.NextBy]), and of two the owner signed in one epoch either may be put back for the other.
 func (r *Roster) Next() *Roster {
 	n := r.Clone()
 	n.Version = min(n.Version+1, VersionMost)
@@ -666,6 +678,14 @@ func (r *Roster) SignedBy(keys *Keys) *Roster {
 	}
 	s.Sig = hex.EncodeToString(keys.Sign(s.SignedBytes()))
 	return s
+}
+
+// DropAdmin takes the admin's role from id, where they have it, and the owner's grant with it.
+func (r *Roster) DropAdmin(id string) {
+	if r.Assigned[id] == RoleAdmin {
+		delete(r.Assigned, id)
+	}
+	delete(r.AdminGrants, id)
 }
 
 // GrantAdmin names id an admin: only the owner can.

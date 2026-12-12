@@ -463,18 +463,25 @@ export class Roster {
    * Roster.newerThan}) and, within one epoch of form 2, where `held` lets its signer change the roster. An admin's
    * grant from the owner doesn't end, so without this one the owner removed could put themselves back.
    *
-   * The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own
-   * takes the place of one, whatever its version, whose signer it doesn't let change it.
+   * The owner signs one roster an epoch, its first ({@link Roster.nextBy}), and only the owner says who may change it: so
+   * in an epoch an admin's that lets someone new change it, or lifts the owner's ban on an admin, isn't taken, and the
+   * owner's own takes the place, whatever its version, of an admin's it couldn't have led to.
    */
   replaces(held: Roster): boolean {
     if (!this.by || !held.by || this.room === null || held.room === null || this.epoch !== held.epoch) return this.newerThan(held);
-    if (this.version > held.version) return held.canManage(this.by);
-    return this.isOwner(this.by) && !this.canManage(held.by);
+    if (this.version > held.version) return this.isOwner(this.by) || (held.canManage(this.by) && this.#managersWithin(held));
+    return this.isOwner(this.by) && !this.isOwner(held.by) && !(this.canManage(held.by) && held.#managersWithin(this));
+  }
+
+  /** Whether everyone who may change this roster may change `other`. */
+  #managersWithin(other: Roster): boolean {
+    return [...this.assigned.keys()].every((id) => !this.canManage(id) || other.canManage(id));
   }
 
   /**
    * The next version, unsigned: change what you like, then {@link Roster.signedBy}. Stays at {@link VERSION_MOST} there:
-   * {@link Roster.nextBy} says whether going on is allowed.
+   * {@link Roster.nextBy} says whether going on is allowed. Not for an owner to sign in form 2: an owner's roster starts
+   * an epoch ({@link Roster.nextBy}), and of two the owner signed in one epoch either may be put back for the other.
    */
   next(): Roster {
     const n = this.clone();
@@ -518,5 +525,11 @@ export class Roster {
   grantAdmin(owner: Keys, id: string): void {
     this.adminGrants.set(id, toHex(owner.sign(this.#grantBytes(id))));
     this.assigned.set(id, Role.ADMIN);
+  }
+
+  /** Takes the admin's role from `id`, where they have it, and the owner's grant with it. */
+  dropAdmin(id: string): void {
+    if (this.assigned.get(id) === Role.ADMIN) this.assigned.delete(id);
+    this.adminGrants.delete(id);
   }
 }

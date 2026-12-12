@@ -1301,21 +1301,26 @@ func (c *SpaceChat) check(p Perm, id, what string) error {
 	return nil
 }
 
-// Ban bans id for good and puts them out now.
+// Ban bans id for good and puts them out now. An admin is one no longer, also once the ban is lifted.
 func (c *SpaceChat) Ban(id string) error {
 	if err := c.check(PermBan, id, "ban"); err != nil {
 		return err
 	}
-	if _, err := c.UpdateRoster(func(r *Roster) { r.Banned[id] = true }); err != nil {
+	if _, err := c.UpdateRoster(func(r *Roster) { r.Banned[id] = true; r.DropAdmin(id) }); err != nil {
 		return err
 	}
 	_, err := c.saySigned("kick", Obj{{"to", id}}, false)
 	return err
 }
 
-// Unban lets id back in.
+// Unban lets id back in, as an admin only where the owner lifts a ban that left them one.
 func (c *SpaceChat) Unban(id string) error {
-	_, err := c.UpdateRoster(func(r *Roster) { delete(r.Banned, id) })
+	_, err := c.UpdateRoster(func(r *Roster) {
+		delete(r.Banned, id)
+		if !r.IsOwner(c.hub.Keys().ID()) {
+			r.DropAdmin(id)
+		}
+	})
 	return err
 }
 

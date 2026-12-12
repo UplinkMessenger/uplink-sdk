@@ -16,4 +16,5 @@ curve, points that are not a compressed point on the curve, signatures and seale
 wrong length. Every language's library has a test that reads it (`refuse` in each test folder).
 
 Its `signed` part is signed packets to refuse, `role_reads` roles with whether they are read, and `roster_order` signed
-rosters with which takes another's place (an admin who was removed or banned and signs on doesn't come back).
+rosters with which takes another's place (an admin who was removed or banned and signs on doesn't come back, nor does
+another admin bring them back).

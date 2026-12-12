@@ -727,17 +727,23 @@ export class SpaceChat {
     return signed;
   }
 
-  /** Bans `id` for good and puts them out now. */
+  /** Bans `id` for good and puts them out now. An admin is one no longer, also once the ban is lifted. */
   ban(id: string): void {
     if (!this.#roster.can(this.#me, 'ban') || !this.#roster.outranks(this.#me, id))
       throw new Error("not allowed: you can't ban them");
-    this.updateRoster((r) => r.banned.add(id));
+    this.updateRoster((r) => {
+      r.banned.add(id);
+      r.dropAdmin(id);
+    });
     this.#saySigned('kick', { to: id }, false);
   }
 
-  /** Lets `id` back in. */
+  /** Lets `id` back in, as an admin only where the owner lifts a ban that left them one. */
   unban(id: string): void {
-    this.updateRoster((r) => r.banned.delete(id));
+    this.updateRoster((r) => {
+      r.banned.delete(id);
+      if (!r.isOwner(this.#me)) r.dropAdmin(id);
+    });
   }
 
   /** Mutes `id` in the space's calls, for everyone (`on` false lifts it). Written in the roster: the owner and admins. */

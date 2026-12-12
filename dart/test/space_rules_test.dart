@@ -282,6 +282,40 @@ void main() {
     expect(chatO.roster.banned, isEmpty);
   }, skip: skip);
 
+  test("a ban takes an admin's role, and only the owner lifts one that left it", () async {
+    final owner = Keys.generate(), a = Keys.generate(), b = Keys.generate();
+    final space = Space.create('Admins', owner);
+    final chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+    final chatB = await SpaceChat.open(await connect(b), space, 'B');
+    Future<void> reach(SpaceChat c, Roster r) async {
+      for (var i = 0; i < 50 && c.roster.sig != r.sig; i++) {
+        await sleep(100);
+      }
+      expect(c.roster.sig, r.sig);
+    }
+
+    chatO.grantAdmin(a.id);
+    chatO.grantAdmin(b.id);
+    chatO.ban(a.id);
+    expect(chatO.roster.assigned.containsKey(a.id) || chatO.roster.adminGrants.containsKey(a.id), isFalse);
+    chatO.unban(a.id);
+    expect(chatO.roster.canManage(a.id), isFalse, reason: 'back as anyone is');
+    // Banned and still named one, as a library from before wrote it: the other admin lets them in, as no admin.
+    chatO.grantAdmin(a.id);
+    chatO.updateRoster((r) => r.banned.add(a.id));
+    await reach(chatB, chatO.roster);
+    expect(() => chatB.updateRoster((r) => r.banned.remove(a.id)), throwsA(isA<NotAllowed>()));
+    chatB.unban(a.id);
+    expect(chatB.roster.banned, isEmpty);
+    expect((chatB.roster.canManage(a.id), chatB.roster.canManage(b.id)), (false, true));
+    await reach(chatO, chatB.roster);
+    // The owner may leave them one.
+    chatO.grantAdmin(a.id);
+    chatO.updateRoster((r) => r.banned.add(a.id));
+    chatO.unban(a.id);
+    expect(chatO.roster.canManage(a.id), isTrue);
+  }, skip: skip);
+
   test('a hub with only the old sign-in, or a short number, is refused', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

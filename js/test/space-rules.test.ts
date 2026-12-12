@@ -437,3 +437,33 @@ test('messages held over a reconnect stay their writers', { skip }, async () => 
     { type: 'deleted', id: post.id, from: owner.id },
   ]);
 });
+
+test("a ban takes an admin's role, and only the owner lifts one that left it", { skip }, async () => {
+  const [owner, a, b] = [Keys.generate(), Keys.generate(), Keys.generate()];
+  const space = Space.create('Admins', owner);
+  const chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+  const chatB = await SpaceChat.open(await connect(b), space, 'B');
+  const reach = async (c: SpaceChat, r: Roster) => {
+    for (let i = 0; i < 50 && c.roster.sig !== r.sig; i++) await sleep(100);
+    assert.equal(c.roster.sig, r.sig);
+  };
+  chatO.grantAdmin(a.id);
+  chatO.grantAdmin(b.id);
+  chatO.ban(a.id);
+  assert.ok(!chatO.roster.assigned.has(a.id) && !chatO.roster.adminGrants.has(a.id));
+  chatO.unban(a.id);
+  assert.ok(!chatO.roster.canManage(a.id), 'back as anyone is');
+  // Banned and still named one, as a library from before wrote it: the other admin lets them in, as no admin.
+  chatO.grantAdmin(a.id);
+  const left = chatO.updateRoster((r) => r.banned.add(a.id));
+  await reach(chatB, left);
+  assert.throws(() => chatB.updateRoster((r) => r.banned.delete(a.id)), /would not be believed/);
+  chatB.unban(a.id);
+  assert.ok(!chatB.roster.banned.has(a.id) && !chatB.roster.canManage(a.id) && chatB.roster.canManage(b.id));
+  await reach(chatO, chatB.roster);
+  // The owner may leave them one.
+  chatO.grantAdmin(a.id);
+  chatO.updateRoster((r) => r.banned.add(a.id));
+  chatO.unban(a.id);
+  assert.ok(chatO.roster.canManage(a.id));
+});

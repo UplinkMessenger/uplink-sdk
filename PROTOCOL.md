@@ -71,11 +71,20 @@ never replaces a signed form-2 one. Within one epoch of form 2, besides:
 
 - one with a greater `v` is taken only where the roster **held** lets its signer change the roster. The owner's grant to
   an admin doesn't end, so without this an admin the owner removed could put themselves back;
-- the owner's own (the epoch's first; only the owner names admins) takes the place of the one held whatever its `v`,
-  where it doesn't let the signer of the one held change the roster.
+- and, where an admin signed it, only where everyone it lets change the roster is let by the one held too: only the owner
+  names an admin, and only the owner lifts a ban on somebody still named one;
+- the owner's own takes the place of one an admin signed, whatever its `v`, where the admin's couldn't have followed from
+  it: it doesn't let that admin change the roster, or the admin's lets somebody it doesn't.
+
+All this rests on the owner signing **one** roster an epoch, its first, as every library does. Of two signed by the owner
+in one epoch, anyone may put either back for the other.
+
+A library's ban takes an admin's role and grant away with it, and so does an admin's lifting a ban.
 
 What this doesn't do: whoever holds no roster of the epoch yet and hears a removed admin's first believes it until the
-owner's own is heard. In form 1 only `v` is compared, as in the app.
+owner's own is heard. The hub keeps only a room's newest packets, so after enough others are said a newcomer may be
+handed the forged one alone. So keep the roster held, and hand it back when the chat is opened again (`<uplink-chat>`
+does, in the site's storage). In form 1 only `v` is compared, as in the app.
 
 In a space that already has a signed form-1 roster the libraries go on writing form 1,
 since the app made it and reads nothing else yet: such a space has no epochs and its admins' grants name no space until
@@ -95,6 +104,8 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
   `sg` is dropped.
 - A library signs these four kinds; a packet of another kind with an `sg` is held to the same check.
 - **Unsigned** packets (no `sg`) are read as before, their writer the one the hub says sent them.
+- `sl`, `sh` and `se` in a packet are the app's own signatures, in another form. A library passes over them and writes
+  no field by those names.
 - A signed packet whose writer is banned is dropped, whoever sent it on.
 - A signed message is edited only by a signed edit from its writer, deleted only by a signed deletion.
 - An edit is taken only where its `ed` is later than the message's last edit, and only of words: a poll (`pl`), a

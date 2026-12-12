@@ -257,9 +257,16 @@ export class UplinkChat extends HTMLElement {
     }
   }
 
+  /**
+   * Keeps the roster in this site's storage, so a visitor who comes back holds the owner's from the start and an admin
+   * removed since can't pass off a roster of their own. Never in place of a newer one another tab kept: this one may have
+   * heard only the admin's.
+   */
   #keepRoster(space: Space, r: Roster): void {
     try {
-      if (r.sig) storage()?.setItem(rosterStore(space.chatRoom), JSON.stringify(r));
+      const kept = this.#storedRoster(space);
+      if (!r.sig || (kept?.trustedIn(space.owner, space.chatRoom) && !r.replaces(kept))) return;
+      storage()?.setItem(rosterStore(space.chatRoom), JSON.stringify(r));
     } catch {
       // full or shut: it is only a head start
     }

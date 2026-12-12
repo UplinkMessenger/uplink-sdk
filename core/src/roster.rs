@@ -604,8 +604,9 @@ impl Roster {
     /// ([Roster::newer_than]) and, within one epoch of form 2, where `held` lets its signer change the roster. An
     /// admin's grant from the owner doesn't end, so without this one the owner removed could put themselves back.
     ///
-    /// The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own
-    /// takes the place of one, whatever its version, whose signer it doesn't let change it.
+    /// The owner signs one roster an epoch, its first ([Roster::next_by]), and only the owner says who may change it: so
+    /// in an epoch an admin's that lets someone new change it, or lifts the owner's ban on an admin, isn't taken, and
+    /// the owner's own takes the place, whatever its version, of an admin's it couldn't have led to.
     pub fn replaces(&self, held: &Roster) -> bool {
         let (Some(by), Some(held_by)) = (&self.by, &held.by) else {
             return self.newer_than(held);
@@ -614,13 +615,24 @@ impl Roster {
             return self.newer_than(held);
         }
         if self.version > held.version {
-            return held.can_manage(by);
+            return self.is_owner(by) || (held.can_manage(by) && self.managers_within(held));
         }
-        self.is_owner(by) && !self.can_manage(held_by)
+        self.is_owner(by)
+            && !self.is_owner(held_by)
+            && !(self.can_manage(held_by) && held.managers_within(self))
+    }
+
+    /// Whether everyone who may change this roster may change `other`.
+    fn managers_within(&self, other: &Roster) -> bool {
+        self.assigned
+            .keys()
+            .all(|id| !self.can_manage(id) || other.can_manage(id))
     }
 
     /// The next version, unsigned: change what you like, then [Roster::signed_by].
-    /// Stays at [VERSION_MOST] there: [Roster::next_by] says whether going on is allowed.
+    /// Stays at [VERSION_MOST] there: [Roster::next_by] says whether going on is allowed. Not for an owner to sign in
+    /// form 2: an owner's roster starts an epoch ([Roster::next_by]), and of two the owner signed in one epoch either
+    /// may be put back for the other.
     pub fn next(&self) -> Roster {
         Roster {
             version: (self.version + 1).min(VERSION_MOST),
@@ -673,6 +685,14 @@ impl Roster {
         let sig = owner.sign(&self.grant_bytes(id));
         self.admin_grants.insert(id.into(), hex::encode(sig));
         self.assigned.insert(id.into(), Role::ADMIN.into());
+    }
+
+    /// Takes the admin's role from `id`, where they have it, and the owner's grant with it.
+    pub fn drop_admin(&mut self, id: &str) {
+        if self.assigned.get(id).is_some_and(|r| r == Role::ADMIN) {
+            self.assigned.remove(id);
+        }
+        self.admin_grants.remove(id);
     }
 }
 

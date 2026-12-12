@@ -1252,7 +1252,7 @@ impl SpaceChat {
         Ok(next)
     }
 
-    /// Bans `id` for good and puts them out now.
+    /// Bans `id` for good and puts them out now. An admin is one no longer, also once the ban is lifted.
     pub fn ban(&self, id: &str) -> Result<(), Error> {
         {
             let s = self.state.lock().unwrap();
@@ -1262,17 +1262,21 @@ impl SpaceChat {
         }
         let id2 = id.to_string();
         self.update_roster(move |r| {
+            r.drop_admin(&id2);
             r.banned.insert(id2);
         })?;
         self.say_signed("kick", json!({"to": id}), false, None)
             .map(|_| ())
     }
 
-    /// Lets `id` back in.
+    /// Lets `id` back in, as an admin only where the owner lifts a ban that left them one.
     pub fn unban(&self, id: &str) -> Result<(), Error> {
-        let id2 = id.to_string();
+        let (id2, me) = (id.to_string(), self.hub.keys().id());
         self.update_roster(move |r| {
             r.banned.remove(&id2);
+            if !r.is_owner(&me) {
+                r.drop_admin(&id2);
+            }
         })
         .map(|_| ())
     }

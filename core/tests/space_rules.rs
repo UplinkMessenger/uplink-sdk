@@ -615,3 +615,58 @@ async fn an_admin_speaks_for_nobody_else_and_stays_removed() {
     let r = chat_r.roster();
     assert!(r.banned.contains(a.id()) && !r.can_manage(a.id()));
 }
+
+#[tokio::test]
+async fn a_ban_takes_an_admins_role_and_only_the_owner_lifts_one_that_left_it() {
+    let Some(url) = hub_url() else { return };
+    let (owner, a, b) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let space = Space::create("Admins", Some(&owner));
+    let hub_o = Hub::connect(&url, owner, "rules").await.unwrap();
+    let hub_b = Hub::connect(&url, b.clone(), "rules").await.unwrap();
+    let chat_o = SpaceChat::open(&hub_o, space.clone(), "Owner")
+        .await
+        .unwrap();
+    let chat_b = SpaceChat::open(&hub_b, space, "B").await.unwrap();
+    async fn reach(c: &SpaceChat, r: &Roster) {
+        for _ in 0..50 {
+            if c.roster().sig == r.sig {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the roster was not taken");
+    }
+    chat_o.grant_admin(&a.id()).unwrap();
+    chat_o.grant_admin(&b.id()).unwrap();
+    chat_o.ban(&a.id()).unwrap();
+    let r = chat_o.roster();
+    assert!(!r.assigned.contains_key(&a.id()) && !r.admin_grants.contains_key(&a.id()));
+    chat_o.unban(&a.id()).unwrap();
+    assert!(!chat_o.roster().can_manage(&a.id()), "back as anyone is");
+    // Banned and still named one, as a library from before wrote it: the other admin lets them in, as no admin.
+    chat_o.grant_admin(&a.id()).unwrap();
+    chat_o
+        .update_roster(|r| {
+            r.banned.insert(a.id());
+        })
+        .unwrap();
+    reach(&chat_b, &chat_o.roster()).await;
+    assert!(chat_b
+        .update_roster(|r| {
+            r.banned.remove(&a.id());
+        })
+        .is_err());
+    chat_b.unban(&a.id()).unwrap();
+    let r = chat_b.roster();
+    assert!(r.banned.is_empty() && !r.can_manage(&a.id()) && r.can_manage(&b.id()));
+    reach(&chat_o, &r).await;
+    // The owner may leave them one.
+    chat_o.grant_admin(&a.id()).unwrap();
+    chat_o
+        .update_roster(|r| {
+            r.banned.insert(a.id());
+        })
+        .unwrap();
+    chat_o.unban(&a.id()).unwrap();
+    assert!(chat_o.roster().can_manage(&a.id()));
+}

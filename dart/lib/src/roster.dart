@@ -452,14 +452,18 @@ class Roster {
   /// and, within one epoch of form 2, where [held] lets its signer change the roster. An admin's grant from the owner
   /// doesn't end, so without this one the owner removed could put themselves back.
   ///
-  /// The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own
-  /// takes the place of one, whatever its version, whose signer it doesn't let change it.
+  /// The owner signs one roster an epoch, its first ([nextBy]), and only the owner says who may change it: so in an epoch
+  /// an admin's that lets someone new change it, or lifts the owner's ban on an admin, isn't taken, and the owner's own
+  /// takes the place, whatever its version, of an admin's it couldn't have led to.
   bool replaces(Roster held) {
     final by = this.by, heldBy = held.by;
     if (by == null || heldBy == null || room == null || held.room == null || epoch != held.epoch) return newerThan(held);
-    if (version > held.version) return held.canManage(by);
-    return isOwner(by) && !canManage(heldBy);
+    if (version > held.version) return isOwner(by) || (held.canManage(by) && _managersWithin(held));
+    return isOwner(by) && !isOwner(heldBy) && !(canManage(heldBy) && held._managersWithin(this));
   }
+
+  /// Whether everyone who may change this roster may change [other].
+  bool _managersWithin(Roster other) => assigned.keys.every((id) => !canManage(id) || other.canManage(id));
 
   Roster clone() => Roster(
         owner: owner,
@@ -479,7 +483,8 @@ class Roster {
       );
 
   /// The next version, unsigned: change what you like, then [signedBy]. Stays at [versionMost] there: [nextBy] says
-  /// whether going on is allowed.
+  /// whether going on is allowed. Not for an owner to sign in form 2: an owner's roster starts an epoch ([nextBy]), and
+  /// of two the owner signed in one epoch either may be put back for the other.
   Roster next() => clone()
     ..version = version >= versionMost ? versionMost : version + 1
     ..by = null
@@ -520,5 +525,11 @@ class Roster {
   void grantAdmin(Keys ownerKeys, String id) {
     adminGrants[id] = toHex(ownerKeys.sign(_grantBytes(id)));
     assigned[id] = Role.admin;
+  }
+
+  /// Takes the admin's role from [id], where they have it, and the owner's grant with it.
+  void dropAdmin(String id) {
+    if (assigned[id] == Role.admin) assigned.remove(id);
+    adminGrants.remove(id);
   }
 }

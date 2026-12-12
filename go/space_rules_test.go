@@ -384,3 +384,61 @@ func TestRulesAnAdminSpeaksForNobodyElseAndStaysRemoved(t *testing.T) {
 		t.Error("the removed admin is back")
 	}
 }
+
+func TestABanTakesAnAdminsRole(t *testing.T) {
+	url := liveHub(t)
+	owner, _ := GenerateKeys()
+	a, _ := GenerateKeys()
+	b, _ := GenerateKeys()
+	space := CreateSpace("Admins", owner)
+	chatO := openChat(t, connect(t, url, owner), space, "Owner")
+	chatB := openChat(t, connect(t, url, b), space, "B")
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	reach := func(c *SpaceChat, r *Roster) {
+		t.Helper()
+		for range 50 {
+			if c.Roster().Sig == r.Sig {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal("the roster was not taken")
+	}
+	ban := func(r *Roster) { r.Banned[a.ID()] = true }
+	ok(chatO.GrantAdmin(a.ID()))
+	ok(chatO.GrantAdmin(b.ID()))
+	ok(chatO.Ban(a.ID()))
+	if r := chatO.Roster(); r.Assigned[a.ID()] != "" || r.AdminGrants[a.ID()] != "" {
+		t.Fatal("banned, and still named admin")
+	}
+	ok(chatO.Unban(a.ID()))
+	if chatO.Roster().CanManage(a.ID()) {
+		t.Fatal("back as an admin")
+	}
+	// Banned and still named one, as a library from before wrote it: the other admin lets them in, as no admin.
+	ok(chatO.GrantAdmin(a.ID()))
+	_, err := chatO.UpdateRoster(ban)
+	ok(err)
+	reach(chatB, chatO.Roster())
+	if _, err := chatB.UpdateRoster(func(r *Roster) { delete(r.Banned, a.ID()) }); err == nil {
+		t.Fatal("an admin lifted the owner's ban on an admin")
+	}
+	ok(chatB.Unban(a.ID()))
+	if r := chatB.Roster(); len(r.Banned) != 0 || r.CanManage(a.ID()) || !r.CanManage(b.ID()) {
+		t.Fatal("let back in as an admin")
+	}
+	reach(chatO, chatB.Roster())
+	// The owner may leave them one.
+	ok(chatO.GrantAdmin(a.ID()))
+	_, err = chatO.UpdateRoster(ban)
+	ok(err)
+	ok(chatO.Unban(a.ID()))
+	if !chatO.Roster().CanManage(a.ID()) {
+		t.Fatal("the owner could not leave them an admin")
+	}
+}

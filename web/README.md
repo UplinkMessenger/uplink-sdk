@@ -22,6 +22,14 @@ change that file with everything on its page. To move a pinned site to a newer r
 Each visitor's browser makes a key the first time and keeps it in this site's storage, so they come back as the same
 person. They pick a name before they first write. People in the Uplink app who have the link are in the same chat.
 
+The space's roster, who owns it and who may moderate, is kept in this site's storage too. So a visitor who comes back
+knows the owner's newest one from the start, and an admin the owner has removed can't pass off an old one to them. A
+**first-time visitor** (or one whose storage was cleared) has nothing to hold it against: until they hear the owner's
+roster, somebody who was once an admin can still show them one that says they are. To that visitor they then look like an
+admin and can hide messages, shut that visitor out or change what the automod holds. They can't write as the owner. It
+ends when the owner's roster is heard, which the relay hands out while it is among the space's newest packets: in a busy
+space, open the dashboard now and then, which says it again.
+
 The link is in the page, so anyone who can read the page can read the chat. That is what a site's chat is for; for
 anything private, use a space whose link you don't publish.
 

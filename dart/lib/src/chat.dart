@@ -850,15 +850,21 @@ class SpaceChat {
     return signed;
   }
 
-  /// Bans [id] for good and puts them out now.
+  /// Bans [id] for good and puts them out now. An admin is one no longer, also once the ban is lifted.
   void ban(String id) {
     if (!_roster.can(_me, Perm.ban) || !_roster.outranks(_me, id)) throw const NotAllowed("you can't ban them");
-    updateRoster((r) => r.banned.add(id));
+    updateRoster((r) {
+      r.banned.add(id);
+      r.dropAdmin(id);
+    });
     _saySigned('kick', {'to': id});
   }
 
-  /// Lets [id] back in.
-  void unban(String id) => updateRoster((r) => r.banned.remove(id));
+  /// Lets [id] back in, as an admin only where the owner lifts a ban that left them one.
+  void unban(String id) => updateRoster((r) {
+        r.banned.remove(id);
+        if (!r.isOwner(_me)) r.dropAdmin(id);
+      });
 
   /// Mutes [id] in the space's calls, for everyone (`on: false` lifts it). Written in the roster, so only the owner
   /// and admins can.

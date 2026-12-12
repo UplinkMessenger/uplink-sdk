@@ -491,3 +491,60 @@ test("an owner's unsigned message says its tag is unverified, and never goes und
   leader.close();
   oh.close();
 });
+
+test('a visitor who comes back holds the owner\'s roster, not a removed admin\'s own, whatever another tab hears', { skip, timeout: 120_000 }, async () => {
+  const { Hub, Keys, Role, Roster, Space, SpaceChat, seal, stringify } = await import('../../js/src/index.ts').then(async (m) => ({ ...m, ...(await import('../../js/src/json.ts')) }));
+  const owner = Keys.generate();
+  const admin = Keys.generate();
+  const space = Space.create('Signals', owner);
+  const oh = await Hub.connect(HUB, owner, 'leader');
+  const leader = await SpaceChat.open(oh, space, 'Leader');
+  leader.grantAdmin(admin.id);
+  const grant = leader.roster.adminGrants.get(admin.id);
+  leader.setRole(admin.id, Role.MEMBER);
+  const real = leader.roster;
+  await leader.send('hello');
+  // All the visitor hears of the roster is what the relay hands over as the chat opens.
+  const v = await visitor(space.link, 'Visitor');
+  await v.chat.locator('.row:has-text("hello")').waitFor();
+  const kept = () => v.page.evaluate((room) => JSON.parse(localStorage.getItem(`uplink-chat:roster:${room}`) ?? 'null'), space.chatRoom);
+  assert.equal((await kept())?.s, real.sig);
+  leader.close();
+  const bh = await Hub.connect(HUB, admin, 'x');
+  await bh.join(space.chatRoom, space.chatToken);
+  const forged = real.next();
+  forged.assigned.set(admin.id, Role.ADMIN);
+  forged.adminGrants.set(admin.id, grant);
+  bh.sendRoom(space.chatRoom, seal(space.key, `{"t":"roster","r":${stringify(forged.signedBy(admin).toJson())}}`), true);
+  await settle(v.page);
+  await v.page.reload();
+  await v.chat.locator('.row:has-text("hello")').waitFor();
+  await settle(v.page);
+  assert.equal((await kept()).s, real.sig);
+  assert.equal(await v.page.evaluate((id) => document.getElementById('a').chat.roster.canManage(id), admin.id), false);
+  // The owner's next, of a newer epoch, takes the kept one's place.
+  const again = await SpaceChat.open(oh, space, 'Leader', { roster: real });
+  again.mute('9'.repeat(32));
+  assert.ok(again.roster.epoch > real.epoch);
+  await settle(v.page);
+  assert.equal((await kept()).s, again.roster.sig);
+  // A tab that has heard no roster yet, where another tab has kept the owner's: it hears the admin's, and keeps neither
+  // that nor loses the other.
+  const second = Space.create('Other signals', owner);
+  const w = await visitor(second.link, 'Visitor');
+  const two = Roster.firstIn(owner.publicHex, 'text', second.chatRoom).nextBy(owner.id);
+  two.grantAdmin(owner, admin.id);
+  const named = two.signedBy(owner);
+  const gone = named.nextBy(owner.id);
+  gone.assigned.set(admin.id, Role.MEMBER);
+  const owners = gone.signedBy(owner);
+  await w.page.evaluate(([room, j]) => localStorage.setItem(`uplink-chat:roster:${room}`, j), [second.chatRoom, stringify(owners.toJson())]);
+  const old = named.nextBy(admin.id).signedBy(admin);
+  await bh.join(second.chatRoom, second.chatToken);
+  bh.sendRoom(second.chatRoom, seal(second.key, `{"t":"roster","r":${stringify(old.toJson())}}`), false);
+  await settle(w.page);
+  assert.equal(await w.page.evaluate(() => document.getElementById('a').chat.roster.by), admin.id);
+  assert.equal(await w.page.evaluate((room) => JSON.parse(localStorage.getItem(`uplink-chat:roster:${room}`)).s, second.chatRoom), owners.sig);
+  bh.close();
+  oh.close();
+});
