@@ -135,18 +135,21 @@ test('the store: by id, in order, edits, deletions, and the oldest let go', () =
     s.list().map((m) => m.id),
     ['a', 'b', 'c'],
   );
-  assert.ok(s.edit('b', 'new', 99));
+  assert.ok(s.edit('b', 'x', 'new', 99));
   assert.equal(s.get('b')!.text, 'new');
   assert.equal(s.get('b')!.edited, 99);
-  assert.ok(!s.edit('zz', 'x'));
+  assert.ok(!s.edit('zz', 'x', 'x'));
+  // Another's message under its id changes nothing of it.
+  assert.ok(!s.edit('b', 'other', 'theirs') && !s.drop('b', 'other'));
+  assert.equal(s.get('b')!.text, 'new');
   assert.ok(s.add(msg('d', 'x', 30)));
   assert.deepEqual(
     s.list().map((m) => m.id),
     ['b', 'c', 'd'],
     'a let go',
   );
-  assert.ok(s.drop('c'));
-  assert.ok(!s.drop('c'));
+  assert.ok(s.drop('c', 'x'));
+  assert.ok(!s.drop('c', 'x'));
   assert.deepEqual(
     s.list().map((m) => m.id),
     ['b', 'd'],

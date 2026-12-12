@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -401,7 +403,39 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 			return a, nil
 		}
 		return nil, fmt.Errorf("unexpected %v", x)
+	case json.Number:
+		// Too large for a double: the other libraries can't hold it, so it is not JSON here either.
+		if _, err := strconv.ParseFloat(string(x), 64); err != nil {
+			return nil, fmt.Errorf("a number too large: %w", err)
+		}
+		return x, nil
 	default:
 		return x, nil
 	}
+}
+
+// sameEverywhere says whether every library writes v, as [ParseJSON] reads it, again as it came, so that a signature
+// over it checks out in all of them: whole numbers of [TimeMost] at most either way, and no key that is itself a whole
+// number (JavaScript puts those first).
+func sameEverywhere(v any) bool {
+	switch x := v.(type) {
+	case nil, bool, string:
+		return true
+	case json.Number:
+		n, err := strconv.ParseInt(string(x), 10, 64)
+		return err == nil && x != "-0" && n >= -TimeMost && n <= TimeMost
+	case []any:
+		return !slices.ContainsFunc(x, func(e any) bool { return !sameEverywhere(e) })
+	case Obj:
+		return !slices.ContainsFunc(x, func(f Field) bool { return isIndex(f.Key) || !sameEverywhere(f.Value) })
+	}
+	return false
+}
+
+// isIndex says whether a key is a whole number as JavaScript counts them: digits, none of them a needless 0 in front.
+func isIndex(k string) bool {
+	if k == "" || (k[0] == '0' && k != "0") {
+		return false
+	}
+	return strings.Trim(k, "0123456789") == ""
 }

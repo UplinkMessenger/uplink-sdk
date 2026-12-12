@@ -9,7 +9,7 @@
 /// History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
 /// joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
 /// answers (`hist`), so one copy comes back, not one from each. A signed message in an answer is read by its own
-/// signature; an unsigned one only from an answerer who may manage the space.
+/// signature; an unsigned one only as the answerer's own.
 library;
 
 import 'dart:async';
@@ -84,7 +84,8 @@ String signPacket(Keys keys, String room, String kind, Map<String, Object?> fiel
 ({Map<String, Object?> fields, String writer})? openSigned(String clear, String kind, String room) {
   final head = '{"t":"$kind","sg":"';
   final sigEnd = head.length + 128;
-  if (!clear.startsWith(head) || !clear.startsWith('",', sigEnd)) return null;
+  // Where the text ends before the signature does, `startsWith` at an index past its end throws.
+  if (clear.length < sigEnd || !clear.startsWith(head) || !clear.startsWith('",', sigEnd)) return null;
   final sig = clear.substring(head.length, sigEnd);
   if (!isHex(sig, 128)) return null;
   final body = '{${clear.substring(sigEnd + 2)}';
@@ -118,6 +119,10 @@ class Message {
     this.packet,
     this.editPacket,
   }) : raw = raw ?? {};
+
+  /// Whether its words can be edited: words only, never a poll, a sticker, a plugin's note or a voice message. Only its
+  /// writer edits it.
+  bool get editable => !const ['pl', 'st', 'pn'].any(raw.containsKey) && intIn(raw['vo'], 1, 1) == null;
 
   /// 16 hex digits, made by its writer.
   final String id;
@@ -291,15 +296,22 @@ final class MessageEvent extends ChatEvent {
 
 /// A message was edited.
 final class EditedEvent extends ChatEvent {
-  const EditedEvent(this.id, this.text);
+  const EditedEvent(this.id, this.from, this.text);
   final String id;
+
+  /// Its writer. Whoever keeps messages of their own changes theirs only where the writer is the same: an id says
+  /// nothing of who it belongs to.
+  final String from;
   final String text;
 }
 
 /// A message was taken away.
 final class DeletedEvent extends ChatEvent {
-  const DeletedEvent(this.id);
+  const DeletedEvent(this.id, this.from);
   final String id;
+
+  /// Its writer, as [EditedEvent.from].
+  final String from;
 }
 
 /// Someone said who they are.
@@ -437,7 +449,7 @@ class SpaceChat {
   /// owner: the hub keeps only a room's newest packets, so a roster said long ago may no longer be among them.
   static Future<SpaceChat> open(Hub hub, Space space, String name, {Roster? roster}) async {
     final chat = SpaceChat._(hub, space, name);
-    if (roster != null && roster.newerThan(chat._roster) && roster.trustedIn(space.owner, chat.room)) {
+    if (roster != null && roster.replaces(chat._roster) && roster.trustedIn(space.owner, chat.room)) {
       chat._roster = roster.clone();
     }
     try {
@@ -543,6 +555,8 @@ class SpaceChat {
     final lot = _waiting.remove(m.id) ?? const <Message>[];
     _waitingCount -= lot.length;
     for (final c in lot) {
+      // Another's may have come under its id while it waited.
+      if (_byId.containsKey(c.id) || _held.containsKey(c.id)) continue;
       if (_roster.can(c.from, Perm.comment)) _consider(c);
     }
   }
@@ -787,6 +801,7 @@ class SpaceChat {
     final m = _byId[id];
     if (m == null) throw ArgumentError('no such message');
     if (m.from != _me) throw const NotAllowed('only its writer edits a message');
+    if (!m.editable) throw const NotAllowed("only a message's words can be edited");
     final words = cutText(text, wordsMost);
     // As a message is sent: what the automod would block isn't, what it would hold is marked held.
     final draft = Message(id: id, from: _me, name: _name, text: words, at: m.at, embeds: m.embeds);
@@ -829,7 +844,7 @@ class SpaceChat {
       ..epoch = epoch
       ..version = version;
     final signed = n.signedBy(hub.keys);
-    if (!signed.trustedIn(space.owner, room) || !signed.newerThan(_roster)) throw const NotAllowed('that roster would not be believed');
+    if (!signed.trustedIn(space.owner, room) || !signed.replaces(_roster)) throw const NotAllowed('that roster would not be believed');
     _say({'t': 'roster', 'r': signed.toJson()}, keep: true);
     _takeRoster(signed);
     return signed;
@@ -900,14 +915,15 @@ class SpaceChat {
   }
 
   void _drop(String id) {
-    if (_held.remove(id) != null) {
-      _emit(DeletedEvent(id));
+    final held = _held.remove(id);
+    if (held != null) {
+      _emit(DeletedEvent(id, held.message.from));
       return;
     }
     final m = _byId.remove(id);
     if (m == null) return;
     _messages.remove(m);
-    _emit(DeletedEvent(id));
+    _emit(DeletedEvent(id, m.from));
   }
 
   void _takeRoster(Roster r) {
@@ -970,7 +986,11 @@ class SpaceChat {
     if (m is! Map<String, Object?>) return;
     if (m['to'] is String && m['to'] != _me) return;
     if (_roster.banned.contains(from)) return;
-    _readPacket(m, clear, from);
+    try {
+      _readPacket(m, clear, from);
+    } catch (_) {
+      // Anyone with the link writes these: one that can't be read is passed over, never the end of the program.
+    }
   }
 
   /// Reads one packet ([packet], whose text is [clear]) that [sender] sent: where it is signed, its writer is who signed
@@ -1015,11 +1035,10 @@ class SpaceChat {
         }
         _take(msg);
       case 'hist':
-        final fromManager = roster.canManage(sender);
         final list = m['m'];
         for (final j in list is List ? list : const []) {
           if (j is! Map<String, Object?>) continue;
-          final p = j['p'], f = j['f'];
+          final p = j['p'];
           if (p is String) {
             // Signed: read as it would be said live, by its own signature.
             final Object? inner;
@@ -1035,9 +1054,10 @@ class SpaceChat {
             }
             continue;
           }
-          // Unsigned: the writer it names is only the answerer's word, taken from who may manage the space.
-          if (!fromManager || f is! String) continue;
-          final msg = Message.fromJson(j, f);
+          // Unsigned: only the answerer's own, as if they said it now. Whoever else it names (the owner) would be theirs
+          // to make up, an admin's too.
+          if (j['f'] != sender) continue;
+          final msg = Message.fromJson(j, sender);
           if (msg != null) _take(msg);
         }
       case 'edit':
@@ -1045,8 +1065,8 @@ class SpaceChat {
         if (id is! String || x is! String || at == null || at > _now() + aheadMostMs) break;
         final held = _held[id];
         final msg = held?.message ?? _byId[id];
-        // Only a later edit by its writer, and only a signed one of a signed message.
-        if (msg == null || msg.from != writer || (msg.signed && !signed) || at <= (msg.edited ?? 0)) break;
+        // Only a later edit by its writer, of words, and only a signed one of a signed message.
+        if (msg == null || msg.from != writer || !msg.editable || (msg.signed && !signed) || at <= (msg.edited ?? 0)) break;
         msg
           ..text = cutText(x, wordsMost)
           ..edited = at
@@ -1065,7 +1085,7 @@ class SpaceChat {
           _drop(id);
           _hold(msg, v);
         } else {
-          _emit(EditedEvent(id, msg.text));
+          _emit(EditedEvent(id, msg.from, msg.text));
         }
       case 'del':
         final id = m['id'];
@@ -1080,9 +1100,11 @@ class SpaceChat {
         }
       case 'roster':
         final r = Roster.fromJson(m['r']);
-        if (r != null && r.newerThan(roster) && r.trustedIn(space.owner, room)) _takeRoster(r);
+        if (r != null && r.replaces(roster) && r.trustedIn(space.owner, room)) _takeRoster(r);
       case 'kick':
-        if (m['to'] == me && roster.can(writer, Perm.removeMembers) && roster.outranks(writer, me)) {
+        // Only from whoever signed it, as the hub says: nobody hands a kick on, so one that comes from anyone else is an
+        // old one said again.
+        if (m['to'] == me && writer == sender && roster.can(writer, Perm.removeMembers) && roster.outranks(writer, me)) {
           _emit(RemovedEvent(banned: roster.banned.contains(me)));
           close();
         }

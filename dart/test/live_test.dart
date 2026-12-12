@@ -135,20 +135,21 @@ void main() {
     final bannedId = Keys.generate().id;
     chatA.ban(bannedId);
 
-    // The owner, answering a newcomer's catching up, names a banned writer beside an ordinary one: unsigned words are
-    // believed only from who may manage the space, and held to the roster all the same.
+    // The owner, answering a newcomer's catching up, names a banned writer and a member beside themselves: unsigned
+    // words are believed only as the answerer's own.
     final b = await Hub.connect(url, Keys.generate(), 'sdk-test');
     final chatB = await SpaceChat.open(b, space, 'Newcomer');
     await sleep(1000);
     expect(chatB.roster.banned, contains(bannedId));
-    final member = chatB.next((e) => said(e, 'from a member'));
+    final own = chatB.next((e) => said(e, 'from the owner'));
     a.sendRoomTo(space.chatRoom, b.id, seal(space.key, jsonEncode({'t': 'hist', 'to': b.id, 'm': [
       {'id': 'aaaaaaaaaaaaaaaa', 'x': 'from the banned', 'at': 1, 'n': 'Banned', 'f': bannedId},
       {'id': 'bbbbbbbbbbbbbbbb', 'x': 'from a member', 'at': 2, 'n': 'Member', 'f': '0123456789abcdef0123456789abcdef'},
+      {'id': 'cccccccccccccccc', 'x': 'from the owner', 'at': 3, 'n': 'Owner', 'f': a.id},
     ]})));
-    expect(await member, isTrue);
-    expect(chatB.messages.map((m) => m.text), isNot(contains('from the banned')),
-        reason: 'a banned writer\'s words taken from a history');
+    expect(await own, isTrue);
+    expect(chatB.messages.map((m) => m.text), ['from the owner'],
+        reason: "another's unsigned words taken from a history");
     for (final h in [a, b]) {
       await h.close();
     }

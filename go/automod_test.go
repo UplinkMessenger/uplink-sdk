@@ -521,11 +521,11 @@ func TestACatchingUpHandsOnHeldMessagesTheirApprovalsAndTheRules(t *testing.T) {
 		t.Error("rules handed on wrongly")
 	}
 
-	// A newcomer handed all that shows what the approval let through, and holds the rest. (Unsigned words: taken from the
-	// owner's answer, not from just anyone's.)
+	// A newcomer handed all that shows what the approval let through, and holds the rest. (Unsigned words: taken from
+	// their own writer, who hands the history on here.)
 	late := automodChat(t, "asker", owner, h.space)
 	for _, p := range got {
-		late.hear(owner.ID(), p)
+		late.hear(member, p)
 	}
 	if !late.shown("m1") || !late.shown("m3") || !slices.Equal(late.heldIDs(), []string{"m2"}) {
 		t.Errorf("newcomer: held %v", late.heldIDs())

@@ -103,7 +103,7 @@ impl Keys {
     /// Plain ECDH: the 32-byte x of this pair's private half times `theirs` (33 bytes, compressed).
     pub fn agree(&self, theirs: &[u8]) -> Result<[u8; 32], Error> {
         // Compressed and nothing else, as the Go and Dart libraries read it: one key has one spelling.
-        if theirs.len() != 33 {
+        if !compressed(theirs) {
             return Err(Error::BadKey);
         }
         let theirs = PublicKey::from_sec1_bytes(theirs).map_err(|_| Error::BadKey)?;
@@ -115,9 +115,15 @@ impl Keys {
     }
 }
 
+/// Whether `key` is spelt as a compressed point: 33 bytes, the first 02 or 03. SEC 1 has a 33-byte form starting 05
+/// too, which this library's curve would read and the others don't.
+fn compressed(key: &[u8]) -> bool {
+    key.len() == 33 && matches!(key[0], 2 | 3)
+}
+
 /// Whether `signature` (64 bytes, r then s) is the holder of `public_key`'s (33 bytes) over `message`.
 pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    if public_key.len() != 33 || signature.len() != 64 {
+    if !compressed(public_key) || signature.len() != 64 {
         return false;
     }
     let Ok(key) = VerifyingKey::from_sec1_bytes(public_key) else {

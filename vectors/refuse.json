@@ -248,5 +248,219 @@
    "key": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
    "sealed": ""
   }
- ]
+ ],
+ "signed_room": "abababababababababababababababab",
+ "signed": [
+  {
+   "what": "at-huge",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"7c021b4dfb1c9df1c99ef94c673f36a31f3f76cc8e79511bf7560c228776544e5f4a40747efa9ec9fd86734980acedf1064c3f113f71f6d742c440a8b4fc35a6\",\"id\":\"a1\",\"x\":\"hi\",\"at\":10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,\"k\":\"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  },
+  {
+   "what": "other-number-inf",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"1dbdffbdb7fa3fe333d38e925e6ebcc4b9bf3fcdb02b5f29272e172909304188c5089d505391529c3d698b6e1f1084ab6360215ca7c005fdd8f1f777f8d5d467\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"zz\":1e999,\"k\":\"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  },
+  {
+   "what": "depth-65",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"74891fac9dce6081cd52fab63664d1e515976a18a4a9cb6ec370da9559c87ee2b0ea4153a33c7e4d958702b193ccc4db0e54297715ee6526a070709753849268\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"k\":\"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  },
+  {
+   "what": "sg-short",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"x\"}"
+  },
+  {
+   "what": "k-05-1",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"655ba9c825d48b977a9ba11b9e3b7736ee6ee283edb288bedf40eaea417ff3ba643ade7eb204c2e25bfc62f589cd6bdfe2fb1b999bc41ddf6235a04c88c43f83\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"k\":\"056b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  },
+  {
+   "what": "k-05-2",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"2d60fd1529e7565acf9a40b9a5a1d0aa99cc36d349c1810a746c1e335eb3c4138d9b2b3557b386526524aa45e6ec17357049f98410069d07f68ab6b2f849d1b9\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"k\":\"057cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978\"}"
+  },
+  {
+   "what": "k-05-7",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"11bb3b6c159eaf819f4aad446bbf53e4cc6cf587b1da3a5d4ea746584ce4c3ade0d7049264b78df93818889545e90c327b678e3325022b7852d117f911ad902e\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"k\":\"058e533b6fa0bf7b4625bb30667c01fb607ef9f8b8a80fef5b300628703187b2a3\"}"
+  },
+  {
+   "what": "k-05-9",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"0f174056c498724544b4d66e02c3161c5319ff4a9b055b302c168d3051ab5a22a3b6168774100956826bbfcccbf2832ac50bc88c4d43fbcfa43ebbba9eade0ef\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"k\":\"05ea68d7b6fedf0b71878938d51d71f8729e0acb8c2c6df8b3d79e8a4b90949ee0\"}"
+  },
+  {
+   "what": "k-05-12",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"376ad54b6df1a2ef5a0e105be8ef4ab3ffb639e4ac20c72836e743d9c98a3e5167e8b5e3cc3f5f45ceabbf8efddc0d8d5afe78232e6c632803d6f6f597132cfc\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"k\":\"05741dd5bda817d95e4626537320e5d55179983028b2f82c99d500c5ee8624e3c4\"}"
+  },
+  {
+   "what": "deep-under-dup-key",
+   "kind": "msg",
+   "clear": "{\"t\":\"msg\",\"sg\":\"49cae60303b1eb3e16d3e8434790c3e0b4b1e43947dd218635f5a27a9b5d75b9e6ef47e38fc9359abf03db19a70ad6401f4391308b236adf47087b345cbede25\",\"id\":\"a1\",\"x\":\"hi\",\"at\":1,\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"zz\":0,\"k\":\"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  },
+  {
+   "what": "edit-deep-70",
+   "kind": "edit",
+   "clear": "{\"t\":\"edit\",\"sg\":\"4243ad3287fd319d097dddd6515e2dc9e407e45c9988a4eff6b9141a54e0284116d6a380e3f22ebdbd3cd0c6befb517ac72beb01ae2087bde22ed30ce5b66610\",\"id\":\"a1\",\"x\":\"new\",\"ed\":2,\"zz\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"k\":\"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  },
+  {
+   "what": "edit-inf",
+   "kind": "edit",
+   "clear": "{\"t\":\"edit\",\"sg\":\"d3f805d75e530e0715807141f325923b4f142d6d46108304fe2803949f10b8a935df0a41102a44637675e10dfa843461b664bfe8f783c494c592a03b1ce2f305\",\"id\":\"a1\",\"x\":\"new\",\"ed\":2,\"zz\":1e999,\"k\":\"036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\"}"
+  }
+ ],
+ "role_reads": [
+  {
+   "what": "plain",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5}",
+   "reads": true
+  },
+  {
+   "what": "a newer field",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":{\"a\":[1,-2,\"s\",null,true],\"007\":1},\"y\":9007199254740991}",
+   "reads": true
+  },
+  {
+   "what": "a fraction",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":1.5}",
+   "reads": false
+  },
+  {
+   "what": "a whole number written 1.0",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":1.0}",
+   "reads": false
+  },
+  {
+   "what": "a whole number written 1e2",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":1e2}",
+   "reads": false
+  },
+  {
+   "what": "-0",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":-0}",
+   "reads": false
+  },
+  {
+   "what": "2^53",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":9007199254740992}",
+   "reads": false
+  },
+  {
+   "what": "a fraction deep in",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":{\"a\":[{\"b\":0.1}]}}",
+   "reads": false
+  },
+  {
+   "what": "a key that is a whole number",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"7\":1}",
+   "reads": false
+  },
+  {
+   "what": "a key that is a whole number, deep in",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\"],\"r\":5,\"z\":{\"b\":1,\"0\":2}}",
+   "reads": false
+  },
+  {
+   "what": "a permission that is a number",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[\"chat\",7],\"r\":5}",
+   "reads": false
+  },
+  {
+   "what": "a permission that is an object",
+   "json": "{\"id\":\"x\",\"n\":\"X\",\"p\":[{\"a\":1}],\"r\":5}",
+   "reads": false
+  }
+ ],
+ "roster_order": {
+  "owner": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+  "room": "55555555555555555555555555555555",
+  "believed": {
+   "both": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":1,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\",\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\",\"52f50667e2ca598ce63152e112e1de9a\":\"927e0cd96b59e6ae01054f1ffd29ae33dda60e2db427c6f136f43dfafef820f2590ff98ca1168f8c2fc3858dae5a5e6ad05c5710b8eddb5b7bce0deb329d175c\"},\"b\":[],\"m\":[],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":1,\"es\":\"cb4b4140e4f6b277438ade3c79e592fa9793c56f6dbf01a2eb4589ee90d2d1e0464ba7f1352010f1b48faafc5b1a2ba4db94ce9617ab8ed5cd3a5e4eaed778f2\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"09893527d0222b0291719db75edd1ba8d85fcc7a41d3ebb180aad4fd913166e6cd47185a685c4d85c0774ab4b26c384b47f345f9d17d84584f22f746e11d0625\"}",
+   "a_signs": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":2,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\",\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\",\"52f50667e2ca598ce63152e112e1de9a\":\"927e0cd96b59e6ae01054f1ffd29ae33dda60e2db427c6f136f43dfafef820f2590ff98ca1168f8c2fc3858dae5a5e6ad05c5710b8eddb5b7bce0deb329d175c\"},\"b\":[],\"m\":[\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":1,\"es\":\"cb4b4140e4f6b277438ade3c79e592fa9793c56f6dbf01a2eb4589ee90d2d1e0464ba7f1352010f1b48faafc5b1a2ba4db94ce9617ab8ed5cd3a5e4eaed778f2\",\"by\":\"52f50667e2ca598ce63152e112e1de9a\",\"k\":\"03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3\",\"s\":\"551c42cb05affed13f1ed5c926454f063028f63fea43502cc5568af1615f99cc15f35965bb1cdcddd35f6b41d59fa3c6ac6cd320fa49750f009ed4cbe2ba2e10\"}",
+   "removed": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":3,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\"},\"b\":[],\"m\":[\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":2,\"es\":\"ba9e68b8598eba4d28e03e9cb81f0a911d815af59a86ee025a05d42806c902955817a1109ab9ea439ee2fa8e3c22dfcfcaf83dae68f024b114601ab791153f82\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"842f381ffb349cbe2406b39a5c6a17140005e728917f2e3f87c4053445f42181b4857543708e57cb64be469a72a22f7d71f795d82bdf5e84ec9579302ea0b3cb\"}",
+   "banned": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":3,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\",\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\",\"52f50667e2ca598ce63152e112e1de9a\":\"927e0cd96b59e6ae01054f1ffd29ae33dda60e2db427c6f136f43dfafef820f2590ff98ca1168f8c2fc3858dae5a5e6ad05c5710b8eddb5b7bce0deb329d175c\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":2,\"es\":\"ba9e68b8598eba4d28e03e9cb81f0a911d815af59a86ee025a05d42806c902955817a1109ab9ea439ee2fa8e3c22dfcfcaf83dae68f024b114601ab791153f82\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"005341a6278bb99daf17552fe4013e060ada5f5a0d5e9b11350a1959b9eaad9440d60a6e41919e6b5117905e3a83f4ca8cc9ca90c1945b85187a9bc47e679b69\"}",
+   "back": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":4,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\",\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\",\"52f50667e2ca598ce63152e112e1de9a\":\"927e0cd96b59e6ae01054f1ffd29ae33dda60e2db427c6f136f43dfafef820f2590ff98ca1168f8c2fc3858dae5a5e6ad05c5710b8eddb5b7bce0deb329d175c\"},\"b\":[],\"m\":[\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":2,\"es\":\"ba9e68b8598eba4d28e03e9cb81f0a911d815af59a86ee025a05d42806c902955817a1109ab9ea439ee2fa8e3c22dfcfcaf83dae68f024b114601ab791153f82\",\"by\":\"52f50667e2ca598ce63152e112e1de9a\",\"k\":\"03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3\",\"s\":\"cfafaf0ba1fadbce5be539d10c556ac2501d8a753c27030bc050a831944f0003d51e62f43cddade0e3be06a8ab74a8f2ed1f19e3f4bb2627058b11b77cfe4515\"}",
+   "unbanned": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":4,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\",\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\",\"52f50667e2ca598ce63152e112e1de9a\":\"927e0cd96b59e6ae01054f1ffd29ae33dda60e2db427c6f136f43dfafef820f2590ff98ca1168f8c2fc3858dae5a5e6ad05c5710b8eddb5b7bce0deb329d175c\"},\"b\":[],\"m\":[\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":2,\"es\":\"ba9e68b8598eba4d28e03e9cb81f0a911d815af59a86ee025a05d42806c902955817a1109ab9ea439ee2fa8e3c22dfcfcaf83dae68f024b114601ab791153f82\",\"by\":\"52f50667e2ca598ce63152e112e1de9a\",\"k\":\"03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3\",\"s\":\"cfafaf0ba1fadbce5be539d10c556ac2501d8a753c27030bc050a831944f0003d51e62f43cddade0e3be06a8ab74a8f2ed1f19e3f4bb2627058b11b77cfe4515\"}",
+   "b_signs": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":4,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\"},\"b\":[],\"m\":[\"88888888888888888888888888888888\",\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":2,\"es\":\"ba9e68b8598eba4d28e03e9cb81f0a911d815af59a86ee025a05d42806c902955817a1109ab9ea439ee2fa8e3c22dfcfcaf83dae68f024b114601ab791153f82\",\"by\":\"2ea06a7bca900cd2410d78584bdc1add\",\"k\":\"0351a7580833898ea1b183cbd7350a4099078c6ef1c1e18e970cd7683035f25e7d\",\"s\":\"8d8fa2bc6a9cbc608bef719385e5922c99ae1bad5ff15d20b39de2d41d2f856bac31f72e763be054847569cbcfb7cec4f06211d055156ca1d03791977dbb23fa\"}",
+   "later": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":4,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\"},\"b\":[],\"m\":[\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":3,\"es\":\"4b267125dd5e4b48b9f33cf6dd43689d1a651c4bbe24462523dc779aa81660d6c00107c6e65d8bd8065e84efb81b83d90d837cc70a8816b2e2ffbb89907a9ee9\",\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"s\":\"99daeaf9725dd1b51ef6874a89cc6d34b623d92347ef1a7524edc56469f28643f8d2f4e6a80653848a44e17e3f8613151607274eb5b0a1416e729c908aee7f34\"}"
+  },
+  "not_believed": {
+   "still_banned": "{\"o\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"v\":4,\"roles\":[{\"id\":\"admin\",\"n\":\"Admin\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"ban\",\"manageMessages\"],\"r\":30},{\"id\":\"moderator\",\"n\":\"Moderator\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\",\"muteOthers\",\"removeMembers\",\"manageMessages\"],\"r\":20},{\"id\":\"member\",\"n\":\"Member\",\"p\":[\"speak\",\"video\",\"chat\",\"invite\"],\"r\":10}],\"a\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"admin\",\"52f50667e2ca598ce63152e112e1de9a\":\"admin\"},\"g\":{\"2ea06a7bca900cd2410d78584bdc1add\":\"838e56996298ff33c01a2bc47d077fde744e87b781f3b3ed2a95f9a0b43f2b753e520b6c82eec9821fe590f5b88f6816e5464e0449146590e2685129243f4de1\",\"52f50667e2ca598ce63152e112e1de9a\":\"927e0cd96b59e6ae01054f1ffd29ae33dda60e2db427c6f136f43dfafef820f2590ff98ca1168f8c2fc3858dae5a5e6ad05c5710b8eddb5b7bce0deb329d175c\"},\"b\":[\"52f50667e2ca598ce63152e112e1de9a\"],\"m\":[\"77777777777777777777777777777777\",\"99999999999999999999999999999999\"],\"n\":\"member\",\"rm\":\"55555555555555555555555555555555\",\"sv\":2,\"e\":2,\"es\":\"ba9e68b8598eba4d28e03e9cb81f0a911d815af59a86ee025a05d42806c902955817a1109ab9ea439ee2fa8e3c22dfcfcaf83dae68f024b114601ab791153f82\",\"by\":\"52f50667e2ca598ce63152e112e1de9a\",\"k\":\"03d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3\",\"s\":\"234f367513bd6c7be18132f0d07b4802255f128d3eeec13cd9364e889f0ed8e6b00fe5aa0ad94104e16e1b547d746e7d3f4374d859c800553d0f03fe91dd2832\"}"
+  },
+  "takes": [
+   {
+    "held": "both",
+    "next": "a_signs",
+    "takes": true
+   },
+   {
+    "held": "a_signs",
+    "next": "both",
+    "takes": false
+   },
+   {
+    "held": "a_signs",
+    "next": "removed",
+    "takes": true
+   },
+   {
+    "held": "both",
+    "next": "removed",
+    "takes": true
+   },
+   {
+    "held": "removed",
+    "next": "back",
+    "takes": false
+   },
+   {
+    "held": "back",
+    "next": "removed",
+    "takes": true
+   },
+   {
+    "held": "banned",
+    "next": "unbanned",
+    "takes": false
+   },
+   {
+    "held": "unbanned",
+    "next": "banned",
+    "takes": true
+   },
+   {
+    "held": "removed",
+    "next": "b_signs",
+    "takes": true
+   },
+   {
+    "held": "b_signs",
+    "next": "removed",
+    "takes": false
+   },
+   {
+    "held": "b_signs",
+    "next": "back",
+    "takes": false
+   },
+   {
+    "held": "back",
+    "next": "later",
+    "takes": true
+   },
+   {
+    "held": "later",
+    "next": "back",
+    "takes": false
+   },
+   {
+    "held": "removed",
+    "next": "removed",
+    "takes": false
+   }
+  ]
+ }
 }

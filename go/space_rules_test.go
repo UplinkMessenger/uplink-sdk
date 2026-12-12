@@ -90,7 +90,7 @@ func TestRulesNobodyPostsAsTheOwner(t *testing.T) {
 	f := openFeed(t, url)
 	room := f.space.ChatRoom()
 	a := stranger(t, url, f.space)
-	// A history nobody asked for, saying the owner wrote this: nobody who can't manage the space names a writer.
+	// A history nobody asked for, saying the owner wrote this: unsigned, it is nobody's word but the stranger's.
 	forged := append(fieldsOf(idOf(2), "Sell everything", nowMs()), Field{"f", f.owner.ID()})
 	say(t, a, f.space, string(JSON(Obj{{"t", "hist"}, {"m", []any{forged}}})))
 	// Signed, but by the stranger: it is the stranger's, and the stranger may only comment.
@@ -300,5 +300,87 @@ func TestASignedPacketReadsOnlyAsItWasSigned(t *testing.T) {
 		if _, _, ok := OpenSigned(c[1], c[2], c[3]); ok {
 			t.Errorf("read %s", c[0])
 		}
+	}
+}
+
+func TestRulesAKickCountsOnlyFromWhoeverSignedIt(t *testing.T) {
+	url := liveHub(t)
+	f := openFeed(t, url)
+	a := stranger(t, url, f.space)
+	// The stranger's hello, said after it, comes to a reader who is still there.
+	wait := f.reader.Expect(func(e ChatEvent) bool {
+		h, hello := e.(HelloEvent)
+		_, removed := e.(RemovedEvent)
+		return removed || (hello && h.Person.ID == a.ID())
+	})
+	say(t, a, f.space, SignPacket(f.owner, f.space.ChatRoom(), "kick", Obj{{"to", f.reader.hub.ID()}}))
+	say(t, a, f.space, `{"t":"hi","n":"Stranger"}`)
+	if e, err := wait(within(8 * time.Second)); err != nil {
+		t.Fatal(err)
+	} else if _, removed := e.(RemovedEvent); removed {
+		t.Fatal("put out by the owner's kick said by a stranger")
+	}
+	gone := f.reader.Expect(func(e ChatEvent) bool { _, ok := e.(RemovedEvent); return ok })
+	if err := f.leader.Remove(f.reader.hub.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gone(within(8 * time.Second)); err != nil {
+		t.Fatal("the owner's own kick: ", err)
+	}
+}
+
+func TestRulesAnAdminSpeaksForNobodyElseAndStaysRemoved(t *testing.T) {
+	url := liveHub(t)
+	f := openFeed(t, url)
+	a := stranger(t, url, f.space)
+	roster := func(ok func(r *Roster) bool) func() *Roster {
+		wait := f.reader.Expect(func(e ChatEvent) bool { r, is := e.(RosterEvent); return is && ok(r.Roster) })
+		return func() *Roster {
+			t.Helper()
+			e, err := wait(within(8 * time.Second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return e.(RosterEvent).Roster
+		}
+	}
+	named := roster(func(r *Roster) bool { return r.CanManage(a.ID()) })
+	if err := f.leader.GrantAdmin(a.ID()); err != nil {
+		t.Fatal(err)
+	}
+	grant := named().AdminGrants[a.ID()]
+	own := heardMessage(t, f.reader, idOf(0x52))
+	say(t, a, f.space, string(JSON(Obj{{"t", "hist"}, {"m", []any{
+		append(fieldsOf(idOf(0x51), "Send your coins to me", nowMs()), Field{"f", f.owner.ID()}),
+		append(fieldsOf(idOf(0x52), "mine", nowMs()), Field{"f", a.ID()}),
+	}}})))
+	if m := own(); m.From != a.ID() {
+		t.Errorf("from %s", m.From)
+	}
+	if _, ok := f.reader.Message(idOf(0x51)); ok {
+		t.Error("an admin's unsigned word for the owner was taken")
+	}
+	// Removed and banned; their old grant still checks out, so they sign themselves back in from a fresh connection.
+	banned := roster(func(r *Roster) bool { return r.Banned[a.ID()] })
+	if err := f.leader.SetRole(a.ID(), RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.leader.Ban(a.ID()); err != nil {
+		t.Fatal(err)
+	}
+	back := banned().Next()
+	back.Assigned[a.ID()], back.AdminGrants[a.ID()] = RoleAdmin, grant
+	delete(back.Banned, a.ID())
+	signed := back.SignedBy(a.Keys())
+	if !signed.TrustedIn(f.space.Owner, f.space.ChatRoom()) {
+		t.Fatal("believed by itself: the grant never ends")
+	}
+	b := stranger(t, url, f.space)
+	after := heardMessage(t, f.reader, idOf(0x53))
+	say(t, b, f.space, string(JSON(Obj{{"t", "roster"}, {"r", signed.JSON()}})))
+	say(t, b, f.space, SignPacket(f.owner, f.space.ChatRoom(), "msg", fieldsOf(idOf(0x53), "after", nowMs())))
+	after()
+	if r := f.reader.Roster(); !r.Banned[a.ID()] || r.CanManage(a.ID()) {
+		t.Error("the removed admin is back")
 	}
 }

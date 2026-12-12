@@ -196,8 +196,8 @@ async fn a_history_is_held_to_the_roster_as_live_messages_are() {
         .to_string();
     chat_a.ban(&banned_id).unwrap();
 
-    // The owner, answering a newcomer's catching up, names a banned writer beside an ordinary one: unsigned words are
-    // believed only from who may manage the space, and held to the roster all the same.
+    // The owner, answering a newcomer's catching up, names a banned writer and a member beside themselves: unsigned
+    // words are believed only as the answerer's own.
     let b = Hub::connect(&url, Keys::generate(), "sdk-test")
         .await
         .unwrap();
@@ -213,17 +213,18 @@ async fn a_history_is_held_to_the_roster_as_live_messages_are() {
     let hist = serde_json::json!({"t": "hist", "to": b.id(), "m": [
         {"id": "aaaaaaaaaaaaaaaa", "x": "from the banned", "at": 1, "n": "Banned", "f": banned_id},
         {"id": "bbbbbbbbbbbbbbbb", "x": "from a member", "at": 2, "n": "Member", "f": "0123456789abcdef0123456789abcdef"},
+        {"id": "cccccccccccccccc", "x": "from the owner", "at": 3, "n": "Owner", "f": a.id()},
     ]});
     let sealed = uplink_core::crypto::seal(&space.key(), hist.to_string().as_bytes()).unwrap();
     a.send_room_to(&space.chat_room(), b.id(), &sealed).unwrap();
     assert!(
-        next_message(&mut rx_b, "from a member").await,
-        "b took the member's words"
+        next_message(&mut rx_b, "from the owner").await,
+        "b took the owner's own words"
     );
     let texts: Vec<String> = chat_b.messages().into_iter().map(|m| m.text).collect();
     assert!(
-        !texts.contains(&"from the banned".to_string()),
-        "b took a banned writer's words from a history: {texts:?}"
+        texts == ["from the owner"],
+        "b took another's unsigned words from a history: {texts:?}"
     );
 }
 

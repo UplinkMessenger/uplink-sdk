@@ -82,3 +82,21 @@ export function isHex(s: unknown, n: number): s is string {
 export function isId(s: unknown): s is string {
   return isHex(s, 32);
 }
+
+/**
+ * Whether every library writes `v` again as it came, so a signature over it checks out in all of them: whole numbers of
+ * {@link TIME_MOST} at most either way, and no key that is itself a whole number (JavaScript puts those first).
+ */
+export function sameEverywhere(v: unknown): boolean {
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isSafeInteger(v);
+  if (Array.isArray(v)) return v.every(sameEverywhere);
+  // A number that came as `1.0` is an object of its own here.
+  if (typeof v !== 'object' || v instanceof Number) return false;
+  return Object.entries(v).every(([k, x]) => !isIndex(k) && sameEverywhere(x));
+}
+
+/** Whether a key is a whole number as JavaScript counts them: digits, none of them a needless 0 in front. */
+export function isIndex(k: string): boolean {
+  return /^(?:0|[1-9][0-9]*)$/.test(k);
+}

@@ -267,7 +267,9 @@ test('a history says the words as last edited, in `w` too where a message holds 
   assert.equal(history.length, 5);
   for (const j of history) {
     const m = messageOf(j, writer)!;
-    assert.deepEqual([m.text, m.edited], ['new', 9], String(j.id));
+    // A sticker's and a poll's words aren't edited, as in the app.
+    const fixed = j.id === 'sticker' || j.id === 'poll';
+    assert.deepEqual([m.text, m.edited], fixed ? ['old', null] : ['new', 9], String(j.id));
     assert.equal('w' in j, j.id !== 'plain');
   }
 });

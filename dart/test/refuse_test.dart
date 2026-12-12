@@ -28,8 +28,27 @@ void main() {
     for (final c in cases('verify')) {
       expect(verify(fromHex(s(c, 'key')), fromHex(s(c, 'msg')), fromHex(s(c, 'sig'))), isFalse, reason: 'verify ${c['what']}');
     }
+    for (final c in cases('signed')) {
+      expect(openSigned(s(c, 'clear'), s(c, 'kind'), v['signed_room'] as String), isNull, reason: 'signed ${c['what']}');
+    }
+    for (final c in cases('role_reads')) {
+      expect(Role.fromJson(readJson(s(c, 'json'))) != null, c['reads'], reason: 'role ${c['what']}');
+    }
     for (final c in cases('open')) {
       expect(open(fromHex(s(c, 'key')), fromHex(s(c, 'sealed'))), isNull, reason: 'open ${c['what']}');
+    }
+  });
+
+  test("an admin taken away doesn't come back", () {
+    final o = v['roster_order'] as Map<String, Object?>;
+    final owner = o['owner'] as String, room = o['room'] as String;
+    Roster roster(Object? text) => Roster.fromJson(readJson(text as String))!;
+    final believed = o['believed'] as Map<String, Object?>;
+    believed.forEach((name, t) => expect(roster(t).trustedIn(owner, room), isTrue, reason: name));
+    (o['not_believed'] as Map<String, Object?>)
+        .forEach((name, t) => expect(roster(t).trustedIn(owner, room), isFalse, reason: name));
+    for (final c in (o['takes'] as List).cast<Map<String, Object?>>()) {
+      expect(roster(believed[c['next']]).replaces(roster(believed[c['held']])), c['takes'], reason: '$c');
     }
   });
 }

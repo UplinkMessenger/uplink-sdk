@@ -188,9 +188,10 @@ export class Store {
     return true;
   }
 
-  edit(id: string, text: string, at = Date.now()): boolean {
+  /** Changes the words of the message `id` where `from` wrote the one shown: the id alone says nothing of whose it is. */
+  edit(id: string, from: string, text: string, at = Date.now()): boolean {
     const m = this.#byId.get(id);
-    if (!m) return false;
+    if (m?.from !== from) return false;
     m.text = text;
     m.edited = at;
     return true;
@@ -204,10 +205,17 @@ export class Store {
     return true;
   }
 
-  drop(id: string): boolean {
-    if (!this.#byId.delete(id)) return false;
+  /** Takes away the message `id` where `from` wrote the one shown, as {@link Store.edit}. */
+  drop(id: string, from: string): boolean {
+    if (this.#byId.get(id)?.from !== from) return false;
+    this.#byId.delete(id);
     this.#sorted = null;
     return true;
+  }
+
+  clear(): void {
+    this.#byId.clear();
+    this.#sorted = null;
   }
 
   get(id: string): Message | undefined {

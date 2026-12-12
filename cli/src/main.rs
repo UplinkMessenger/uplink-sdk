@@ -515,8 +515,10 @@ fn embed_arg(s: &str) -> Result<Embed, String> {
 fn event_json(e: &ChatEvent) -> Option<serde_json::Value> {
     Some(match e {
         ChatEvent::Message(m) => message_json(m),
-        ChatEvent::Edited { id, text } => json!({"type": "edited", "id": id, "text": text}),
-        ChatEvent::Deleted { id } => json!({"type": "deleted", "id": id}),
+        ChatEvent::Edited { id, from, text } => {
+            json!({"type": "edited", "id": id, "from": from, "text": text})
+        }
+        ChatEvent::Deleted { id, from } => json!({"type": "deleted", "id": id, "from": from}),
         ChatEvent::Hello(p) => {
             json!({"type": "hello", "id": p.id, "name": p.name, "username": p.username})
         }

@@ -115,3 +115,17 @@ bool isHex(String s, int n) {
 
 /// Whether [s] is an install's name: 32 lowercase hex digits.
 bool isId(String s) => isHex(s, 32);
+
+/// Whether every library writes [v] (read with `readJson`) again as it came, so a signature over it checks out in all of
+/// them: whole numbers of [timeMost] at most either way, and no key that is itself a whole number (JavaScript puts those
+/// first).
+bool sameEverywhere(Object? v) => switch (v) {
+      null || bool() || String() => true,
+      int() => v >= -timeMost && v <= timeMost,
+      List() => v.every(sameEverywhere),
+      Map<String, Object?>() => v.entries.every((e) => !isIndex(e.key) && sameEverywhere(e.value)),
+      _ => false,
+    };
+
+/// Whether a key is a whole number as JavaScript counts them: digits, none of them a needless 0 in front.
+bool isIndex(String k) => RegExp(r'^(?:0|[1-9][0-9]*)$').hasMatch(k);

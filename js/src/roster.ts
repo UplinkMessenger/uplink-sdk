@@ -6,7 +6,7 @@
 import { type Keys, fromHex, idOf, toHex, utf8, verify } from './crypto.ts';
 import { isObject, sortedMap, stringify } from './json.ts';
 import type { SpaceKind } from './space.ts';
-import { VERSION_MOST, intIn, isHex, isId } from './text.ts';
+import { VERSION_MOST, intIn, isHex, isId, isIndex, sameEverywhere } from './text.ts';
 
 /** What a role lets someone do. The order is the app's, and is the order a role's list is written in. */
 export const PERMS = [
@@ -116,10 +116,13 @@ export class Role {
     if (!isObject(o)) return null;
     const rank = intIn(o.r, -2_147_483_648, 2_147_483_647);
     if (typeof o.id !== 'string' || typeof o.n !== 'string' || rank === null || !Array.isArray(o.p)) return null;
-    const names = o.p.map((p) => (typeof p === 'string' ? p : stringify(p)));
+    if (!o.p.every((p) => typeof p === 'string')) return null;
+    const names = o.p as string[];
     const c = typeof o.c === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.c) ? o.c.toLowerCase() : null;
     const rest = new Map<string, unknown>();
     for (const [k, v] of Object.entries(o)) if (!['id', 'n', 'p', 'r', 'c'].includes(k)) rest.set(k, v);
+    // What a newer build wrote is signed with the rest, so it is read only where every library writes it alike.
+    for (const [k, v] of rest) if (isIndex(k) || !sameEverywhere(v)) return null;
     return new Role({
       id: o.id,
       name: o.n,
@@ -288,9 +291,9 @@ export class Roster {
     return perms.has(p) || (p === 'comment' && perms.has('chat'));
   }
 
-  /** Whether `id` may change the roster. */
+  /** Whether `id` may change the roster: the owner, or an admin who isn't banned. */
   canManage(id: string): boolean {
-    return this.isOwner(id) || (this.hasOwner && this.roleOf(id).id === Role.ADMIN);
+    return this.isOwner(id) || (this.hasOwner && !this.banned.has(id) && this.roleOf(id).id === Role.ADMIN);
   }
 
   /** Whether `actor` is above `target`. */
@@ -453,6 +456,20 @@ export class Roster {
   newerThan(held: Roster): boolean {
     if (held.room !== null && held.sig !== null && this.room === null) return false;
     return this.epoch > held.epoch || (this.epoch === held.epoch && this.version > held.version);
+  }
+
+  /**
+   * Whether a reader who holds `held` takes this roster in its place (both believed): where it is newer ({@link
+   * Roster.newerThan}) and, within one epoch of form 2, where `held` lets its signer change the roster. An admin's
+   * grant from the owner doesn't end, so without this one the owner removed could put themselves back.
+   *
+   * The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own
+   * takes the place of one, whatever its version, whose signer it doesn't let change it.
+   */
+  replaces(held: Roster): boolean {
+    if (!this.by || !held.by || this.room === null || held.room === null || this.epoch !== held.epoch) return this.newerThan(held);
+    if (this.version > held.version) return held.canManage(this.by);
+    return this.isOwner(this.by) && !this.canManage(held.by);
   }
 
   /**

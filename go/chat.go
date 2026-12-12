@@ -11,7 +11,7 @@ package uplink
 // History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
 // joins later; coming in, a device also asks ("sync?") for what it missed, and the one there with the lowest name
 // answers ("hist"), so one copy comes back, not one from each. A signed message in an answer is read by its own
-// signature; an unsigned one only from an answerer who may manage the space.
+// signature; an unsigned one only as the answerer's own.
 
 import (
 	"context"
@@ -289,7 +289,7 @@ func (m *Message) setText(text string, at uint64) {
 
 // edit takes e, said by from, where it may change m: its writer's own word, signed where m is signed, and later than its
 // last edit. Answers whether it did.
-func (m *Message) edit(from string, signed bool, e pendingEdit) bool {
+func (m *Message) edit(from string, signed bool, e wordsEdit) bool {
 	if from != m.From || (m.Signed && !signed) || e.at <= m.Edited || !m.Editable() {
 		return false
 	}
@@ -330,10 +330,11 @@ type ChatEvent interface{ chatEvent() }
 type (
 	// MessageEvent is a message, new or caught up on.
 	MessageEvent struct{ Message Message }
-	// EditedEvent is a message being edited.
-	EditedEvent struct{ ID, Text string }
-	// DeletedEvent is a message being taken away.
-	DeletedEvent struct{ ID string }
+	// EditedEvent is a message being edited; From is its writer. Whoever keeps messages of their own changes theirs
+	// only where the writer is the same: an id says nothing of who it belongs to.
+	EditedEvent struct{ ID, From, Text string }
+	// DeletedEvent is a message being taken away; From is its writer, as for EditedEvent.
+	DeletedEvent struct{ ID, From string }
 	// HelloEvent is someone saying who they are.
 	HelloEvent struct{ Person Person }
 	// LeftEvent is someone leaving.
@@ -409,16 +410,6 @@ func order(a, b *Message) int {
 
 func nowMs() uint64 { return uint64(time.Now().UnixMilli()) }
 
-// The most edits and deletions held for messages not here yet.
-const pendingKept = 200
-
-// pendingKey is whose word an edit or a deletion held is: each writer's is held apart, and what they signed apart from
-// what only the hub says is theirs, so nobody's takes the place of another's.
-type pendingKey struct {
-	id, from string
-	signed   bool
-}
-
 // The most approvals kept for one message, one per signer; the most handed on in one amoks packet; the most signers
 // whose rules are kept waiting.
 const (
@@ -427,7 +418,8 @@ const (
 	rulesSigners    = 8
 )
 
-type pendingEdit struct {
+// wordsEdit is an edit as heard: the words, when, and its packet where it is signed.
+type wordsEdit struct {
 	text   string
 	at     uint64
 	packet string
@@ -450,10 +442,6 @@ type SpaceChat struct {
 	byID     map[string]*Message
 	present  map[string]Person
 	closed   bool
-	// Edits and deletions heard before the message they change: the hub hands over what it kept in its own order, and
-	// one said live meanwhile can come first.
-	pendingEdits   map[pendingKey]pendingEdit
-	pendingDeletes map[pendingKey]bool
 	// Messages in a thread whose post isn't held yet, by that post's id.
 	waiting      map[string][]*Message
 	waitingCount int
@@ -499,7 +487,7 @@ func OpenChat(ctx context.Context, hub *Hub, space Space, name string, options .
 	}
 	c := newChat(space, room, hub.ID(), name, first)
 	c.hub = hub
-	if r := o.roster; r != nil && r.NewerThan(first) && r.TrustedIn(space.Owner, room) {
+	if r := o.roster; r != nil && r.Replaces(first) && r.TrustedIn(space.Owner, room) {
 		c.roster = r.Clone()
 	}
 	// Listen before joining: the room's kept packets come right after the join's answer.
@@ -523,12 +511,10 @@ func newChat(space Space, room, me, name string, roster *Roster) *SpaceChat {
 		byID:    map[string]*Message{},
 		present: map[string]Person{},
 
-		pendingEdits:   map[pendingKey]pendingEdit{},
-		pendingDeletes: map[pendingKey]bool{},
-		waiting:        map[string][]*Message{},
-		answered:       map[string][]time.Time{},
-		held:           map[string]*Message{},
-		approvals:      map[string][]*AutomodApproval{},
+		waiting:   map[string][]*Message{},
+		answered:  map[string][]time.Time{},
+		held:      map[string]*Message{},
+		approvals: map[string][]*AutomodApproval{},
 	}
 }
 
@@ -714,12 +700,8 @@ func (c *SpaceChat) verdict(m *Message) *AutomodVerdict {
 	return &v
 }
 
-// consider shows m, or holds it for review where the automod says so; nil where it was deleted before it came. Holds
-// c.mu.
+// consider shows m, or holds it for review where the automod says so. Holds c.mu.
 func (c *SpaceChat) consider(m *Message) []ChatEvent {
-	if !c.settle(m) {
-		return nil
-	}
 	m.Name = c.shownName(m.From, m.Name)
 	if v := c.verdict(m); v != nil {
 		return c.hold(m, v)
@@ -765,10 +747,10 @@ func (c *SpaceChat) known(id string) bool {
 func (c *SpaceChat) shownChanged(m *Message) []ChatEvent {
 	v := c.verdict(m)
 	if v == nil {
-		return []ChatEvent{EditedEvent{m.ID, m.Text}}
+		return []ChatEvent{EditedEvent{m.ID, m.From, m.Text}}
 	}
 	c.drop(m.ID)
-	return append([]ChatEvent{DeletedEvent{m.ID}}, c.hold(m, v)...)
+	return append([]ChatEvent{DeletedEvent{m.ID, m.From}}, c.hold(m, v)...)
 }
 
 // heldChanged looks again at a held message whose words, or whose rules, just changed: let through by `by` where it
@@ -1015,28 +997,6 @@ func (c *SpaceChat) take(m *Message) []ChatEvent {
 	return c.consider(m)
 }
 
-// settle does to m, new here, what was heard for it before it came: false where it was deleted. Holds c.mu.
-func (c *SpaceChat) settle(m *Message) bool {
-	deleted := false
-	for k := range c.pendingDeletes {
-		if k.id == m.ID {
-			deleted = deleted || mayDelete(c.roster, k.from, k.signed, m)
-			delete(c.pendingDeletes, k)
-		}
-	}
-	if deleted {
-		return false
-	}
-	for _, signed := range []bool{true, false} {
-		k := pendingKey{m.ID, m.From, signed}
-		if e, ok := c.pendingEdits[k]; ok {
-			delete(c.pendingEdits, k)
-			m.edit(m.From, signed, e)
-		}
-	}
-	return true
-}
-
 // add puts m, new here, in its place. Holds c.mu.
 func (c *SpaceChat) add(m *Message) {
 	c.byID[m.ID] = m
@@ -1251,7 +1211,7 @@ func (c *SpaceChat) Edit(id, text string) error {
 		}
 	}
 	// Later than the last edit, or no reader would take it.
-	e := pendingEdit{text: words, at: max(nowMs(), m.Edited+1)}
+	e := wordsEdit{text: words, at: max(nowMs(), m.Edited+1)}
 	var err error
 	if e.packet, err = c.saySigned("edit", Obj{{"id", id}, {"x", e.text}, {"ed", e.at}}, true); err != nil {
 		return err
@@ -1283,7 +1243,7 @@ func (c *SpaceChat) Delete(id string) error {
 	dropped := c.drop(id)
 	c.mu.Unlock()
 	if dropped {
-		c.events.emit(DeletedEvent{id})
+		c.events.emit(DeletedEvent{id, m.From})
 	}
 	return nil
 }
@@ -1311,7 +1271,7 @@ func (c *SpaceChat) UpdateRoster(change func(r *Roster)) (*Roster, error) {
 	change(n)
 	n.Epoch, n.Version = epoch, version
 	signed := n.SignedBy(c.hub.Keys())
-	if !signed.TrustedIn(c.space.Owner, c.room) || !signed.NewerThan(held) {
+	if !signed.TrustedIn(c.space.Owner, c.room) || !signed.Replaces(held) {
 		return nil, ErrNotAllowed("that roster would not be believed")
 	}
 	if err := c.say(Obj{{"t", "roster"}, {"r", signed.JSON()}}, true, ""); err != nil {
@@ -1321,11 +1281,11 @@ func (c *SpaceChat) UpdateRoster(change func(r *Roster)) (*Roster, error) {
 	return signed.Clone(), nil
 }
 
-// takeRoster believes r where it is newer than the one held, and answers what that changed.
+// takeRoster believes r where it replaces the one held, and answers what that changed.
 func (c *SpaceChat) takeRoster(r *Roster) []ChatEvent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !r.NewerThan(c.roster) {
+	if !r.Replaces(c.roster) {
 		return nil
 	}
 	c.roster = r
@@ -1555,7 +1515,6 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 			out.events = append(out.events, c.take(&msg)...)
 		}
 	case "hist":
-		fromManager := roster.CanManage(sender)
 		list, _ := m.Get("m").([]any)
 		for _, x := range list {
 			j, ok := x.(Obj)
@@ -1574,13 +1533,12 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 				}
 				continue
 			}
-			// Unsigned: the writer it names is only the answerer's word, taken from who may manage the space, and held to
-			// the roster as a live message's is.
-			f, ok := j.Str("f")
-			if !ok || !fromManager {
+			// Unsigned: only the answerer's own, as if they said it now. Whoever else it names (the owner) would be theirs
+			// to make up, an admin's too.
+			if f, _ := j.Str("f"); f != sender {
 				continue
 			}
-			if msg, ok := MessageFromJSON(j, f); ok {
+			if msg, ok := MessageFromJSON(j, sender); ok {
 				out.events = append(out.events, c.take(&msg)...)
 			}
 		}
@@ -1592,18 +1550,13 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 			break
 		}
 		// Only its writer's own word: an edit from anyone else is no edit.
-		e := pendingEdit{cutText(x, WordsMost), ed, packet}
+		e := wordsEdit{cutText(x, WordsMost), ed, packet}
 		if h, ok := c.held[id]; ok {
 			// Held, and changed: let through where it is fine now.
 			if h.edit(writer, signed, e) {
 				out.events = append(out.events, c.heldChanged(h, writer)...)
 			}
-		} else if msg, ok := c.byID[id]; !ok {
-			k := pendingKey{id, writer, signed}
-			if held, ok := c.pendingEdits[k]; (ok && e.at > held.at) || (!ok && len(c.pendingEdits) < pendingKept) {
-				c.pendingEdits[k] = e
-			}
-		} else if msg.edit(writer, signed, e) {
+		} else if msg, ok := c.byID[id]; ok && msg.edit(writer, signed, e) {
 			out.events = append(out.events, c.shownChanged(msg)...)
 		}
 	case "del":
@@ -1615,23 +1568,20 @@ func (c *SpaceChat) read(m Obj, clear, sender string, out *heardOutcome) {
 		if !ok {
 			msg, ok = c.held[id]
 		}
-		if !ok {
-			// Before the message it takes away: held for it.
-			if len(c.pendingDeletes) < pendingKept {
-				c.pendingDeletes[pendingKey{id, writer, signed}] = true
-			}
-		} else if mayDelete(roster, writer, signed, msg) {
+		if ok && mayDelete(roster, writer, signed, msg) {
 			c.drop(id)
-			out.events = append(out.events, DeletedEvent{id})
+			out.events = append(out.events, DeletedEvent{id, msg.From})
 		}
 	case "roster":
-		if r := RosterFromJSON(m.Get("r")); r != nil && r.NewerThan(roster) && r.TrustedIn(c.space.Owner, c.room) {
+		if r := RosterFromJSON(m.Get("r")); r != nil && r.Replaces(roster) && r.TrustedIn(c.space.Owner, c.room) {
 			c.roster = r
 			out.events = append(out.events, RosterEvent{r.Clone()})
 			out.events = append(out.events, c.rosterTaken()...)
 		}
 	case "kick":
-		if to, _ := m.Str("to"); to == c.me && roster.Can(writer, PermRemoveMembers) && roster.Outranks(writer, c.me) {
+		// Only from whoever signed it, as the hub says: nobody hands a kick on, so one that comes from anyone else is an
+		// old one said again.
+		if to, _ := m.Str("to"); to == c.me && writer == sender && roster.Can(writer, PermRemoveMembers) && roster.Outranks(writer, c.me) {
 			out.events = append(out.events, RemovedEvent{roster.Banned[c.me]})
 			out.kicked = true
 		}

@@ -29,6 +29,51 @@ pub fn depth(v: &Value) -> usize {
     }
 }
 
+/// The JSON `s` is, where it nests no more than [DEPTH_MOST] objects and arrays. Counted in the text, as the other
+/// libraries count it while they read: a value said again under the same key is gone once read, and was still too deep.
+pub fn read_json(s: &str) -> Option<Value> {
+    let (mut deep, mut quoted, mut escaped) = (0usize, false, false);
+    for b in s.bytes() {
+        if quoted {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => quoted = true,
+            b'{' | b'[' => {
+                deep += 1;
+                if deep > DEPTH_MOST {
+                    return None;
+                }
+            }
+            b'}' | b']' => deep = deep.saturating_sub(1),
+            _ => {}
+        }
+    }
+    serde_json::from_str(s).ok()
+}
+
+/// Whether every library writes `v` again as it came, so a signature over it checks out in all of them: whole numbers
+/// of [TIME_MOST] at most either way, and no key that is itself a whole number (JavaScript puts those first).
+pub fn same_everywhere(v: &Value) -> bool {
+    match v {
+        Value::Null | Value::Bool(_) | Value::String(_) => true,
+        Value::Number(n) => n.as_i64().is_some_and(|n| n.unsigned_abs() <= TIME_MOST),
+        Value::Array(a) => a.iter().all(same_everywhere),
+        Value::Object(o) => o.iter().all(|(k, v)| !is_index(k) && same_everywhere(v)),
+    }
+}
+
+/// Whether a key is a whole number as JavaScript counts them: digits, none of them a needless 0 in front.
+pub fn is_index(k: &str) -> bool {
+    k == "0" || (!k.is_empty() && !k.starts_with('0') && k.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `s` with Unicode white space taken off both ends.
 pub fn trim(s: &str) -> &str {
     s.trim()
@@ -84,6 +129,17 @@ mod tests {
     fn depth_counts_objects_and_arrays() {
         assert_eq!(depth(&json!(1)), 0);
         assert_eq!(depth(&json!({"a": [1, {"b": {}}], "c": []})), 4);
+    }
+
+    #[test]
+    fn depth_is_counted_in_the_text() {
+        let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(read_json(&deep(DEPTH_MOST)).is_some());
+        assert!(read_json(&deep(DEPTH_MOST + 1)).is_none());
+        // Said again under the same key, the deep value is gone once read.
+        assert!(read_json(&format!(r#"{{"a":{},"a":1}}"#, deep(DEPTH_MOST))).is_none());
+        // Brackets in a string nest nothing, after an escaped quote too.
+        assert!(read_json(&format!(r#"["\"{}"]"#, "[".repeat(200))).is_some());
     }
 
     #[test]

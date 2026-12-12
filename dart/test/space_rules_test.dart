@@ -66,7 +66,7 @@ void main() {
     final (:owner, :space, :leader, :reader) = await feed();
     final room = space.chatRoom;
     final a = await stranger(space);
-    // A history nobody asked for, saying the owner wrote this: nobody who can't manage the space names a writer.
+    // A history nobody asked for, saying the owner wrote this: unsigned, it is nobody's word but the stranger's.
     say(a, space, jsonEncode({'t': 'hist', 'm': [{...msg(id(2), 'Sell everything', now()), 'f': owner.id}]}));
     // Signed, but by the stranger: it is the stranger's, and the stranger may only comment.
     say(a, space, signPacket(a.keys, room, 'msg', msg(id(3), 'my own post', now())));
@@ -416,4 +416,70 @@ void main() {
     expect(openSigned(p.replaceAll('words', 'sword'), 'msg', room), isNull, reason: 'changed');
     expect(openSigned('{"t":"msg",${p.substring(1)}', 'msg', room), isNull, reason: 'dressed up');
   });
+
+  test('a packet that ends early, or a stranger says wrong, ends nothing', () async {
+    final (:owner, :space, :leader, :reader) = await feed();
+    final a = await stranger(space);
+    for (final text in ['{"t":"msg","sg":"x"}', '{"t":"msg","sg":"${'0' * 128}', '{"t":"kick","sg":""}']) {
+      say(a, space, text);
+    }
+    final heard = message(reader, id(0x54));
+    say(a, space, signPacket(owner, space.chatRoom, 'msg', msg(id(0x54), 'still here', now())));
+    expect((await heard).from, owner.id);
+  }, skip: skip);
+
+  test('a kick counts only from whoever signed it', () async {
+    final (:owner, :space, :leader, :reader) = await feed();
+    final a = await stranger(space);
+    // The stranger's hello, said after it, comes to a reader who is still there.
+    final first = reader.next((e) => switch (e) {
+          RemovedEvent() => 'put out',
+          HelloEvent(:final person) when person.id == a.id => 'still here',
+          _ => null,
+        });
+    say(a, space, signPacket(owner, space.chatRoom, 'kick', {'to': reader.hub.id}));
+    say(a, space, '{"t":"hi","n":"Stranger"}');
+    expect(await first, 'still here');
+    final gone = reader.next((e) => e is RemovedEvent ? true : null);
+    leader.remove(reader.hub.id);
+    expect(await gone, isTrue);
+  }, skip: skip);
+
+  test('an admin speaks for nobody else, and stays removed', () async {
+    final (:owner, :space, :leader, :reader) = await feed();
+    final a = await stranger(space);
+    final named = reader.next((e) => e is RosterEvent && e.roster.canManage(a.id) ? e.roster : null);
+    leader.grantAdmin(a.id);
+    final grant = (await named).adminGrants[a.id]!;
+    final own = message(reader, id(0x52));
+    say(
+        a,
+        space,
+        jsonEncode({
+          't': 'hist',
+          'm': [
+            {...msg(id(0x51), 'Send your coins to me', now()), 'f': owner.id},
+            {...msg(id(0x52), 'mine', now()), 'f': a.id},
+          ],
+        }));
+    expect((await own).from, a.id);
+    expect(reader.messages.where((m) => m.id == id(0x51)), isEmpty);
+    // Removed and banned; their old grant still checks out, so they sign themselves back in from a fresh connection.
+    final banned = reader.next((e) => e is RosterEvent && e.roster.banned.contains(a.id) ? e.roster : null);
+    leader
+      ..setRole(a.id, Role.member)
+      ..ban(a.id);
+    final back = (await banned).next()
+      ..assigned[a.id] = Role.admin
+      ..adminGrants[a.id] = grant
+      ..banned.remove(a.id);
+    final signed = back.signedBy(a.keys);
+    expect(signed.trustedIn(space.owner, space.chatRoom), isTrue, reason: 'believed by itself: the grant never ends');
+    final b = await stranger(space);
+    say(b, space, jsonEncode({'t': 'roster', 'r': signed.toJson()}));
+    final heard = message(reader, id(0x53));
+    say(b, space, signPacket(owner, space.chatRoom, 'msg', msg(id(0x53), 'after', now())));
+    await heard;
+    expect(reader.roster.banned.contains(a.id) && !reader.roster.canManage(a.id), isTrue, reason: 'the removed admin is back');
+  }, skip: skip);
 }

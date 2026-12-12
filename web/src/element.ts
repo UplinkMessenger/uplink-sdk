@@ -79,6 +79,8 @@ export class UplinkChat extends HTMLElement {
   #drawSoon = false;
   readonly #mark = toHex(randomBytes(2));
   readonly #store = new model.Store(2000);
+  /** What the last connection's chat held, for the next one's: so a message's id stays its first writer's. */
+  #held: Message[] = [];
   readonly #typing = new model.Typing();
   #people = new Map<string, Person>();
   #shown = PAGE;
@@ -277,6 +279,7 @@ export class UplinkChat extends HTMLElement {
     clearTimeout(this.#retry);
     const chat = this.#chat;
     const hub = this.#hub;
+    if (chat) this.#held = chat.messages;
     this.#chat = null;
     this.#hub = null;
     chat?.close();
@@ -298,7 +301,8 @@ export class UplinkChat extends HTMLElement {
       return;
     }
     if (this.#space?.chatRoom !== space.chatRoom) {
-      this.#store.list().map((m) => m.id).forEach((id) => this.#store.drop(id));
+      this.#store.clear();
+      this.#held = [];
       this.#rowEls.clear();
       this.#ui.list.replaceChildren();
       this.#roster = null;
@@ -318,7 +322,7 @@ export class UplinkChat extends HTMLElement {
       const hub = await Hub.connect(url, this.#keys, model.deviceLabel(location.host, this.#mark));
       if (gen !== this.#gen) return void hub.close();
       this.#hub = hub;
-      const chat = await SpaceChat.open(hub, space, this.#name(), { roster: this.#roster });
+      const chat = await SpaceChat.open(hub, space, this.#name(), { roster: this.#roster, messages: this.#held });
       if (gen !== this.#gen) {
         chat.close();
         hub.close();
@@ -328,7 +332,11 @@ export class UplinkChat extends HTMLElement {
       this.#roster = chat.roster;
       this.#tries = 0;
       chat.on((e) => this.#heard(e, gen));
-      for (const m of chat.messages) this.#store.add(m);
+      // What it heard as it opened, before anyone listened: gone, edited, new.
+      const now = chat.messages;
+      const ids = new Set(now.map((m) => m.id));
+      for (const m of this.#held) if (!ids.has(m.id)) this.#store.drop(m.id, m.from);
+      for (const m of now) if (!this.#store.add(m) && m.edited !== null) this.#store.edit(m.id, m.from, m.text, m.edited);
       for (const p of chat.people) this.#people.set(p.id, p);
       this.#setState(this.#roster.banned.has(hub.id) ? 'banned' : 'open');
       this.dispatchEvent(new CustomEvent('uplink-ready', { detail: { id: hub.id, space: space.name } }));
@@ -354,10 +362,10 @@ export class UplinkChat extends HTMLElement {
         this.dispatchEvent(new CustomEvent('uplink-message', { detail: { message: e.message } }));
         break;
       case 'edited':
-        if (this.#store.edit(e.id, e.text)) this.#draw();
+        if (this.#store.edit(e.id, e.from, e.text)) this.#draw();
         break;
       case 'deleted':
-        if (this.#store.drop(e.id)) this.#dropped(e.id);
+        if (this.#store.drop(e.id, e.from)) this.#dropped(e.id);
         break;
       case 'released':
         // One's own, let through by a moderator: no longer marked held.
@@ -804,7 +812,7 @@ export class UplinkChat extends HTMLElement {
         }
         try {
           this.#chat?.delete(id);
-          if (this.#store.drop(id)) this.#dropped(id);
+          if (this.#store.drop(id, this.#store.get(id)?.from ?? '')) this.#dropped(id);
         } catch (err) {
           this.#fail(err);
         }
@@ -997,7 +1005,7 @@ export class UplinkChat extends HTMLElement {
     try {
       if (this.#editing) {
         chat.edit(this.#editing, text);
-        this.#store.edit(this.#editing, text);
+        this.#store.edit(this.#editing, this.#hub?.id ?? '', text);
         this.#editing = null;
         this.#draw();
       } else {

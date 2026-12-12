@@ -8,7 +8,7 @@
  *   can pass it on (the hub keeps only a room's newest packets).
  */
 import { type Keys, fromHex, idOf, sha256, toHex, utf8, verify } from './crypto.ts';
-import { stringify } from './json.ts';
+import { isObject, stringify } from './json.ts';
 import type { Roster } from './roster.ts';
 import { TIME_MOST, intIn, timeOf } from './text.ts';
 import { type AutomodRules, automodRulesJson, automodRulesOf } from './automod.ts';
@@ -100,7 +100,7 @@ export class SpaceAutomod {
     if (!j || typeof j !== 'object') return null;
     const o = j as Json;
     if (intIn(o.v, 1, TIME_MOST) === null || typeof o.by !== 'string' || !hexKey(o.k) || !hexSig(o.s)) return null;
-    if (!o.r || typeof o.r !== 'object') return null;
+    if (!isObject(o.r) && !Array.isArray(o.r)) return null;
     // An epoch is above 0 and signed, or not there at all.
     if ((o.e !== undefined || o.es !== undefined) && (intIn(o.e, 1, TIME_MOST) === null || !hexSig(o.es))) return null;
     return new SpaceAutomod(

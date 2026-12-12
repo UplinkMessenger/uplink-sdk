@@ -31,16 +31,22 @@ A message or edit dated more than 5 minutes after the reader's clock is dropped.
 
 `-0` is not an integer.
 
+A key or a point is 33 bytes, the first `02` or `03`; SEC 1's other spellings (`04`, `05`) are no key here.
+
 ## JSON
 
 A packet is UTF-8 JSON (RFC 8259) and nothing after it; a string with half a surrogate pair (`"\ud800"`) is not JSON
-here. Objects and arrays nest at most 64 deep in a packet and at most 48 in a message (its own object counted), so that
+here. A number too large for a double (`1e999`) isn't either. Objects and arrays nest at most 64 deep in a packet, counted in
+its text (a value said again under the same key counts though it is gone once read), and at most 48 in a message (its own object counted), so that
 no message makes the history it is handed on in unreadable. Anything else is not read, and a library refuses to send it.
 
 ## Rosters
 
 Every id a roster names (the keys of `a` and `g`, the entries of `b` and `m`) is 32 lowercase hex digits, every
-value in `a` and `g` a string; otherwise it is not a roster. `o` is empty or 66 lowercase hex digits.
+value in `a` and `g` a string; otherwise it is not a roster. A role's permissions are strings. Its fields that a library
+doesn't know are signed with the rest, so they hold only what every library writes again alike: strings, `true`, `false`,
+`null`, whole numbers of 2^53 − 1 at most either way, and lists and objects of those, no key a whole number (`"7"`);
+otherwise it is not a roster. `o` is empty or 66 lowercase hex digits.
 
 **Form 2** (written by every library in every space but one that has a signed form-1 roster, below) names its space and its epoch. Its JSON has, after `n`:
 `"rm"`: the space's chat room (32 hex), `"sv": 2`, `"e"`: the epoch, and where `e > 0`, `"es"`: the owner's
@@ -58,8 +64,20 @@ signature (128 hex) over `ghost-hangout epoch v2|<owner hex>|<room>|<e>`.
 **Form 1** (the app's, until it writes form 2) is read as before: `ghost-hangout roster|<json>`, grants
 `ghost-hangout admin|<owner>|<id>`, no room, epoch 0.
 
+The owner, and an admin who isn't banned, may change the roster.
+
 A roster replaces the one held where it is believed and `(e, v)` is greater, compared epoch first; a form-1 roster
-never replaces a signed form-2 one. In a space that already has a signed form-1 roster the libraries go on writing form 1,
+never replaces a signed form-2 one. Within one epoch of form 2, besides:
+
+- one with a greater `v` is taken only where the roster **held** lets its signer change the roster. The owner's grant to
+  an admin doesn't end, so without this an admin the owner removed could put themselves back;
+- the owner's own (the epoch's first; only the owner names admins) takes the place of the one held whatever its `v`,
+  where it doesn't let the signer of the one held change the roster.
+
+What this doesn't do: whoever holds no roster of the epoch yet and hears a removed admin's first believes it until the
+owner's own is heard. In form 1 only `v` is compared, as in the app.
+
+In a space that already has a signed form-1 roster the libraries go on writing form 1,
 since the app made it and reads nothing else yet: such a space has no epochs and its admins' grants name no space until
 the app writes form 2 and its owner signs one.
 
@@ -79,7 +97,13 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
 - **Unsigned** packets (no `sg`) are read as before, their writer the one the hub says sent them.
 - A signed packet whose writer is banned is dropped, whoever sent it on.
 - A signed message is edited only by a signed edit from its writer, deleted only by a signed deletion.
-- An edit is taken only where its `ed` is later than the message's last edit.
+- An edit is taken only where its `ed` is later than the message's last edit, and only of words: a poll (`pl`), a
+  sticker (`st`), a plugin's note (`pn`) and a voice message (`vo` 1) aren't edited.
+- An edit or a deletion of a message that isn't here is passed over, not kept for it.
+- A kick is taken only from whoever signed it: nobody hands one on, so one the hub says came from anyone else is an old
+  one said again.
+- A message's id says nothing of who it belongs to. An event of an edit or a deletion names the message's writer, and
+  whoever keeps a list of their own (over a reconnect, say) changes only a message of that writer's.
 
 ## History
 
@@ -89,8 +113,9 @@ know `p`. A reader:
 
 - takes an entry with `p` (a signed `msg` or `edit`; nothing else) as it would that packet said live. A message that
   was edited goes as its packet and then, in an entry of its own, its latest signed edit's;
-- takes an entry without `p` (unsigned) only from an answerer who may manage the space (its owner or an admin): from
-  anyone else the writer it names is only that answerer's word.
+- takes an entry without `p` (unsigned) only where the writer it names is the answerer, as the app does: any other is
+  only the answerer's word, the owner's and an admin's too. So what the app's people wrote comes to a newcomer from the
+  hub, which keeps a room's newest packets, or from whoever wrote it.
 
 An entry over 64,000 bytes is left out (a packet grows when it is written as a string in `p`, and the hub closes whoever
 sends more than it takes).

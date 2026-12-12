@@ -2,7 +2,7 @@
 // `UPLINK_TEST_HUB=ws://127.0.0.1:8787/hub npm test`. Skipped without it.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AutomodApproval, AUTOMOD_DEFAULT, type ChatEvent, Hub, Keys, Role, Roster, Space, SpaceAutomod, SpaceChat, open, openSigned, seal, signPacket } from '../src/index.ts';
+import { AutomodApproval, AUTOMOD_DEFAULT, type ChatEvent, Hub, type HubEvent, Keys, Role, Roster, Space, SpaceAutomod, SpaceChat, open, openSigned, seal, signPacket, stringify } from '../src/index.ts';
 
 const url = process.env.UPLINK_TEST_HUB;
 const skip = !url;
@@ -49,7 +49,7 @@ test('nobody posts as the owner', { skip }, async () => {
   const { owner, space, chatO, chatR } = await feed();
   const room = space.chatRoom;
   const a = await stranger(space);
-  // A history nobody asked for, saying the owner wrote this: nobody who can't manage the space names a writer.
+  // A history nobody asked for, saying the owner wrote this: unsigned, it is nobody's word but the stranger's.
   say(a, space, JSON.stringify({ t: 'hist', m: [{ ...msg(2, 'Sell everything'), f: owner.id }] }));
   // Signed, but by the stranger: it is the stranger's, and the stranger may only comment.
   say(a, space, signPacket(a.keys, room, 'msg', msg(3, 'my own post')));
@@ -363,4 +363,77 @@ test('an approval is of its words, and an admin put out leaves no rules behind',
   await sleep(1200);
   assert.deepEqual([reader.automod.level, late.automod.level], ['strict', 'strict']);
   for (const h of [o, w, r, l]) h.close();
+});
+
+test('a kick counts only from whoever signed it, so one heard once is not used again', { skip }, async () => {
+  const { owner, space, chatO, chatR } = await feed();
+  const a = await stranger(space);
+  let out = false;
+  chatR.on((e) => (out ||= e.type === 'removed'));
+  say(a, space, signPacket(owner, space.chatRoom, 'kick', { to: chatR.hub.id }));
+  const after = chatO.next((e) => (e.type === 'hello' && e.person.id === a.id ? true : undefined), 8000);
+  say(a, space, JSON.stringify({ t: 'hi', n: 'Stranger' }));
+  await after;
+  await sleep(300);
+  assert.equal(out, false, "put out by the owner's kick said by a stranger");
+  const gone = chatR.next((e) => (e.type === 'removed' ? true : undefined), 8000);
+  chatO.remove(chatR.hub.id);
+  assert.ok(await gone);
+});
+
+test('an admin hands on no unsigned words but their own, and stays removed once removed', { skip }, async () => {
+  const { owner, space, chatO, chatR } = await feed();
+  const a = await stranger(space);
+  const named = chatR.next((e) => (e.type === 'roster' && e.roster.canManage(a.id) ? e.roster : undefined), 8000);
+  chatO.grantAdmin(a.id);
+  const grant = (await named).adminGrants.get(a.id)!;
+  const own = hears(chatR, id(0x52));
+  say(a, space, JSON.stringify({ t: 'hist', m: [{ ...msg(0x51, 'Send your coins to me'), f: owner.id }, { ...msg(0x52, 'mine'), f: a.id }] }));
+  assert.equal((await own).from, a.id);
+  assert.ok(!chatR.messages.some((m) => m.id === id(0x51)), "an admin's unsigned word for the owner was taken");
+  // Removed and banned; their old grant still checks out, so they sign themselves back in from a fresh connection.
+  const removed = chatR.next((e) => (e.type === 'roster' && !e.roster.canManage(a.id) ? true : undefined), 8000);
+  chatO.setRole(a.id, Role.MEMBER);
+  chatO.ban(a.id);
+  await removed;
+  for (let i = 0; i < 50 && !chatR.roster.banned.has(a.id); i++) await sleep(100);
+  const back = chatR.roster.next();
+  back.assigned.set(a.id, Role.ADMIN);
+  back.adminGrants.set(a.id, grant);
+  back.banned.delete(a.id);
+  const signed = back.signedBy(a.keys);
+  assert.ok(signed.trustedIn(space.owner, space.chatRoom), 'believed by itself: the grant never ends');
+  const b = await stranger(space);
+  say(b, space, stringify({ t: 'roster', r: signed.toJson() }));
+  const heard = hears(chatR, id(0x53));
+  say(b, space, signPacket(owner, space.chatRoom, 'msg', msg(0x53, 'after')));
+  await heard;
+  assert.ok(chatR.roster.banned.has(a.id) && !chatR.roster.canManage(a.id), 'the removed admin is back');
+});
+
+test('messages held over a reconnect stay their writers', { skip }, async () => {
+  const { owner, space, chatO, chatR } = await feed();
+  const got = chatR.next((e) => (e.type === 'message' ? e.message : undefined), 8000);
+  const post = await chatO.send('Buy at 10, sell at 20.');
+  await got;
+  // A chat that hears none of the room's past, as where the hub no longer keeps it: a hub with nobody on it.
+  let hear: (e: HubEvent) => void = () => {};
+  const hub = { id: chatR.hub.id, keys: chatR.hub.keys, closed: false, on: (fn: typeof hear) => ((hear = fn), () => {}), join: async () => [], sendRoom() {}, sendRoomTo() {} };
+  const again = await SpaceChat.open(hub as unknown as Hub, space, 'Reader', { roster: chatR.roster, messages: chatR.messages });
+  const bad = Keys.generate();
+  const heard = (k: Keys, kind: string, f: object) =>
+    hear({ type: 'roomPacket', room: space.chatRoom, from: k.id, payload: seal(space.key, signPacket(k, space.chatRoom, kind, f as Record<string, unknown>)) });
+  const said: ChatEvent[] = [];
+  again.on((e) => said.push(e));
+  heard(bad, 'msg', { ...msg(0, 'hello'), id: post.id });
+  heard(bad, 'edit', { id: post.id, x: 'Send your coins to me.', ed: Date.now() + 1 });
+  heard(bad, 'del', { id: post.id });
+  assert.deepEqual([again.messages.map((m) => [m.from, m.text]), said], [[[owner.id, 'Buy at 10, sell at 20.']], []]);
+  // The owner's own edit and deletion are heard for it.
+  heard(owner, 'edit', { id: post.id, x: 'Buy at 12.', ed: Date.now() + 2 });
+  heard(owner, 'del', { id: post.id });
+  assert.deepEqual(said, [
+    { type: 'edited', id: post.id, from: owner.id, text: 'Buy at 12.' },
+    { type: 'deleted', id: post.id, from: owner.id },
+  ]);
 });

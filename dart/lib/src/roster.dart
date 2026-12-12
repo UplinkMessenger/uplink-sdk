@@ -136,7 +136,14 @@ class Role {
     if (j is! Map<String, Object?>) return null;
     final id = j['id'], n = j['n'], r = intIn(j['r'], -2147483648, 2147483647), p = j['p'];
     if (id is! String || n is! String || r == null || p is! List) return null;
-    final names = [for (final x in p) x is String ? x : jsonEncode(x)];
+    if (p.any((x) => x is! String)) return null;
+    final names = p.cast<String>();
+    final rest = {
+      for (final e in j.entries)
+        if (!const {'id', 'n', 'p', 'r', 'c'}.contains(e.key)) e.key: e.value,
+    };
+    // What a newer build wrote is signed with the rest, so it is read only where every library writes it alike.
+    if (rest.entries.any((e) => isIndex(e.key) || !sameEverywhere(e.value))) return null;
     final c = j['c'];
     return Role(
       id: id,
@@ -145,10 +152,7 @@ class Role {
       perms: names.map(Perm.of).whereType<Perm>(),
       extra: names.where((x) => Perm.of(x) == null).toList(),
       color: c is String && RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(c) ? c.toLowerCase() : null,
-      rest: {
-        for (final e in j.entries)
-          if (!const {'id', 'n', 'p', 'r', 'c'}.contains(e.key)) e.key: e.value,
-      },
+      rest: rest,
     );
   }
 
@@ -285,7 +289,7 @@ class Roster {
   }
 
   /// Whether [id] may change the roster.
-  bool canManage(String id) => isOwner(id) || (hasOwner && roleOf(id).id == Role.admin);
+  bool canManage(String id) => isOwner(id) || (hasOwner && !banned.contains(id) && roleOf(id).id == Role.admin);
 
   /// Whether [actor] is above [target].
   bool outranks(String actor, String target) {
@@ -442,6 +446,19 @@ class Roster {
   bool newerThan(Roster held) {
     if (held.room != null && held.sig != null && room == null) return false;
     return epoch != held.epoch ? epoch > held.epoch : version > held.version;
+  }
+
+  /// Whether a reader who holds [held] takes this roster in its place (both believed): where it is newer ([newerThan])
+  /// and, within one epoch of form 2, where [held] lets its signer change the roster. An admin's grant from the owner
+  /// doesn't end, so without this one the owner removed could put themselves back.
+  ///
+  /// The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own
+  /// takes the place of one, whatever its version, whose signer it doesn't let change it.
+  bool replaces(Roster held) {
+    final by = this.by, heldBy = held.by;
+    if (by == null || heldBy == null || room == null || held.room == null || epoch != held.epoch) return newerThan(held);
+    if (version > held.version) return held.canManage(by);
+    return isOwner(by) && !canManage(heldBy);
   }
 
   Roster clone() => Roster(

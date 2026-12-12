@@ -116,7 +116,7 @@ async fn nobody_posts_as_the_owner() {
     let (owner, space, chat_o, chat_r, _o, _r) = feed(&url).await;
     let mut rx = chat_r.events();
     let a = stranger(&url, &space).await;
-    // A history nobody asked for, saying the owner wrote this: nobody who can't manage the space names a writer.
+    // A history nobody asked for, saying the owner wrote this: unsigned, it is nobody's word but the stranger's.
     say(&a, &space, &json!({"t": "hist", "m": [{"id": id(2), "x": "Sell everything", "at": now(), "n": "Leader", "f": owner.id()}]}).to_string());
     // Signed, but by the stranger: it is the stranger's, and the stranger may only comment.
     say(
@@ -530,4 +530,88 @@ fn the_automods_versions_and_times_are_whole_numbers_every_library_holds() {
             "{r}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kick_counts_only_from_whoever_signed_it() {
+    let Some(url) = hub_url() else { return };
+    let (owner, space, chat_o, chat_r, _o, r) = feed(&url).await;
+    let a = stranger(&url, &space).await;
+    let mut rx = chat_r.events();
+    let kick = json!({"to": r.id()}).as_object().unwrap().clone();
+    say(
+        &a,
+        &space,
+        &sign_packet(&owner, &space.chat_room(), "kick", kick),
+    );
+    say(&a, &space, r#"{"t":"hi","n":"Stranger"}"#);
+    // The stranger's hello, said after it, comes to a reader who is still there.
+    let first = until(&mut rx, 8, |e| match e {
+        ChatEvent::Removed { .. } => Some("put out"),
+        ChatEvent::Hello(p) if p.id == a.id() => Some("still here"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(first, Some("still here"));
+    chat_o.remove(r.id()).unwrap();
+    let gone = until(&mut rx, 8, |e| {
+        matches!(e, ChatEvent::Removed { .. }).then_some(())
+    });
+    assert!(gone.await.is_some(), "the owner's own kick");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_admin_speaks_for_nobody_else_and_stays_removed() {
+    let Some(url) = hub_url() else { return };
+    let (owner, space, chat_o, chat_r, _o, _r) = feed(&url).await;
+    let a = stranger(&url, &space).await;
+    let mut rx = chat_r.events();
+    chat_o.grant_admin(a.id()).unwrap();
+    let grant = until(&mut rx, 8, |e| match e {
+        ChatEvent::Roster(r) if r.can_manage(a.id()) => r.admin_grants.get(a.id()).cloned(),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    let mut theirs = msg(&id(0x51), "Send your coins to me", now());
+    theirs.insert("f".into(), owner.id().into());
+    let mut own = msg(&id(0x52), "mine", now());
+    own.insert("f".into(), a.id().into());
+    say(
+        &a,
+        &space,
+        &json!({"t": "hist", "m": [theirs, own]}).to_string(),
+    );
+    assert_eq!(message(&mut rx, &id(0x52)).await.unwrap().from, a.id());
+    assert!(chat_r.messages().iter().all(|m| m.id != id(0x51)));
+    // Removed and banned; their old grant still checks out, so they sign themselves back in from a fresh connection.
+    chat_o.set_role(a.id(), Role::MEMBER).unwrap();
+    chat_o.ban(a.id()).unwrap();
+    until(&mut rx, 8, |e| match e {
+        ChatEvent::Roster(r) if r.banned.contains(a.id()) => Some(()),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    let mut back = chat_r.roster().next();
+    back.assigned.insert(a.id().into(), Role::ADMIN.into());
+    back.admin_grants.insert(a.id().into(), grant);
+    back.banned.remove(a.id());
+    let signed = back.signed_by(a.keys());
+    assert!(signed.trusted_in(&space.owner, &space.chat_room()));
+    let b = stranger(&url, &space).await;
+    say(
+        &b,
+        &space,
+        &json!({"t": "roster", "r": signed.to_json()}).to_string(),
+    );
+    let after = msg(&id(0x53), "after", now());
+    say(
+        &b,
+        &space,
+        &sign_packet(&owner, &space.chat_room(), "msg", after),
+    );
+    assert!(message(&mut rx, &id(0x53)).await.is_some());
+    let r = chat_r.roster();
+    assert!(r.banned.contains(a.id()) && !r.can_manage(a.id()));
 }

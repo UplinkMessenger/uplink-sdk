@@ -8,7 +8,7 @@
 //! History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
 //! joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
 //! answers (`hist`), so one copy comes back, not one from each. A signed message in an answer is read by its own
-//! signature; an unsigned one only from an answerer who may manage the space.
+//! signature; an unsigned one only as the answerer's own.
 //!
 //! The automod (`automod/README.md`, [crate::automod]) looks at each message heard: what it would hold or block is kept
 //! out of the timeline, in [SpaceChat::held], until a moderator lets it through ([SpaceChat::approve]); names it finds
@@ -86,7 +86,7 @@ pub fn open_signed(clear: &str, kind: &str, room: &str) -> Option<(Value, String
     let rest = clear.strip_prefix(&format!("{{\"t\":\"{kind}\",\"sg\":\""))?;
     let sig = rest.get(..128).filter(|s| text::is_hex(s, 128))?;
     let body = format!("{{{}", rest[128..].strip_prefix("\",")?);
-    let fields: Value = serde_json::from_str(&body).ok()?;
+    let fields = text::read_json(&body)?;
     let o = fields.as_object()?;
     if o.contains_key("t") || o.contains_key("sg") {
         return None;
@@ -173,6 +173,13 @@ pub struct HeldMessage {
 }
 
 impl Message {
+    /// Whether its words can be edited: words only, never a poll, a sticker, a plugin's note or a voice message. Only
+    /// its writer edits it.
+    pub fn editable(&self) -> bool {
+        !["pl", "st", "pn"].iter().any(|k| self.raw.get(k).is_some())
+            && text::int_in(self.raw.get("vo"), 1, 1).is_none()
+    }
+
     /// As said in the room: who wrote it is not in it, since the hub says who sent it.
     pub fn to_json(&self) -> Value {
         let mut m = json!({"id": self.id, "x": self.text, "at": self.at, "n": self.name});
@@ -292,10 +299,15 @@ pub struct Person {
 pub enum ChatEvent {
     /// A message, new or caught up on.
     Message(Message),
-    /// A message was edited.
-    Edited { id: String, text: String },
-    /// A message was taken away.
-    Deleted { id: String },
+    /// A message was edited; `from` is its writer. Whoever keeps messages of their own changes theirs only where the
+    /// writer is the same: an id says nothing of who it belongs to.
+    Edited {
+        id: String,
+        from: String,
+        text: String,
+    },
+    /// A message was taken away; `from` is its writer, as for [ChatEvent::Edited].
+    Deleted { id: String, from: String },
     /// Someone said who they are.
     Hello(Person),
     /// Someone left.
@@ -525,7 +537,9 @@ impl State {
         let _ = ev.send(ChatEvent::Message(m));
         if is_post {
             for c in self.unwait(&id) {
-                if self.roster.can(&c.from, Perm::Comment) {
+                // Another's may have come under its id while it waited.
+                let here = self.by_id.contains_key(&c.id) || self.held.contains_key(&c.id);
+                if !here && self.roster.can(&c.from, Perm::Comment) {
                     self.consider(c, ev);
                 }
             }
@@ -709,13 +723,15 @@ impl State {
 
     /// Takes a message away, held or shown.
     fn drop_id(&mut self, id: &str, ev: &broadcast::Sender<ChatEvent>) {
-        if self.held.remove(id).is_some() {
-            let _ = ev.send(ChatEvent::Deleted { id: id.into() });
-            return;
-        }
-        if let Some(k) = self.by_id.remove(id) {
-            self.messages.remove(&k);
-            let _ = ev.send(ChatEvent::Deleted { id: id.into() });
+        let gone = match self.held.remove(id) {
+            Some((_, h)) => Some(h.message),
+            None => self.by_id.remove(id).and_then(|k| self.messages.remove(&k)),
+        };
+        if let Some(m) = gone {
+            let _ = ev.send(ChatEvent::Deleted {
+                id: id.into(),
+                from: m.from,
+            });
         }
     }
 }
@@ -757,7 +773,7 @@ impl SpaceChat {
             Roster::first_in(&space.owner, space.kind, &room)
         };
         let roster = match held {
-            Some(r) if r.newer_than(&first) && r.trusted_in(&space.owner, &room) => r,
+            Some(r) if r.replaces(&first) && r.trusted_in(&space.owner, &room) => r,
             _ => first,
         };
         let state = State::new(hub.id(), name, space.clone(), roster);
@@ -1144,6 +1160,9 @@ impl SpaceChat {
             if m.from != s.me {
                 return Err(Error::NotAllowed("only its writer edits a message"));
             }
+            if !m.editable() {
+                return Err(Error::NotAllowed("only a message's words can be edited"));
+            }
             let verdict = if s.exempt(&s.me) {
                 None
             } else {
@@ -1225,7 +1244,7 @@ impl SpaceChat {
                 s.roster.clone(),
             )
         };
-        if !next.trusted_in(&owner, &room) || !next.newer_than(&held) {
+        if !next.trusted_in(&owner, &room) || !next.replaces(&held) {
             return Err(Error::NotAllowed("that roster would not be believed"));
         }
         self.say(json!({"t": "roster", "r": next.to_json()}), true, None)?;
@@ -1356,12 +1375,9 @@ impl SpaceChat {
         let Ok(clear) = String::from_utf8(clear) else {
             return;
         };
-        let Ok(m) = serde_json::from_str::<Value>(&clear) else {
+        let Some(m) = text::read_json(&clear) else {
             return;
         };
-        if text::depth(&m) > text::DEPTH_MOST {
-            return;
-        }
         if let Some(to) = m["to"].as_str() {
             if to != me {
                 return;
@@ -1426,11 +1442,10 @@ impl SpaceChat {
                 }
             }
             "hist" => {
-                let from_manager = roster.can_manage(sender);
                 for j in m["m"].as_array().into_iter().flatten() {
                     if let Some(p) = j["p"].as_str() {
                         // Signed: read as it would be said live, by its own signature.
-                        let Ok(inner) = serde_json::from_str::<Value>(p) else {
+                        let Some(inner) = text::read_json(p) else {
                             continue;
                         };
                         if inner.get("sg").is_some()
@@ -1440,11 +1455,12 @@ impl SpaceChat {
                         }
                         continue;
                     }
-                    // Unsigned: the writer it names is only the answerer's word, taken from who may manage the space.
-                    let Some(f) = j["f"].as_str().filter(|_| from_manager) else {
+                    // Unsigned: only the answerer's own, as if they said it now. Whoever else it names (the owner)
+                    // would be theirs to make up, an admin's too.
+                    if j["f"] != sender {
                         continue;
-                    };
-                    if let Some(msg) = Message::from_json(j, f) {
+                    }
+                    if let Some(msg) = Message::from_json(j, sender) {
                         self.state.lock().unwrap().take(msg, &self.events);
                     }
                 }
@@ -1460,9 +1476,10 @@ impl SpaceChat {
                 }
                 let text = text::cut(x, WORDS_MOST);
                 let mut s = self.state.lock().unwrap();
-                // Only a later edit by its writer, and only a signed one of a signed message.
+                // Only a later edit by its writer, of words, and only a signed one of a signed message.
                 let change = |msg: &mut Message| {
                     let ok = msg.from == writer
+                        && msg.editable()
                         && (signed || !msg.signed)
                         && at > msg.edited.unwrap_or(0);
                     if ok {
@@ -1508,6 +1525,7 @@ impl SpaceChat {
                 } else {
                     let _ = self.events.send(ChatEvent::Edited {
                         id: id.into(),
+                        from: msg.from,
                         text,
                     });
                 }
@@ -1532,12 +1550,14 @@ impl SpaceChat {
             "roster" => {
                 let owner = self.state.lock().unwrap().space.owner.clone();
                 if let Some(r) = Roster::from_json(&m["r"]) {
-                    if r.newer_than(&roster) && r.trusted_in(&owner, room) {
+                    if r.replaces(&roster) && r.trusted_in(&owner, room) {
                         self.take_roster(r);
                     }
                 }
             }
-            "kick" if m["to"] == me => {
+            // Only from whoever signed it, as the hub says: nobody hands a kick on, so one that comes from anyone else is
+            // an old one said again.
+            "kick" if m["to"] == me && writer == sender => {
                 if roster.can(&writer, Perm::RemoveMembers) && roster.outranks(&writer, me) {
                     let _ = self.events.send(ChatEvent::Removed {
                         banned: roster.banned.contains(me),

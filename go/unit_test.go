@@ -222,27 +222,16 @@ func TestMessagesAreKeptInOrder(t *testing.T) {
 	}
 }
 
-func TestAnEditOrDeletionBeforeItsMessageWaitsForIt(t *testing.T) {
+func TestALaterCopyChangesNothing(t *testing.T) {
 	c := bareChat("me", FirstRoster("", KindText))
-	c.pendingEdits[pendingKey{"m1", "writer", false}] = pendingEdit{"edited words", 50, ""}
-	c.pendingEdits[pendingKey{"m2", "someone else", true}] = pendingEdit{"not theirs", 50, ""}
-	c.pendingDeletes[pendingKey{"m3", "someone else", true}] = true
-	c.pendingDeletes[pendingKey{"m3", "writer", false}] = true
-	c.pendingDeletes[pendingKey{"m4", "someone else", true}] = true
-	for _, id := range []string{"m1", "m2", "m3", "m4"} {
+	for _, id := range []string{"m1", "m2"} {
 		c.take(msg(id, "writer", "words", 10))
+	}
+	if held := c.byID["m1"]; !held.edit("writer", false, wordsEdit{"edited words", 50, ""}) {
+		t.Error("m1 not edited")
 	}
 	if m, _ := c.Message("m1"); m.Text != "edited words" || m.Edited != 50 {
 		t.Errorf("m1: %+v", m)
-	}
-	if m, _ := c.Message("m2"); m.Text != "words" {
-		t.Errorf("m2 edited by someone else: %+v", m)
-	}
-	if _, ok := c.Message("m3"); ok {
-		t.Error("m3 shown after its writer deleted it")
-	}
-	if _, ok := c.Message("m4"); !ok {
-		t.Error("m4 deleted by someone who may not")
 	}
 	// A history hands on the words as they are now.
 	held := c.byID["m1"]
@@ -260,8 +249,8 @@ func TestAnEditOrDeletionBeforeItsMessageWaitsForIt(t *testing.T) {
 	}
 }
 
-// What is held for a signed message changes it only where it is signed too, and a history hands on its packets.
-func TestWhatWaitsForASignedMessageIsSigned(t *testing.T) {
+// A signed message is changed only by what is signed too, and a history hands on its packets.
+func TestASignedMessageIsChangedOnlyBySignedPackets(t *testing.T) {
 	owner, _ := GenerateKeys()
 	space := CreateSpace("Held", owner)
 	writer, _ := GenerateKeys()
@@ -275,11 +264,18 @@ func TestWhatWaitsForASignedMessageIsSigned(t *testing.T) {
 	}
 	sign := func(kind string, fields Obj) string { return SignPacket(writer, c.room, kind, fields) }
 	edit := sign("edit", Obj{{"id", "m1"}, {"x", "signed edit"}, {"ed", 20}})
+	del := sign("del", Obj{{"id", "m1"}})
+	first := sign("msg", Obj{{"id", "m1"}, {"x", "first words"}, {"at", 10}, {"n", "W"}})
+	// Heard before the message they change, an edit and a deletion are passed over, as in the other libraries.
+	say("hub", edit)
+	say("hub", del)
+	say("hub", first)
+	if m, ok := c.Message("m1"); !ok || m.Text != "first words" || m.EditPacket != "" {
+		t.Fatalf("m1, changed before it came: %+v", m)
+	}
 	say("hub", edit)
 	say(writer.ID(), `{"t":"edit","id":"m1","x":"the relay's edit","ed":30}`)
 	say(writer.ID(), `{"t":"del","id":"m1"}`)
-	first := sign("msg", Obj{{"id", "m1"}, {"x", "first words"}, {"at", 10}, {"n", "W"}})
-	say("hub", first)
 	m, ok := c.Message("m1")
 	if !ok || m.Text != "signed edit" || m.From != writer.ID() || !m.Signed || m.Packet != first || m.EditPacket != edit {
 		t.Fatalf("m1: %+v", m)
@@ -311,10 +307,9 @@ func TestWhatWaitsForASignedMessageIsSigned(t *testing.T) {
 		t.Errorf("a banned writer's edit taken: %q", m.Text)
 	}
 	c.roster.Banned = map[string]bool{}
-	say("hub", sign("del", Obj{{"id", "m2"}}))
-	say("hub", sign("msg", Obj{{"id", "m2"}, {"x", "taken back"}, {"at", 11}}))
-	if _, ok := c.Message("m2"); ok {
-		t.Error("m2 shown after its writer deleted it")
+	say("hub", del)
+	if _, ok := c.Message("m1"); ok {
+		t.Error("m1 shown after its writer deleted it")
 	}
 }
 
@@ -343,7 +338,7 @@ func TestAMessageNestsNoDeeperThanAHistoryCanCarry(t *testing.T) {
 func TestAHistorySaysTheWordsAsLastEdited(t *testing.T) {
 	m := Message{ID: "m1", Text: "first", At: 1, From: "w", Embeds: []Embed{{Kind: "trade", Title: "BTC"}}}
 	m.Raw = m.JSON()
-	m.edit("w", false, pendingEdit{"second", 5, ""})
+	m.edit("w", false, wordsEdit{"second", 5, ""})
 	st := m.stored()[0]
 	if back, ok := MessageFromJSON(st, "w"); !ok || back.Text != "second" || back.Edited != 5 || st.Get("x") != "BTC\nsecond" {
 		t.Errorf("%s", JSON(st))
@@ -441,22 +436,20 @@ func TestAHistoryIsHeldToTheRoster(t *testing.T) {
 	hist := Obj{{"t", "hist"}, {"to", "me"}, {"m", []any{
 		Obj{{"id", "aaaaaaaaaaaaaaaa"}, {"x", "from the banned"}, {"at", uint64(1)}, {"f", "bad"}},
 		Obj{{"id", "bbbbbbbbbbbbbbbb"}, {"x", "from a member"}, {"at", uint64(2)}, {"f", "member"}},
+		Obj{{"id", "cccccccccccccccc"}, {"x", "from the owner"}, {"at", uint64(3)}, {"f", owner.ID()}},
 	}}}
 	sealed, err := Seal(space.Key(), JSON(hist))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Unsigned words are believed only from who may manage the space, and held to the roster all the same.
+	// Unsigned words are believed only as the answerer's own, whoever the answerer is, and held to the roster too.
 	c.heard("answerer", sealed)
 	if n := len(c.Messages()); n != 0 {
 		t.Errorf("%d unsigned messages taken from just anyone's history", n)
 	}
 	c.heard(owner.ID(), sealed)
-	if _, ok := c.Message("aaaaaaaaaaaaaaaa"); ok {
-		t.Error("a banned writer's words taken from a history")
-	}
-	if _, ok := c.Message("bbbbbbbbbbbbbbbb"); !ok {
-		t.Error("a member's words not taken from a history")
+	if got := c.Messages(); len(got) != 1 || got[0].ID != "cccccccccccccccc" {
+		t.Errorf("not the answerer's own words alone: %+v", got)
 	}
 }
 

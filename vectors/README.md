@@ -14,3 +14,6 @@ JSON text with whether it is read: what is a roster, a message or a card's link 
 `refuse.json` holds what every library must refuse: private keys that are not 64 hex digits or not a number on the
 curve, points that are not a compressed point on the curve, signatures and sealed packets that are bent, cut or of the
 wrong length. Every language's library has a test that reads it (`refuse` in each test folder).
+
+Its `signed` part is signed packets to refuse, `role_reads` roles with whether they are read, and `roster_order` signed
+rosters with which takes another's place (an admin who was removed or banned and signs on doesn't come back).

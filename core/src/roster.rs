@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 
 use crate::crypto::{self, Keys};
 use crate::space::SpaceKind;
-use crate::text::{int_in, is_hex, is_id, VERSION_MOST};
+use crate::text::{int_in, is_hex, is_id, is_index, same_everywhere, VERSION_MOST};
 
 /// What a role lets someone do. The order is the app's, and is the order a role's list is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -174,11 +174,15 @@ impl Role {
             .get("p")?
             .as_array()?
             .iter()
-            .map(|p| match p {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            })
-            .collect();
+            .map(|p| p.as_str().map(String::from))
+            .collect::<Option<_>>()?;
+        // What a newer build wrote is signed with the rest, so it is read only where every library writes it alike.
+        let known = |k: &str| ["id", "n", "p", "r", "c"].contains(&k);
+        if o.iter()
+            .any(|(k, v)| !known(k) && (is_index(k) || !same_everywhere(v)))
+        {
+            return None;
+        }
         let c = o.get("c").and_then(|c| c.as_str()).filter(|c| {
             c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
         });
@@ -195,7 +199,7 @@ impl Role {
             color: c.map(|c| c.to_lowercase()),
             rest: o
                 .iter()
-                .filter(|(k, _)| !["id", "n", "p", "r", "c"].contains(&k.as_str()))
+                .filter(|(k, _)| !known(k))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
         })
@@ -366,9 +370,10 @@ impl Roster {
         perms.contains(&p) || (p == Perm::Comment && perms.contains(&Perm::Chat))
     }
 
-    /// Whether `id` may change the roster.
+    /// Whether `id` may change the roster: the owner, or an admin who isn't banned.
     pub fn can_manage(&self, id: &str) -> bool {
-        self.is_owner(id) || (self.has_owner() && self.role_of(id).id == Role::ADMIN)
+        self.is_owner(id)
+            || (self.has_owner() && !self.banned.contains(id) && self.role_of(id).id == Role::ADMIN)
     }
 
     /// Whether `actor` is above `target`.
@@ -593,6 +598,25 @@ impl Roster {
             return false;
         }
         (self.epoch, self.version) > (held.epoch, held.version)
+    }
+
+    /// Whether a reader who holds `held` takes this roster in its place (both believed): where it is newer
+    /// ([Roster::newer_than]) and, within one epoch of form 2, where `held` lets its signer change the roster. An
+    /// admin's grant from the owner doesn't end, so without this one the owner removed could put themselves back.
+    ///
+    /// The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own
+    /// takes the place of one, whatever its version, whose signer it doesn't let change it.
+    pub fn replaces(&self, held: &Roster) -> bool {
+        let (Some(by), Some(held_by)) = (&self.by, &held.by) else {
+            return self.newer_than(held);
+        };
+        if self.room.is_none() || held.room.is_none() || self.epoch != held.epoch {
+            return self.newer_than(held);
+        }
+        if self.version > held.version {
+            return held.can_manage(by);
+        }
+        self.is_owner(by) && !self.can_manage(held_by)
     }
 
     /// The next version, unsigned: change what you like, then [Roster::signed_by].

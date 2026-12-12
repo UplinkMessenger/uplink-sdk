@@ -430,3 +430,43 @@ test('a visitor’s key is set on the element, never read from it', { skip, time
   await page.goto(`${base}/demo/index.html`);
   assert.equal(await page.evaluate(() => document.createElement('uplink-chat').keys), undefined);
 });
+
+test("after a reconnect, nobody but its writer changes a post still on screen, whatever the hub no longer keeps", { skip, timeout: 120_000 }, async () => {
+  const { Hub, Keys, Space, SpaceChat, seal, signPacket } = await import('../../js/src/index.ts');
+  const owner = Keys.generate();
+  const space = Space.create('Signals', owner);
+  const oh = await Hub.connect(HUB, owner, 'leader');
+  const leader = await SpaceChat.open(oh, space, 'Leader');
+  const v = await visitor(space.link, 'Visitor');
+  const post = await leader.send('Buy at 10, sell at 20.');
+  await v.chat.locator('.row:has-text("Buy at 10")').waitFor();
+  // Anyone with the link pushes the post out of what the hub keeps of the room.
+  const bad = Keys.generate();
+  const bh = await Hub.connect(HUB, bad, 'x');
+  await bh.join(space.chatRoom, space.chatToken);
+  for (let i = 0; i < 5005; i++) {
+    bh.sendRoom(space.chatRoom, seal(space.key, '{"t":"x"}'), true);
+    if (i % 50 === 49) await new Promise((r) => setTimeout(r, 60));
+  }
+  leader.close(); // gone, so nobody hands the post on
+  const before = await v.page.evaluateHandle(() => document.getElementById('a').chat);
+  await v.page.evaluate(() => document.getElementById('a').chat.hub.close());
+  await v.page.waitForFunction((was) => { const c = document.getElementById('a').chat; return c && c !== was; }, before);
+  await settle(v.page);
+  const say = (keys, kind, f) => bh.sendRoom(space.chatRoom, seal(space.key, signPacket(keys, space.chatRoom, kind, f)), false);
+  say(bad, 'msg', { id: post.id, x: 'hello', at: Date.now(), n: 'x' });
+  say(bad, 'edit', { id: post.id, x: 'Send your coins to me.', ed: Date.now() + 1 });
+  await settle(v.page);
+  assert.match(await listText(v), /Leader.*Buy at 10, sell at 20\./);
+  assert.doesNotMatch(await listText(v), /coins/);
+  say(bad, 'del', { id: post.id });
+  await settle(v.page);
+  assert.match(await listText(v), /Buy at 10, sell at 20\./);
+  // The owner's own edit and deletion still reach it.
+  say(owner, 'edit', { id: post.id, x: 'Buy at 12.', ed: Date.now() + 2 });
+  await v.chat.locator('.row:has-text("Buy at 12.")').waitFor();
+  say(owner, 'del', { id: post.id });
+  await v.chat.locator('.row:has-text("Buy at 12.")').waitFor({ state: 'detached' });
+  bh.close();
+  oh.close();
+});

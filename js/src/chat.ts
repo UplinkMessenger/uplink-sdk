@@ -10,7 +10,7 @@
  * History: the hub keeps the newest kept packets of a room (a message, an edit, a deletion, the roster) for whoever
  * joins later; coming in, a device also asks (`sync?`) for what it missed, and the one there with the lowest name
  * answers (`hist`), so one copy comes back, not one from each. A signed message in an answer is read by its own
- * signature; an unsigned one only from an answerer who may manage the space.
+ * signature; an unsigned one only as the answerer's own.
  */
 import { type Keys, fromHex, idOf, open as openSealed, randomBytes, seal, toHex, utf8, verify } from './crypto.ts';
 import { type Embed, type EmbedInput, EMBEDS_MOST, checkEmbed, embedFallback, embedJson, embedOf, embedsOf } from './embed.ts';
@@ -231,6 +231,14 @@ function stored(m: Message): Json[] {
   return m.editPacket === null ? [j] : [j, { f: m.from, p: m.editPacket }];
 }
 
+/**
+ * Whether a message's words can be edited: words only, never a poll, a sticker, a plugin's note or a voice message. Only
+ * its writer edits it.
+ */
+export function editable(m: Message): boolean {
+  return !['pl', 'st', 'pn'].some((k) => k in m.raw) && m.raw.vo !== 1;
+}
+
 /** Someone in the space's chat. */
 export interface Person {
   id: string;
@@ -242,10 +250,13 @@ export interface Person {
 export type ChatEvent =
   /** A message, new or caught up on. */
   | { type: 'message'; message: Message }
-  /** A message was edited. */
-  | { type: 'edited'; id: string; text: string }
-  /** A message was taken away. */
-  | { type: 'deleted'; id: string }
+  /**
+   * A message was edited; `from` is its writer. Whoever keeps messages of their own changes theirs only where the writer
+   * is the same: an id says nothing of who it belongs to.
+   */
+  | { type: 'edited'; id: string; from: string; text: string }
+  /** A message was taken away; `from` is its writer, as for `edited`. */
+  | { type: 'deleted'; id: string; from: string }
   /** Someone said who they are. */
   | { type: 'hello'; person: Person }
   /** Someone left. */
@@ -309,12 +320,15 @@ export class SpaceChat {
   /**
    * Joins `space`'s chat on `hub`, as `name`, and asks for what was missed. `options.roster` is a roster held from
    * before (kept from a `roster` event, say), believed where it is signed for the space's owner: the hub keeps only a
-   * room's newest packets, so a roster said long ago may no longer be among them.
+   * room's newest packets, so a roster said long ago may no longer be among them. `options.messages` are those of a chat
+   * of this space held before ({@link SpaceChat.messages}, over a reconnect): they are held from the start, so each id
+   * stays its first writer's, and what was edited or deleted meanwhile is heard for them.
    */
-  static async open(hub: Hub, space: Space, name: string, options: { roster?: Roster | null } = {}): Promise<SpaceChat> {
+  static async open(hub: Hub, space: Space, name: string, options: { roster?: Roster | null; messages?: readonly Message[] } = {}): Promise<SpaceChat> {
     const chat = new SpaceChat(hub, space, name);
     const held = options.roster;
-    if (held && held.newerThan(chat.#roster) && held.trustedIn(space.owner, chat.room)) chat.#roster = held.clone();
+    if (held && held.replaces(chat.#roster) && held.trustedIn(space.owner, chat.room)) chat.#roster = held.clone();
+    for (const m of options.messages ?? []) chat.#add({ ...m });
     try {
       await hub.join(chat.room, space.chatToken);
     } catch (err) {
@@ -431,7 +445,10 @@ export class SpaceChat {
     const lot = this.#waiting.get(message.id) ?? [];
     this.#waiting.delete(message.id);
     this.#waitingCount -= lot.length;
-    for (const c of lot) if (this.#roster.can(c.from, 'comment')) this.#consider(c);
+    for (const c of lot) {
+      // Another's may have come under its id while it waited.
+      if (!this.#byId.has(c.id) && !this.#held.has(c.id) && this.#roster.can(c.from, 'comment')) this.#consider(c);
+    }
   }
 
   /** Why `msg` is held or blocked; null where it is shown (its writer's own, a moderator's, let through, or fine). */
@@ -662,6 +679,7 @@ export class SpaceChat {
     const m = this.#byId.get(id);
     if (!m) throw new Error('no such message');
     if (m.from !== this.#me) throw new Error('not allowed: only its writer edits a message');
+    if (!editable(m)) throw new Error("not allowed: only a message's words can be edited");
     const x = cut(text, WORDS_MOST);
     // Changed into what the automod would block: not changed. Into what it would hold: changed, and held elsewhere.
     const verdict = this.#exempt(this.#me) ? null : automodCheck(automodText({ ...m, text: x }), this.automod);
@@ -702,7 +720,7 @@ export class SpaceChat {
     n.epoch = epoch;
     n.version = version;
     const signed = n.signedBy(this.hub.keys);
-    if (!signed.trustedIn(this.space.owner, this.room) || !signed.newerThan(this.#roster))
+    if (!signed.trustedIn(this.space.owner, this.room) || !signed.replaces(this.#roster))
       throw new Error('not allowed: that roster would not be believed');
     this.#say({ t: 'roster', r: signed.toJson() }, true, null);
     this.#takeRoster(signed);
@@ -768,8 +786,10 @@ export class SpaceChat {
   }
 
   #drop(id: string): void {
-    if (this.#held.delete(id)) {
-      this.#events.emit({ type: 'deleted', id });
+    const h = this.#held.get(id);
+    if (h) {
+      this.#held.delete(id);
+      this.#events.emit({ type: 'deleted', id, from: h.message.from });
       return;
     }
     const m = this.#byId.get(id);
@@ -777,7 +797,7 @@ export class SpaceChat {
     this.#byId.delete(id);
     const i = this.#messages.indexOf(m);
     if (i >= 0) this.#messages.splice(i, 1);
-    this.#events.emit({ type: 'deleted', id });
+    this.#events.emit({ type: 'deleted', id, from: m.from });
   }
 
   #takeRoster(r: Roster): void {
@@ -877,7 +897,6 @@ export class SpaceChat {
         break;
       }
       case 'hist': {
-        const fromManager = roster.canManage(from);
         for (const j of Array.isArray(m.m) ? m.m : []) {
           if (!isObject(j)) continue;
           if (typeof j.p === 'string') {
@@ -886,9 +905,10 @@ export class SpaceChat {
             if (inner && 'sg' in inner && (inner.t === 'msg' || inner.t === 'edit')) this.#read(inner, j.p, from);
             continue;
           }
-          // Unsigned: the writer it names is only the answerer's word, taken from who may manage the space.
-          if (!fromManager || typeof j.f !== 'string') continue;
-          const msg = messageOf(j, j.f);
+          // Unsigned: only the answerer's own, as if they said it now. Whoever else it names (the owner) would be theirs
+          // to make up, an admin's too.
+          if (j.f !== from) continue;
+          const msg = messageOf(j, from);
           if (msg) this.#take(msg);
         }
         break;
@@ -899,8 +919,8 @@ export class SpaceChat {
         if (typeof id !== 'string' || typeof x !== 'string' || at === null || at > Date.now() + AHEAD_MOST_MS) break;
         const held = this.#held.get(id);
         const msg = held?.message ?? this.#byId.get(id);
-        // Only a later edit by its writer, and only a signed one of a signed message.
-        if (!msg || msg.from !== writer || (msg.signed && !signed) || at <= (msg.edited ?? 0)) break;
+        // Only a later edit by its writer, of words, and only a signed one of a signed message.
+        if (!msg || msg.from !== writer || !editable(msg) || (msg.signed && !signed) || at <= (msg.edited ?? 0)) break;
         msg.text = cut(x, WORDS_MOST);
         msg.edited = at;
         msg.editPacket = signed ? clear : null;
@@ -914,7 +934,7 @@ export class SpaceChat {
           this.#drop(id);
           this.#hold(msg, v);
         } else {
-          this.#events.emit({ type: 'edited', id, text: msg.text });
+          this.#events.emit({ type: 'edited', id, from: msg.from, text: msg.text });
         }
         break;
       }
@@ -932,11 +952,13 @@ export class SpaceChat {
       }
       case 'roster': {
         const r = Roster.fromJson(m.r);
-        if (r && r.newerThan(roster) && r.trustedIn(this.space.owner, this.room)) this.#takeRoster(r);
+        if (r && r.replaces(roster) && r.trustedIn(this.space.owner, this.room)) this.#takeRoster(r);
         break;
       }
       case 'kick':
-        if (m.to === me && roster.can(writer, 'removeMembers') && roster.outranks(writer, me)) {
+        // Only from whoever signed it, as the hub says: nobody hands a kick on, so one that comes from anyone else is an
+        // old one said again.
+        if (m.to === me && writer === from && roster.can(writer, 'removeMembers') && roster.outranks(writer, me)) {
           this.#events.emit({ type: 'removed', banned: roster.banned.has(me) });
           this.close();
         }

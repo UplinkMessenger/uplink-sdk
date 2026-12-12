@@ -143,7 +143,7 @@ func RoleFromJSON(j any) (Role, bool) {
 	for _, p := range ps {
 		s, isStr := p.(string)
 		if !isStr {
-			s = string(JSON(p))
+			return Role{}, false
 		}
 		if isPerm(s) {
 			r.Perms[Perm(s)] = true
@@ -158,6 +158,10 @@ func RoleFromJSON(j any) (Role, bool) {
 		switch f.Key {
 		case "id", "n", "p", "r", "c":
 		default:
+			// What a newer build wrote is signed with the rest, so it is read only where every library writes it alike.
+			if isIndex(f.Key) || !sameEverywhere(f.Value) {
+				return Role{}, false
+			}
 			r.Rest = append(r.Rest, f)
 		}
 	}
@@ -336,7 +340,7 @@ func PermToWrite(inThread bool) Perm {
 
 // CanManage answers whether id may change the roster.
 func (r *Roster) CanManage(id string) bool {
-	return r.IsOwner(id) || (r.HasOwner() && r.RoleOf(id).ID == RoleAdmin)
+	return r.IsOwner(id) || (r.HasOwner() && !r.Banned[id] && r.RoleOf(id).ID == RoleAdmin)
 }
 
 // Outranks answers whether actor is above target.
@@ -603,6 +607,22 @@ func (r *Roster) NewerThan(held *Roster) bool {
 		return false
 	}
 	return r.Epoch > held.Epoch || (r.Epoch == held.Epoch && r.Version > held.Version)
+}
+
+// Replaces answers whether a reader who holds held takes this roster in its place (both believed): where it is newer
+// ([Roster.NewerThan]) and, within one epoch of form 2, where held lets its signer change the roster. An admin's grant
+// from the owner doesn't end, so without this one the owner removed could put themselves back.
+//
+// The owner signs one roster an epoch, its first, and only the owner names admins: so in an epoch the owner's own takes
+// the place of one, whatever its version, whose signer it doesn't let change it.
+func (r *Roster) Replaces(held *Roster) bool {
+	if r.By == "" || held.By == "" || r.Room == "" || held.Room == "" || r.Epoch != held.Epoch {
+		return r.NewerThan(held)
+	}
+	if r.Version > held.Version {
+		return held.CanManage(r.By)
+	}
+	return r.IsOwner(r.By) && !r.CanManage(held.By)
 }
 
 // Next answers the next version, unsigned: change what you like, then [Roster.SignedBy]. It stays at [VersionMost]
