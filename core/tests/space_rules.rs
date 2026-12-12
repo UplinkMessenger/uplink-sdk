@@ -712,3 +712,71 @@ async fn a_moderators_deletion_heard_before_the_roster_that_names_them_one_count
     .expect("deleted once the roster came");
     assert!(!here(60) && here(61));
 }
+
+async fn joined(url: &str, keys: &Keys, space: &Space) -> Hub {
+    let hub = Hub::connect(url, keys.clone(), "re").await.unwrap();
+    hub.join(&space.chat_room(), &space.chat_token(), None)
+        .await
+        .unwrap();
+    hub
+}
+
+async fn shown(chat: &SpaceChat, id: &str, want: bool) -> bool {
+    for _ in 0..30 {
+        if chat.messages().iter().any(|m| m.id == id) == want {
+            return want;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    !want
+}
+
+/// As [say], and kept by the relay for whoever comes later.
+fn say_kept(hub: &Hub, space: &Space, text: &str) {
+    let sealed = crypto::seal(&space.key(), text.as_bytes()).unwrap();
+    hub.send_room(&space.chat_room(), &sealed, true).unwrap();
+}
+
+/// The relay keeps a room's newest 5,000 packets: here all the rosters from before the deletion are gone from them, and
+/// one said after it is there (found by the check of 2026-12-12).
+#[tokio::test]
+async fn a_deletion_older_than_any_roster_the_relay_keeps_still_counts_for_a_newcomer() {
+    let Some(url) = hub_url() else { return };
+    let (owner, moder, v) = (Keys::generate(), Keys::generate(), Keys::generate());
+    let space = Space::create("Room", Some(&owner));
+    let o = Hub::connect(&url, owner.clone(), "re").await.unwrap();
+    let chat_o = SpaceChat::open(&o, space.clone(), "Owner").await.unwrap();
+    chat_o.set_role(&moder.id(), Role::MODERATOR).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Filler, kept, by anyone with the link: all but a few of what the relay keeps.
+    let x = joined(&url, &Keys::generate(), &space).await;
+    for i in 0..5000 - 6 {
+        say_kept(&x, &space, "{\"t\":\"x\"}");
+        if i % 50 == 49 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let vh = Hub::connect(&url, v.clone(), "re").await.unwrap();
+    let chat_v = SpaceChat::open(&vh, space.clone(), "Visitor")
+        .await
+        .unwrap();
+    let pv = chat_v.send("removed by a moderator").await.unwrap();
+    assert!(shown(&chat_o, &pv.id, true).await);
+    let mh = joined(&url, &moder, &space).await;
+    say_kept(&mh, &space, &json!({"t": "del", "id": pv.id}).to_string());
+    assert!(!shown(&chat_o, &pv.id, false).await, "gone for who is here");
+    // Later the owner changes something else in the roster: said, kept, after the deletion.
+    chat_o
+        .set_role(&Keys::generate().id(), Role::MODERATOR)
+        .unwrap();
+    for _ in 0..8 {
+        say_kept(&x, &space, "{\"t\":\"x\"}");
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let n = Hub::connect(&url, Keys::generate(), "re").await.unwrap();
+    let newcomer = SpaceChat::open(&n, space.clone(), "New").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert!(newcomer.roster().role_of(&moder.id()).rank >= 20);
+    assert!(!newcomer.messages().iter().any(|m| m.id == pv.id));
+}
