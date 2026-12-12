@@ -395,6 +395,9 @@ class SpaceChat {
   /// The space's automod rules as signed; null: none yet, so the default's.
   SpaceAutomod? _automod;
 
+  /// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
+  SpaceAutomod? _automodGone;
+
   /// Rules heard that are signed rightly by someone the roster held doesn't let set them yet, by signer, each signer's
   /// newest (the one heard last at the back): taken when a newer roster lets their signer set them, since an admin's
   /// rules can come before the roster that names them admin. One per signer, so rules a member signs for themselves
@@ -462,7 +465,17 @@ class SpaceChat {
   /// Sets the space's automod rules for everyone in it, signed. Only the owner and admins can.
   void setAutomod(AutomodRules rules) {
     if (!_roster.canManage(_me)) throw const NotAllowed('only the owner and admins set the automod');
-    final next = SpaceAutomod.sign(room, rules, (_automod?.version ?? 0) + 1, hub.keys);
+    final next = SpaceAutomod.next(
+      room,
+      rules,
+      _automod ?? _automodGone,
+      owner: _roster.isOwner(_me),
+      keys: hub.keys,
+      now: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (next == null) {
+      throw const NotAllowed("the automod rules' version is at its ceiling; only the owner can set them");
+    }
     _say({'t': 'automod', 'a': next.toJson()}, keep: true);
     _takeAutomod(next);
   }
@@ -471,7 +484,7 @@ class SpaceChat {
   void approve(String id) {
     final h = _held[id];
     if (h == null) throw ArgumentError('no such held message');
-    final a = AutomodApproval.sign(room, id, h.message.edited ?? 0, hub.keys);
+    final a = AutomodApproval.sign(room, id, h.message.edited ?? 0, automodText(h.message), hub.keys);
     if (!a.countsFor(h.message.from, _roster)) throw const NotAllowed("you can't let their messages through");
     _say({'t': 'amok', 'a': a.toJson()}, keep: true);
     _takeApproval(a);
@@ -533,22 +546,24 @@ class SpaceChat {
     _show(h.message);
   }
 
-  /// Whether a moderator let [msg] through as it stands: an approval of it, of its last edit or later, by one who may
+  /// Whether a moderator let [msg] through as it stands, words and all: an approval of it, by one who may
   /// let its writer's messages through under the roster held now.
   bool _letThrough(Message msg) {
     final each = _approvals[msg.id];
     if (each == null) return false;
-    final edited = msg.edited ?? 0;
-    return each.values.any((a) => a.edited >= edited && a.countsFor(msg.from, _roster));
+    final edited = msg.edited ?? 0, text = automodText(msg);
+    return each.values.any((a) => a.covers(edited, text) && a.countsFor(msg.from, _roster));
   }
 
   void _takeApproval(AutomodApproval a) {
     // Of a message known here, from one who may not let its writer's messages through: passed over.
     final known = _byId[a.id] ?? _held[a.id]?.message;
     if (known != null && !a.countsFor(known.from, _roster)) return;
+    // Nor one of other words under the same id and time.
+    if (known != null && a.edited == (known.edited ?? 0) && !a.covers(a.edited, automodText(known))) return;
     final each = _approvals.putIfAbsent(a.id, () => {});
     final had = each[a.by];
-    if (had != null && had.edited >= a.edited) return;
+    if (had != null && (had.edited > a.edited || (had.edited == a.edited && had.words == a.words))) return;
     // A signer's newer one takes the place of theirs, at the back.
     each
       ..remove(a.by)
@@ -586,6 +601,7 @@ class SpaceChat {
 
   void _takeAutomod(SpaceAutomod a) {
     _automod = a;
+    _automodGone = null;
     _rulesWaiting.removeWhere((_, w) => !w.newerThan(a));
     _emit(AutomodEvent(a.rules));
     // What the new rules let through is shown now.
@@ -694,6 +710,7 @@ class SpaceChat {
         'av': 0,
         'pv': 0,
         'amv': _automod?.version ?? 0,
+        'ame': _automod?.epoch ?? 0,
       });
     } on HubException {
       // closed
@@ -879,16 +896,23 @@ class SpaceChat {
   void _takeRoster(Roster r) {
     _roster = r;
     _emit(RosterEvent(r.clone()));
+    // Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
+    final held = _automod, gone = held != null && !r.canManage(held.by);
+    if (gone) {
+      _automodGone = held;
+      _automod = null;
+    }
     // The newest of the rules waiting that this roster lets their signer set (each signature checked as it came).
     SpaceAutomod? best;
-    for (final w in _rulesWaiting.values) {
-      if (r.canManage(w.by) && w.newerThan(best)) best = w;
+    for (final w in [..._rulesWaiting.values, _automodGone]) {
+      if (w != null && r.canManage(w.by) && w.newerThan(best)) best = w;
     }
     if (best != null && best.newerThan(_automod)) {
       _takeAutomod(best);
-    } else if (_held.isNotEmpty) {
-      _lookAgain(r.by ?? '');
+      return;
     }
+    if (gone) _emit(AutomodEvent(automod));
+    if (_held.isNotEmpty) _lookAgain(r.by ?? '');
   }
 
   /// Whether this install answers [asker]'s catching up: the lowest name of those here besides them.
@@ -1050,7 +1074,7 @@ class SpaceChat {
       case 'automod':
         final a = SpaceAutomod.fromJson(m['a']);
         // Two admins writing the same version at once: the one whose signature sorts last, on every device alike.
-        if (a == null || !a.newerThan(_automod) || !a.signedIn(room)) break;
+        if (a == null || !a.newerThan(_automod) || !a.signedIn(room, roster)) break;
         if (roster.canManage(a.by)) {
           _takeAutomod(a);
         } else if (a.newerThan(_rulesWaiting[a.by])) {
@@ -1117,7 +1141,8 @@ class SpaceChat {
       }
     }
     final am = _automod;
-    if (am != null && am.version > (timeOf(m['amv']) ?? 0)) {
+    final ame = timeOf(m['ame']) ?? 0, amv = timeOf(m['amv']) ?? 0;
+    if (am != null && (am.epoch != ame ? am.epoch > ame : am.version > amv)) {
       _say({'t': 'automod', 'to': from, 'a': am.toJson()}, to: from);
     }
     final e = intIn(m['e'], 0, versionMost) ?? 0, v = intIn(m['v'], 0, versionMost) ?? -1;

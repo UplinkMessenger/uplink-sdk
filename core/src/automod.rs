@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 
 use crate::crypto::{self, Keys};
 use crate::roster::{Perm, Roster};
-use crate::text::time_of;
+use crate::text::{self, time_of};
 
 /// How hard the automod looks: off, only the worst blocked, the default, or more held and blocked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -1791,50 +1791,104 @@ fn signed_by(key_hex: &str, by: &str, bytes: &[u8], sig_hex: &str) -> bool {
     crypto::id_of(&k) == by && crypto::verify(&k, bytes, &s)
 }
 
-/// A space's automod rules as its owner or an admin set them. On the wire: `{t: automod, a: {r, v, by, k, s}}`.
+/// A space's automod rules as its owner or an admin set them. On the wire: `{t: automod, a: {r, v, by, k, s}}`, and with
+/// an epoch `e` and the owner's signature of it `es`. Only the owner starts an epoch, and rules of a later one win
+/// whatever the versions, so no admin's version can keep the owner from setting them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceAutomod {
     pub rules: AutomodRules,
-    /// The newest wins; at the same version, the signature that sorts last.
+    /// The newest of an epoch wins; at the same version, the signature that sorts last.
     pub version: i64,
     pub by: String,
     pub by_key: String,
     pub sig: String,
+    /// 0: none yet, the rules an admin set before the owner ever did.
+    pub epoch: i64,
+    /// The owner's signature over the epoch (128 hex), where the epoch is above 0.
+    pub epoch_sig: Option<String>,
 }
 
 impl SpaceAutomod {
-    /// `ghost-hangout automod|` and `{c, r, v, by, k}`: naming the room, so rules can't be carried to another space.
-    pub fn signed_bytes(
-        room: &str,
-        rules: &AutomodRules,
-        version: i64,
-        by: &str,
-        by_key: &str,
-    ) -> Vec<u8> {
-        let body = json!({"c": room, "r": rules.to_json(), "v": version, "by": by, "k": by_key});
+    /// `ghost-hangout automod|` and `{c, r, v, by, k}`, then `e` and `es` where there is an epoch: naming the room, so
+    /// rules can't be carried to another space.
+    pub fn signed_bytes(&self, room: &str) -> Vec<u8> {
+        let mut body = json!({"c": room, "r": self.rules.to_json(), "v": self.version, "by": self.by, "k": self.by_key});
+        if self.epoch > 0 {
+            body["e"] = json!(self.epoch);
+            body["es"] = json!(self.epoch_sig);
+        }
         format!("ghost-hangout automod|{body}").into_bytes()
+    }
+
+    /// The message an owner (their key, hex) signs to start epoch `epoch` of the rules of the space whose chat room is
+    /// `room`.
+    pub fn epoch_message(owner: &str, room: &str, epoch: i64) -> Vec<u8> {
+        format!("ghost-hangout automod epoch|{owner}|{room}|{epoch}").into_bytes()
     }
 
     /// Signs `rules` as every reader will read them ([AutomodRules::from_json] of [AutomodRules::to_json]: words
     /// trimmed, cut, empty ones left out), so the bytes signed are the bytes each reader rebuilds. Rules already so
     /// sign the same bytes.
     pub fn sign(room: &str, rules: AutomodRules, version: i64, keys: &Keys) -> SpaceAutomod {
-        let rules = AutomodRules::from_json(&rules.to_json());
-        let (by, by_key) = (keys.id(), keys.public_hex());
-        let sig = keys.sign(&SpaceAutomod::signed_bytes(
-            room, &rules, version, &by, &by_key,
-        ));
-        SpaceAutomod {
-            rules,
+        SpaceAutomod::sign_in_epoch(room, rules, version, 0, None, keys)
+    }
+
+    /// As [SpaceAutomod::sign], in the epoch `epoch` the owner signed as `epoch_sig`.
+    pub fn sign_in_epoch(
+        room: &str,
+        rules: AutomodRules,
+        version: i64,
+        epoch: i64,
+        epoch_sig: Option<String>,
+        keys: &Keys,
+    ) -> SpaceAutomod {
+        let mut a = SpaceAutomod {
+            rules: AutomodRules::from_json(&rules.to_json()),
             version,
-            by,
-            by_key,
-            sig: hex::encode(sig),
+            by: keys.id(),
+            by_key: keys.public_hex(),
+            sig: String::new(),
+            epoch,
+            epoch_sig,
+        };
+        a.sig = hex::encode(keys.sign(&a.signed_bytes(room)));
+        a
+    }
+
+    /// The rules to follow `before`: the owner starts a new epoch, numbered by the clock (`now`, in milliseconds) so
+    /// that it is later than any they began and no longer hold; an admin goes on in the one held. `None` where an
+    /// admin would have to go past the highest version: only the owner can set them then.
+    pub fn next(
+        room: &str,
+        rules: AutomodRules,
+        before: Option<&SpaceAutomod>,
+        owner: bool,
+        keys: &Keys,
+        now: u64,
+    ) -> Option<SpaceAutomod> {
+        if owner {
+            let epoch = (now as i64).max(before.map_or(0, |b| b.epoch) + 1);
+            let es = keys.sign(&SpaceAutomod::epoch_message(
+                &keys.public_hex(),
+                room,
+                epoch,
+            ));
+            let es = Some(hex::encode(es));
+            return Some(SpaceAutomod::sign_in_epoch(room, rules, 1, epoch, es, keys));
         }
+        let (version, epoch, es) =
+            before.map_or((0, 0, None), |b| (b.version, b.epoch, b.epoch_sig.clone()));
+        (version < text::TIME_MOST as i64)
+            .then(|| SpaceAutomod::sign_in_epoch(room, rules, version + 1, epoch, es, keys))
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"r": self.rules.to_json(), "v": self.version, "by": self.by, "k": self.by_key, "s": self.sig})
+        let mut j = json!({"r": self.rules.to_json(), "v": self.version, "by": self.by, "k": self.by_key, "s": self.sig});
+        if self.epoch > 0 {
+            j["e"] = json!(self.epoch);
+            j["es"] = json!(self.epoch_sig);
+        }
+        j
     }
 
     /// From the wire; `None` where a field is missing or the version is below 1. Not yet checked:
@@ -1846,38 +1900,61 @@ impl SpaceAutomod {
         let k = o.get("k")?.as_str().filter(|k| hex_of_len(k, 66))?;
         let s = o.get("s")?.as_str().filter(|s| hex_of_len(s, 128))?;
         let r = o.get("r").filter(|r| r.is_object() || r.is_array())?;
+        // An epoch is above 0 and signed, or not there at all.
+        let (epoch, epoch_sig) = match (o.get("e"), o.get("es")) {
+            (None, None) => (0, None),
+            (e, es) => {
+                let e = time_of(e).filter(|e| *e >= 1)? as i64;
+                let es = es?.as_str().filter(|s| hex_of_len(s, 128))?;
+                (e, Some(es.to_string()))
+            }
+        };
         Some(SpaceAutomod {
             rules: AutomodRules::from_json(r),
             version,
             by: by.into(),
             by_key: k.into(),
             sig: s.into(),
+            epoch,
+            epoch_sig,
         })
     }
 
-    /// Signed by the key it names, in the space whose chat room is `room`; whether that key may set the rules is
-    /// [SpaceAutomod::trusted_for].
-    pub fn signed_in(&self, room: &str) -> bool {
-        let bytes =
-            SpaceAutomod::signed_bytes(room, &self.rules, self.version, &self.by, &self.by_key);
-        signed_by(&self.by_key, &self.by, &bytes, &self.sig)
+    /// Signed by the key it names, in the space whose chat room is `room`, its epoch by the owner of `roster`; whether
+    /// the signer may set the rules is [SpaceAutomod::trusted_for].
+    pub fn signed_in(&self, room: &str, roster: &Roster) -> bool {
+        if !signed_by(&self.by_key, &self.by, &self.signed_bytes(room), &self.sig) {
+            return false;
+        }
+        let Some(es) = &self.epoch_sig else {
+            return self.epoch == 0;
+        };
+        let (Ok(owner), Ok(es)) = (hex::decode(&roster.owner), hex::decode(es)) else {
+            return false;
+        };
+        let message = SpaceAutomod::epoch_message(&roster.owner, room, self.epoch);
+        self.epoch > 0 && crypto::verify(&owner, &message, &es)
     }
 
-    /// Signed by the key it names, that key the space owner's or an admin's ([Roster::can_manage]).
+    /// Signed rightly ([SpaceAutomod::signed_in]), by the space's owner or an admin ([Roster::can_manage]).
     pub fn trusted_for(&self, room: &str, roster: &Roster) -> bool {
-        self.signed_in(room) && roster.can_manage(&self.by)
+        self.signed_in(room, roster) && roster.can_manage(&self.by)
     }
 
-    /// Whether these rules win over `than`: a higher version, or at the same version the signature that sorts last
+    /// Whether these rules win over `than`: a later epoch, then a higher version, then the signature that sorts last
     /// (two admins writing the same version at once settle alike on every device).
     pub fn newer_than(&self, than: Option<&SpaceAutomod>) -> bool {
-        than.is_none_or(|c| {
-            self.version > c.version || (self.version == c.version && self.sig > c.sig)
-        })
+        than.is_none_or(|c| (self.epoch, self.version, &self.sig) > (c.epoch, c.version, &c.sig))
     }
 }
 
-/// A moderator letting a held message through, as it stood at `edited` (0: never edited). `{m, e, by, k, s}`.
+/// What an approval holds of a message's words ([crate::chat::automod_text]): their SHA-256, in hex.
+pub fn automod_words(text: &str) -> String {
+    hex::encode(crypto::sha256(text.as_bytes()))
+}
+
+/// A moderator letting a held message through, as it stood at `edited` (0: never edited), with the words it had then:
+/// other words under the same id and time are not let through. `{m, e, by, k, h, s}`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutomodApproval {
     /// The message's id.
@@ -1885,32 +1962,34 @@ pub struct AutomodApproval {
     pub edited: u64,
     pub by: String,
     pub by_key: String,
+    /// The SHA-256 of what the automod read of it ([automod_words]), 64 hex.
+    pub words: String,
     pub sig: String,
 }
 
 impl AutomodApproval {
-    /// `ghost-hangout automod ok|` and `{c, m, e, by, k}`.
-    pub fn signed_bytes(room: &str, id: &str, edited: u64, by: &str, by_key: &str) -> Vec<u8> {
-        let body = json!({"c": room, "m": id, "e": edited, "by": by, "k": by_key});
+    /// `ghost-hangout automod ok|` and `{c, m, e, by, k, h}`.
+    pub fn signed_bytes(&self, room: &str) -> Vec<u8> {
+        let body = json!({"c": room, "m": self.id, "e": self.edited, "by": self.by, "k": self.by_key, "h": self.words});
         format!("ghost-hangout automod ok|{body}").into_bytes()
     }
 
-    pub fn sign(room: &str, id: &str, edited: u64, keys: &Keys) -> AutomodApproval {
-        let (by, by_key) = (keys.id(), keys.public_hex());
-        let sig = keys.sign(&AutomodApproval::signed_bytes(
-            room, id, edited, &by, &by_key,
-        ));
-        AutomodApproval {
+    /// `text` is what the automod read of the message: [crate::chat::automod_text] of it.
+    pub fn sign(room: &str, id: &str, edited: u64, text: &str, keys: &Keys) -> AutomodApproval {
+        let mut a = AutomodApproval {
             id: id.into(),
             edited,
-            by,
-            by_key,
-            sig: hex::encode(sig),
-        }
+            by: keys.id(),
+            by_key: keys.public_hex(),
+            words: automod_words(text),
+            sig: String::new(),
+        };
+        a.sig = hex::encode(keys.sign(&a.signed_bytes(room)));
+        a
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"m": self.id, "e": self.edited, "by": self.by, "k": self.by_key, "s": self.sig})
+        json!({"m": self.id, "e": self.edited, "by": self.by, "k": self.by_key, "h": self.words, "s": self.sig})
     }
 
     /// From the wire; `None` where a field is missing. Not yet checked: [AutomodApproval::signed_in].
@@ -1924,20 +2003,25 @@ impl AutomodApproval {
         let by = o.get("by")?.as_str()?;
         let k = o.get("k")?.as_str().filter(|k| hex_of_len(k, 66))?;
         let s = o.get("s")?.as_str().filter(|s| hex_of_len(s, 128))?;
+        let h = o.get("h")?.as_str().filter(|h| hex_of_len(h, 64))?;
         Some(AutomodApproval {
             id: m.into(),
             edited: e,
             by: by.into(),
             by_key: k.into(),
+            words: h.into(),
             sig: s.into(),
         })
     }
 
     /// Signed by the key it names, in the space whose chat room is `room`.
     pub fn signed_in(&self, room: &str) -> bool {
-        let bytes =
-            AutomodApproval::signed_bytes(room, &self.id, self.edited, &self.by, &self.by_key);
-        signed_by(&self.by_key, &self.by, &bytes, &self.sig)
+        signed_by(&self.by_key, &self.by, &self.signed_bytes(room), &self.sig)
+    }
+
+    /// Whether it is of a message that says `text` (what the automod reads of it) and was last edited at `edited`.
+    pub fn covers(&self, edited: u64, text: &str) -> bool {
+        self.edited >= edited && self.words == automod_words(text)
     }
 
     /// Whether its signer may let `writer`'s messages through: the owner, or one who manages messages above them.
@@ -2065,7 +2149,7 @@ mod tests {
         let room = s["room"].as_str().unwrap();
 
         let a = SpaceAutomod::from_json(&s["rules"]["packet"]).unwrap();
-        let bytes = SpaceAutomod::signed_bytes(room, &a.rules, a.version, &a.by, &a.by_key);
+        let bytes = a.signed_bytes(room);
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
             s["rules"]["bytes"].as_str().unwrap()
@@ -2096,7 +2180,7 @@ mod tests {
         assert!(back.trusted_for(room, &roster));
 
         let ok = AutomodApproval::from_json(&s["approval"]["packet"]).unwrap();
-        let bytes = AutomodApproval::signed_bytes(room, &ok.id, ok.edited, &ok.by, &ok.by_key);
+        let bytes = ok.signed_bytes(room);
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
             s["approval"]["bytes"].as_str().unwrap()
@@ -2105,8 +2189,31 @@ mod tests {
         assert_eq!(ok.to_json(), s["approval"]["packet"]);
         assert!(ok.counts_for("0123456789abcdef0123456789abcdef", &roster));
 
+        let text = s["approval"]["text"].as_str().unwrap();
+        assert!(ok.covers(ok.edited, text) && !ok.covers(ok.edited, "other words"));
+        assert!(!ok.covers(ok.edited + 1, text));
+        assert_eq!(
+            AutomodApproval::sign(room, &ok.id, ok.edited, text, &keys),
+            ok
+        );
+        let e = SpaceAutomod::from_json(&s["epoch"]["packet"]).unwrap();
+        assert_eq!(
+            String::from_utf8(e.signed_bytes(room)).unwrap(),
+            s["epoch"]["bytes"].as_str().unwrap()
+        );
+        assert!(e.trusted_for(room, &roster) && !e.trusted_for("another-room", &roster));
+        assert_eq!(e.to_json(), s["epoch"]["packet"]);
+        let again = SpaceAutomod::next(
+            room,
+            e.rules.clone(),
+            SpaceAutomod::from_json(&s["kinds"]["packet"]).as_ref(),
+            true,
+            &keys,
+            e.epoch as u64,
+        );
+        assert_eq!(again.as_ref(), Some(&e));
         let k = SpaceAutomod::from_json(&s["kinds"]["packet"]).unwrap();
-        let bytes = SpaceAutomod::signed_bytes(room, &k.rules, k.version, &k.by, &k.by_key);
+        let bytes = k.signed_bytes(room);
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
             s["kinds"]["bytes"].as_str().unwrap()

@@ -1879,14 +1879,16 @@
       "bytes": "ghost-hangout automod|{\"c\":\"space-chat-room-for-vectors\",\"r\":{\"l\":\"strict\",\"b\":[\"mixtape\",\"pump coin\"],\"h\":[\"ünïcode \\\"quoted\\\"\"],\"n\":false,\"ai\":\"act\"},\"v\":3,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
     },
     "approval": {
+      "text": "you are a stupid bitch\nünïcode 🚀",
       "packet": {
         "m": "0123456789abcdef",
         "e": 1765400000000,
         "by": "bc609618bfe80ad8dfcc8e15df6c07c0",
         "k": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
-        "s": "c9e796a018ddba2325e1ac4527ab554705f742fc8e1a4cd8a6abfb9a2ab74432e33970bc6149165e00c48c4e7e20acb6f4e52e4cdeff1e80630b6b7d005742e7"
+        "h": "a74f29cbbc6dc81d0e803557d4ccf8939fc50cabb5e7570d2a74a08589cbcfc0",
+        "s": "9f8d580a08d2e2bd44ee630d0263b3568e9faa8b9839fc5e22bd69e45dbc4d8571c353d0643d764d583c2b9826fe2adfdd6cbd7247fe0097d4a6a8a6f3ea221b"
       },
-      "bytes": "ghost-hangout automod ok|{\"c\":\"space-chat-room-for-vectors\",\"m\":\"0123456789abcdef\",\"e\":1765400000000,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
+      "bytes": "ghost-hangout automod ok|{\"c\":\"space-chat-room-for-vectors\",\"m\":\"0123456789abcdef\",\"e\":1765400000000,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"h\":\"a74f29cbbc6dc81d0e803557d4ccf8939fc50cabb5e7570d2a74a08589cbcfc0\"}"
     },
     "kinds": {
       "packet": {
@@ -1910,6 +1912,24 @@
         "s": "e357884d0d2647a3e5dc43bc533c21157b10538c1fcb21bdacc2e72cbefe7e54f46c2234604e18cfbeace1253a3e080c4ce3955b7e068cf4789a3a079bc337e6"
       },
       "bytes": "ghost-hangout automod|{\"c\":\"space-chat-room-for-vectors\",\"r\":{\"l\":\"relaxed\",\"b\":[],\"h\":[\"pump coin\"],\"n\":true,\"ai\":\"suggest\",\"cat\":{\"threat\":\"block\",\"harassment\":\"allow\",\"profanity\":\"hold\"}},\"v\":4,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\"}"
+    },
+    "epoch": {
+      "packet": {
+        "r": {
+          "l": "strict",
+          "b": [],
+          "h": [],
+          "n": true,
+          "ai": "suggest"
+        },
+        "v": 1,
+        "by": "bc609618bfe80ad8dfcc8e15df6c07c0",
+        "k": "020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed",
+        "s": "51b33fa5fd0e1b045df3dcc5bd444cd928a823e755f5b5b7e3707af5a9404a7772d76d942da39d6d9116850bc4ff74ce1c2b0c5ba4fd803594d4350977f64b6b",
+        "e": 1765400000000,
+        "es": "409d342ee6adc0a2708c5d5fef5912709bd2b38e590b68cf0347e1afc74cfaa451a94be108c52fafe211c2f90fd64c5c3bbcfbbc626307077549e4f3d0a0b2b3"
+      },
+      "bytes": "ghost-hangout automod|{\"c\":\"space-chat-room-for-vectors\",\"r\":{\"l\":\"strict\",\"b\":[],\"h\":[],\"n\":true,\"ai\":\"suggest\"},\"v\":1,\"by\":\"bc609618bfe80ad8dfcc8e15df6c07c0\",\"k\":\"020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed\",\"e\":1765400000000,\"es\":\"409d342ee6adc0a2708c5d5fef5912709bd2b38e590b68cf0347e1afc74cfaa451a94be108c52fafe211c2f90fd64c5c3bbcfbbc626307077549e4f3d0a0b2b3\"}"
     }
   }
 }

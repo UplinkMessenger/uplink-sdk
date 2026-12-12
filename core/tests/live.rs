@@ -323,6 +323,7 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
         &space.chat_room(),
         &held.0.id,
         9_007_199_254_740_991,
+        text,
         &keys_c,
     );
     let said = serde_json::json!({"t": "amok", "a": late.to_json()});
@@ -390,7 +391,7 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
     })
     .await
     .expect("c held it");
-    let ok = uplink_core::AutomodApproval::sign(&space.chat_room(), &id, 0, &owner);
+    let ok = uplink_core::AutomodApproval::sign(&space.chat_room(), &id, 0, unkept, &owner);
     let said = serde_json::json!({"t": "amok", "a": ok.to_json()});
     let sealed = uplink_core::crypto::seal(&space.key(), said.to_string().as_bytes()).unwrap();
     a.send_room(&space.chat_room(), &sealed, false).unwrap();
@@ -457,7 +458,8 @@ async fn the_automod_blocks_holds_until_let_through_hands_on_approvals_and_signs
         level: AutomodLevel::Standard,
         ..chat_a.automod()
     };
-    assert_eq!(chat_a.set_automod(on).unwrap().version, 2);
+    let back = chat_a.set_automod(on).unwrap();
+    assert!(back.version == 1 && back.epoch > set.epoch);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(chat_c.automod().level, AutomodLevel::Standard);
     let mut rx_c = chat_c.events();

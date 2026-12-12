@@ -356,10 +356,47 @@ void main() {
     expect(late.held, isEmpty);
   }, skip: skip);
 
+  test('an approval is of its words, and an admin put out leaves no rules behind', () async {
+    final owner = Keys.generate(), admin = Keys.generate();
+    final space = Space.create('Holes', owner);
+    final room = space.chatRoom;
+    final boss = await SpaceChat.open(await connect(owner), space, 'Owner');
+    final reader = await SpaceChat.open(await connect(), space, 'Reader');
+    final w = await stranger(space);
+    // The reader hears the approval and then other words under the same id and time.
+    final ok = AutomodApproval.sign(room, id(1), 0, 'you are a stupid bitch', owner);
+    say(boss.hub, space, jsonEncode({'t': 'amok', 'a': ok.toJson()}));
+    await sleep(300);
+    say(w, space, signPacket(w.keys, room, 'msg', msg(id(1), 'n1gg3r', now())));
+    await sleep(400);
+    expect((reader.messages.length, reader.held.length), (0, 1));
+
+    // An admin signs the highest version there is; put out, their rules go, and the owner sets others.
+    boss.grantAdmin(admin.id);
+    await sleep(300);
+    final top = jsonEncode({
+      't': 'automod',
+      'a': SpaceAutomod.sign(room, const AutomodRules(level: AutomodLevel.off), 9007199254740991, admin).toJson(),
+    });
+    say(w, space, top);
+    await sleep(400);
+    expect(reader.automod.level, AutomodLevel.off);
+    boss.setRole(admin.id, 'member');
+    await sleep(400);
+    expect(reader.automod.level, AutomodLevel.standard);
+    boss.setAutomod(boss.automod.copyWith(level: AutomodLevel.strict));
+    await sleep(400);
+    // Said again, they change nothing, and whoever comes later is handed the owner's.
+    say(w, space, top);
+    final late = await SpaceChat.open(await connect(), space, 'Late');
+    await sleep(1200);
+    expect((reader.automod.level, late.automod.level), (AutomodLevel.strict, AutomodLevel.strict));
+  }, skip: skip);
+
   test("the automod's versions and times are whole numbers every library holds", () {
     final keys = Keys.generate();
     final rules = SpaceAutomod.sign('room', AutomodRules.defaults, 1, keys).toJson();
-    final ok = AutomodApproval.sign('room', 'a1', 1, keys).toJson();
+    final ok = AutomodApproval.sign('room', 'a1', 1, 'x', keys).toJson();
     expect(SpaceAutomod.fromJson(rules), isNotNull);
     expect(AutomodApproval.fromJson(ok), isNotNull);
     for (final n in ['1.0', '1e0', '-1', '9007199254740992', '"1"']) {

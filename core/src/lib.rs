@@ -27,8 +27,8 @@ pub mod space;
 pub mod text;
 
 pub use automod::{
-    AutomodAction, AutomodAi, AutomodApproval, AutomodLevel, AutomodReason, AutomodRules,
-    NameVerdict, SpaceAutomod, Verdict,
+    automod_words, AutomodAction, AutomodAi, AutomodApproval, AutomodLevel, AutomodReason,
+    AutomodRules, NameVerdict, SpaceAutomod, Verdict,
 };
 pub use chat::{ChatEvent, HeldMessage, Message, SpaceChat};
 pub use crypto::Keys;

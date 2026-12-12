@@ -312,6 +312,8 @@ struct State {
     answered: HashMap<String, Vec<Instant>>,
     /// The space's automod rules as signed; `None`: none yet, so the default's.
     automod: Option<SpaceAutomod>,
+    /// The rules let go when a roster no longer let their signer set them: what an admin sets next goes on from them.
+    automod_gone: Option<SpaceAutomod>,
     /// Messages the automod held or blocked, by id (with the order they were held in), until a moderator lets them
     /// through or takes them away.
     held: HashMap<String, (u64, HeldMessage)>,
@@ -341,6 +343,7 @@ impl State {
             by_id: HashMap::new(),
             present: HashMap::new(),
             automod: None,
+            automod_gone: None,
             held: HashMap::new(),
             held_count: 0,
             approvals: HashMap::new(),
@@ -405,13 +408,14 @@ impl State {
         (v.action != AutomodAction::Allow).then_some(v)
     }
 
-    /// Whether one of the approvals heard lets `msg` through: given for it as it stands now (or since), by someone
+    /// Whether one of the approvals heard lets `msg` through: given for it as it stands now, words and all, by someone
     /// who, under the roster now, may let its writer's messages through.
     fn let_through(&self, msg: &Message) -> bool {
         let edited = msg.edited.unwrap_or(0);
         self.approvals.get(&msg.id).is_some_and(|all| {
+            let text = automod_text(msg);
             all.iter()
-                .any(|a| a.edited >= edited && a.counts_for(&msg.from, &self.roster))
+                .any(|a| a.covers(edited, &text) && a.counts_for(&msg.from, &self.roster))
         })
     }
 
@@ -535,6 +539,15 @@ impl State {
                 return;
             }
         }
+        // Nor one of other words under the same id and time.
+        let here = self
+            .get(&a.id)
+            .or_else(|| self.held.get(&a.id).map(|(_, h)| &h.message));
+        if here.is_some_and(|m| {
+            a.edited == m.edited.unwrap_or(0) && !a.covers(a.edited, &automod_text(m))
+        }) {
+            return;
+        }
         let (id, by) = (a.id.clone(), a.by.clone());
         if !self.approvals.contains_key(&id) {
             self.approval_order.push_back(id.clone());
@@ -542,7 +555,8 @@ impl State {
         let all = self.approvals.entry(id.clone()).or_default();
         // A signer's newer one takes the place of theirs, at the back.
         if let Some(i) = all.iter().position(|x| x.by == a.by) {
-            if all[i].edited >= a.edited {
+            let had = &all[i];
+            if had.edited > a.edited || (had.edited == a.edited && had.words == a.words) {
                 return;
             }
             all.remove(i);
@@ -601,6 +615,7 @@ impl State {
         // What these overtake has nothing left to wait for.
         self.rules_waiting.retain(|w| w.newer_than(Some(&a)));
         self.automod = Some(a);
+        self.automod_gone = None;
         let _ = ev.send(ChatEvent::Automod(rules));
         // What the new rules let through is shown now.
         self.look_again(&by, ev);
@@ -609,7 +624,7 @@ impl State {
     /// Rules heard: taken where they are newer and their signer may set them; kept waiting where the signature checks
     /// out but the roster doesn't let its signer set them (yet: the roster naming them admin may come after).
     fn heard_automod(&mut self, a: SpaceAutomod, ev: &broadcast::Sender<ChatEvent>) {
-        if !a.newer_than(self.automod.as_ref()) || !a.signed_in(&self.room) {
+        if !a.newer_than(self.automod.as_ref()) || !a.signed_in(&self.room, &self.roster) {
             return;
         }
         if self.roster.can_manage(&a.by) {
@@ -635,12 +650,21 @@ impl State {
         self.roster = r.clone();
         let by = r.by.clone().unwrap_or_default();
         let _ = ev.send(ChatEvent::Roster(r));
+        // Rules whose signer this roster no longer lets set them are let go, as a newcomer wouldn't take them.
+        let gone = self
+            .automod
+            .as_ref()
+            .is_some_and(|a| !self.roster.can_manage(&a.by));
+        if gone {
+            self.automod_gone = self.automod.take();
+        }
         // The newest of the rules waiting whose signer this roster lets set them (their signatures were checked when
         // they came): taken where newer than the rules held, which drops what they overtake and looks at what is held.
         let mut best: Option<&SpaceAutomod> = None;
         for w in self
             .rules_waiting
             .iter()
+            .chain(&self.automod_gone)
             .filter(|w| self.roster.can_manage(&w.by))
         {
             if w.newer_than(best) {
@@ -653,6 +677,9 @@ impl State {
         {
             self.take_automod(w, ev);
             return;
+        }
+        if gone {
+            let _ = ev.send(ChatEvent::Automod(self.rules().clone()));
         }
         if !self.held.is_empty() {
             self.look_again(&by, ev);
@@ -843,8 +870,13 @@ impl SpaceChat {
                     "only the owner and admins set the automod",
                 ));
             }
-            let version = s.automod.as_ref().map_or(0, |a| a.version) + 1;
-            SpaceAutomod::sign(&s.room, rules, version, &keys)
+            let before = s.automod.as_ref().or(s.automod_gone.as_ref());
+            let owner = s.roster.is_owner(&s.me);
+            SpaceAutomod::next(&s.room, rules, before, owner, &keys, now_ms()).ok_or(
+                Error::NotAllowed(
+                    "the automod rules' version is at its ceiling; only the owner can set them",
+                ),
+            )?
         };
         self.say(json!({"t": "automod", "a": next.to_json()}), true, None)?;
         self.state
@@ -862,7 +894,8 @@ impl SpaceChat {
             let Some((_, h)) = s.held.get(id) else {
                 return Err(Error::Other("no such held message".into()));
             };
-            let a = AutomodApproval::sign(&s.room, id, h.message.edited.unwrap_or(0), &keys);
+            let (edited, text) = (h.message.edited.unwrap_or(0), automod_text(&h.message));
+            let a = AutomodApproval::sign(&s.room, id, edited, &text, &keys);
             if !a.counts_for(&h.message.from, &s.roster) {
                 return Err(Error::NotAllowed("you can't let their messages through"));
             }
@@ -913,17 +946,18 @@ impl SpaceChat {
     }
 
     fn ask_sync(&self) {
-        let (since, version, epoch, amv) = {
+        let (since, version, epoch, amv, ame) = {
             let s = self.state.lock().unwrap();
             (
                 s.messages.values().last().map(|m| m.at).unwrap_or(0),
                 s.roster.version,
                 s.roster.epoch,
                 s.automod.as_ref().map_or(0, |a| a.version),
+                s.automod.as_ref().map_or(0, |a| a.epoch),
             )
         };
         let _ = self.say(
-            json!({"t": "sync?", "since": since, "v": version, "e": epoch, "av": 0, "pv": 0, "amv": amv}),
+            json!({"t": "sync?", "since": since, "v": version, "e": epoch, "av": 0, "pv": 0, "amv": amv, "ame": ame}),
             false,
             None,
         );
@@ -1571,7 +1605,8 @@ impl SpaceChat {
                 }
                 let am = self.state.lock().unwrap().automod.clone();
                 if let Some(am) = am {
-                    if am.version as u64 > time_of(m.get("amv")).unwrap_or(0) {
+                    let theirs = |k| time_of(m.get(k)).unwrap_or(0) as i64;
+                    if (am.epoch, am.version) > (theirs("ame"), theirs("amv")) {
                         let _ = self.say(
                             json!({"t": "automod", "to": writer, "a": am.to_json()}),
                             false,
@@ -1730,13 +1765,25 @@ mod automod_tests {
         );
         assert_eq!(s.held.len(), 1);
         s.take_approval(
-            AutomodApproval::sign(&room, "aaaaaaaaaaaaaaaa", huge, &member),
+            AutomodApproval::sign(
+                &room,
+                "aaaaaaaaaaaaaaaa",
+                huge,
+                "you are a stupid bitch",
+                &member,
+            ),
             &ev,
         );
         assert!(s.held.contains_key("aaaaaaaaaaaaaaaa"));
         assert!(!s.approvals.contains_key("aaaaaaaaaaaaaaaa"));
         s.take_approval(
-            AutomodApproval::sign(&room, "aaaaaaaaaaaaaaaa", 0, &owner),
+            AutomodApproval::sign(
+                &room,
+                "aaaaaaaaaaaaaaaa",
+                0,
+                "you are a stupid bitch",
+                &owner,
+            ),
             &ev,
         );
         assert!(s.held.is_empty(), "the owner let it through");
@@ -1744,11 +1791,23 @@ mod automod_tests {
 
         // Not yet known: the member's is kept, beside the owner's, and the owner's lets it through.
         s.take_approval(
-            AutomodApproval::sign(&room, "bbbbbbbbbbbbbbbb", huge, &member),
+            AutomodApproval::sign(
+                &room,
+                "bbbbbbbbbbbbbbbb",
+                huge,
+                "you are a stupid bitch",
+                &member,
+            ),
             &ev,
         );
         s.take_approval(
-            AutomodApproval::sign(&room, "bbbbbbbbbbbbbbbb", 0, &owner),
+            AutomodApproval::sign(
+                &room,
+                "bbbbbbbbbbbbbbbb",
+                0,
+                "you are a stupid bitch",
+                &owner,
+            ),
             &ev,
         );
         assert_eq!(s.approvals["bbbbbbbbbbbbbbbb"].len(), 2);
@@ -1760,7 +1819,13 @@ mod automod_tests {
 
         // Not yet known and only the member's: held when it comes.
         s.take_approval(
-            AutomodApproval::sign(&room, "cccccccccccccccc", huge, &member),
+            AutomodApproval::sign(
+                &room,
+                "cccccccccccccccc",
+                huge,
+                "you are a stupid bitch",
+                &member,
+            ),
             &ev,
         );
         s.consider(
@@ -1770,19 +1835,43 @@ mod automod_tests {
         assert!(s.held.contains_key("cccccccccccccccc"));
 
         // One per signer, its newest; eight signers at most, the first heard put out by a ninth.
-        let first = AutomodApproval::sign(&room, "dddddddddddddddd", 5, &owner);
+        let first = AutomodApproval::sign(
+            &room,
+            "dddddddddddddddd",
+            5,
+            "you are a stupid bitch",
+            &owner,
+        );
         s.take_approval(first.clone(), &ev);
         s.take_approval(
-            AutomodApproval::sign(&room, "dddddddddddddddd", 3, &owner),
+            AutomodApproval::sign(
+                &room,
+                "dddddddddddddddd",
+                3,
+                "you are a stupid bitch",
+                &owner,
+            ),
             &ev,
         );
         assert_eq!(s.approvals["dddddddddddddddd"], vec![first.clone()]);
-        let later = AutomodApproval::sign(&room, "dddddddddddddddd", 9, &owner);
+        let later = AutomodApproval::sign(
+            &room,
+            "dddddddddddddddd",
+            9,
+            "you are a stupid bitch",
+            &owner,
+        );
         s.take_approval(later.clone(), &ev);
         assert_eq!(s.approvals["dddddddddddddddd"], vec![later.clone()]);
         for _ in 0..8 {
             s.take_approval(
-                AutomodApproval::sign(&room, "dddddddddddddddd", 1, &Keys::generate()),
+                AutomodApproval::sign(
+                    &room,
+                    "dddddddddddddddd",
+                    1,
+                    "you are a stupid bitch",
+                    &Keys::generate(),
+                ),
                 &ev,
             );
         }
@@ -1792,9 +1881,18 @@ mod automod_tests {
 
         // A signer's newer one goes to the back: the first heard is then someone else's.
         let (x, y) = (Keys::generate(), Keys::generate());
-        s.take_approval(AutomodApproval::sign(&room, "eeeeeeeeeeeeeeee", 1, &x), &ev);
-        s.take_approval(AutomodApproval::sign(&room, "eeeeeeeeeeeeeeee", 1, &y), &ev);
-        s.take_approval(AutomodApproval::sign(&room, "eeeeeeeeeeeeeeee", 2, &x), &ev);
+        s.take_approval(
+            AutomodApproval::sign(&room, "eeeeeeeeeeeeeeee", 1, "you are a stupid bitch", &x),
+            &ev,
+        );
+        s.take_approval(
+            AutomodApproval::sign(&room, "eeeeeeeeeeeeeeee", 1, "you are a stupid bitch", &y),
+            &ev,
+        );
+        s.take_approval(
+            AutomodApproval::sign(&room, "eeeeeeeeeeeeeeee", 2, "you are a stupid bitch", &x),
+            &ev,
+        );
         let order: Vec<(String, u64)> = s.approvals["eeeeeeeeeeeeeeee"]
             .iter()
             .map(|a| (a.by.clone(), a.edited))
@@ -1920,7 +2018,13 @@ mod automod_tests {
         let room = s.room.clone();
         // Heard before the message: kept, though it counts for nobody yet.
         s.take_approval(
-            AutomodApproval::sign(&room, "aaaaaaaaaaaaaaaa", 0, &moderator),
+            AutomodApproval::sign(
+                &room,
+                "aaaaaaaaaaaaaaaa",
+                0,
+                "you are a stupid bitch",
+                &moderator,
+            ),
             &ev,
         );
         s.consider(
@@ -1933,5 +2037,126 @@ mod automod_tests {
             .insert(moderator.id(), crate::roster::Role::MODERATOR.into());
         s.take_roster(n.signed_by(&owner), &ev);
         assert!(s.held.is_empty() && s.get("aaaaaaaaaaaaaaaa").is_some());
+    }
+
+    #[test]
+    fn an_approval_lets_through_only_the_words_it_was_given_for() {
+        let (owner, writer) = (Keys::generate(), Keys::generate());
+        let (mut s, ev) = state(&owner, &Keys::generate().id());
+        let (room, id) = (s.room.clone(), "aaaaaaaaaaaaaaaa");
+        // The approval comes first, then other words its writer signed under the same id and time.
+        let ok = AutomodApproval::sign(&room, id, 0, "you are a stupid bitch", &owner);
+        s.take_approval(ok.clone(), &ev);
+        s.consider(message(id, &writer.id(), "n1gg3r"), &ev);
+        assert!(s.held.contains_key(id) && s.get(id).is_none());
+        // Said again now that other words are here: not kept, and nothing let through. One of those words is.
+        s.take_approval(ok, &ev);
+        assert!(s.held.contains_key(id));
+        s.take_approval(AutomodApproval::sign(&room, id, 0, "n1gg3r", &owner), &ev);
+        assert!(s.held.is_empty() && s.get(id).is_some());
+    }
+
+    #[test]
+    fn no_admins_version_keeps_the_owner_from_setting_the_rules() {
+        const MOST: i64 = 9_007_199_254_740_991;
+        let (owner, admin, second) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let (mut s, ev) = state(&owner, &Keys::generate().id());
+        let room = s.room.clone();
+        let rules = |level| AutomodRules {
+            level,
+            ..AutomodRules::default()
+        };
+        let mut n = Roster::first(&s.space.owner, s.space.kind).next();
+        n.grant_admin(&owner, &admin.id());
+        n.grant_admin(&owner, &second.id());
+        let both = n.signed_by(&owner);
+        s.take_roster(both.clone(), &ev);
+        let level = |s: &State| s.rules().level;
+        let next = |r, before: Option<&SpaceAutomod>, k: &Keys, now| {
+            SpaceAutomod::next(&room, r, before, k.id() == owner.id(), k, now)
+        };
+
+        // An admin at the highest version: no other admin goes past it, the owner does.
+        s.heard_automod(
+            SpaceAutomod::sign(&room, rules(AutomodLevel::Off), MOST, &admin),
+            &ev,
+        );
+        assert_eq!(level(&s), AutomodLevel::Off);
+        assert!(next(
+            rules(AutomodLevel::Strict),
+            s.automod.as_ref(),
+            &second,
+            1000
+        )
+        .is_none());
+        let first = next(
+            rules(AutomodLevel::Strict),
+            s.automod.as_ref(),
+            &owner,
+            1000,
+        )
+        .unwrap();
+        assert_eq!((first.epoch, first.version), (1000, 1));
+        s.heard_automod(
+            SpaceAutomod::from_json(&first.to_json()).expect("read back"),
+            &ev,
+        );
+        assert_eq!(level(&s), AutomodLevel::Strict);
+
+        // Nobody else starts an epoch, nor moves the owner's to another number, or to another space.
+        let es = |k: &Keys, room: &str, e| {
+            Some(hex::encode(k.sign(&SpaceAutomod::epoch_message(
+                &k.public_hex(),
+                room,
+                e,
+            ))))
+        };
+        for (e, es) in [
+            (2000, es(&admin, &room, 2000)),
+            (2000, first.epoch_sig.clone()),
+            (2000, es(&owner, "another-room", 2000)),
+        ] {
+            let a = SpaceAutomod::sign_in_epoch(&room, rules(AutomodLevel::Off), 1, e, es, &admin);
+            s.heard_automod(a, &ev);
+            assert_eq!(level(&s), AutomodLevel::Strict);
+        }
+
+        // An admin goes on in the owner's epoch; an owner whose clock is behind still goes past it.
+        let on = next(
+            rules(AutomodLevel::Relaxed),
+            s.automod.as_ref(),
+            &admin,
+            5000,
+        )
+        .unwrap();
+        assert_eq!((on.epoch, on.version), (1000, 2));
+        s.heard_automod(on.clone(), &ev);
+        assert_eq!(level(&s), AutomodLevel::Relaxed);
+        assert_eq!(
+            next(rules(AutomodLevel::Off), Some(&on), &owner, 10)
+                .unwrap()
+                .epoch,
+            1001
+        );
+
+        // Their signer put out: the rules are let go, here as for a newcomer; the next admin goes on from them.
+        let mut n = both.next();
+        n.assigned.remove(&admin.id());
+        n.admin_grants.remove(&admin.id());
+        let mut rx = ev.subscribe();
+        s.take_roster(n.signed_by(&owner), &ev);
+        assert!(s.automod.is_none() && s.automod_gone.as_ref() == Some(&on));
+        assert!(matches!(rx.try_recv(), Ok(ChatEvent::Roster(_))));
+        assert!(matches!(rx.try_recv(), Ok(ChatEvent::Automod(r)) if r == AutomodRules::default()));
+        let after = next(
+            rules(AutomodLevel::Off),
+            s.automod_gone.as_ref(),
+            &second,
+            5000,
+        )
+        .unwrap();
+        assert_eq!((after.epoch, after.version), (1000, 3));
+        s.heard_automod(after, &ev);
+        assert!(level(&s) == AutomodLevel::Off && s.automod_gone.is_none());
     }
 }

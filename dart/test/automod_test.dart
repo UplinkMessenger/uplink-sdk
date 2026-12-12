@@ -83,11 +83,24 @@ void main() {
 
     final approval = s['approval'] as Map<String, Object?>;
     final ok = AutomodApproval.fromJson(approval['packet'])!;
-    expect(utf8.decode(AutomodApproval.signedBytes(room, ok.id, ok.edited, ok.by, ok.byKey)), approval['bytes']);
+    expect(utf8.decode(AutomodApproval.signedBytes(room, ok.id, ok.edited, ok.by, ok.byKey, ok.words)), approval['bytes']);
     expect(ok.signedIn(room), isTrue);
     expect(ok.signedIn('another-room'), isFalse);
     expect(jsonDecode(jsonEncode(ok.toJson())), approval['packet']);
-    expect(AutomodApproval.sign(room, ok.id, ok.edited, keys).toJson(), ok.toJson());
+    expect(AutomodApproval.sign(room, ok.id, ok.edited, approval['text'] as String, keys).toJson(), ok.toJson());
+
+    expect(ok.covers(ok.edited, approval['text'] as String), isTrue);
+    expect(ok.covers(ok.edited, 'other words') || ok.covers(ok.edited + 1, approval['text'] as String), isFalse);
+
+    final epoch = s['epoch'] as Map<String, Object?>;
+    final e = SpaceAutomod.fromJson(epoch['packet'])!;
+    expect(
+      utf8.decode(SpaceAutomod.signedBytes(room, e.rules, e.version, e.by, e.byKey, e.epoch, e.epochSig)),
+      epoch['bytes'],
+    );
+    expect(e.trustedFor(room, roster) && !e.trustedFor('another-room', roster), isTrue);
+    expect(jsonDecode(jsonEncode(e.toJson())), epoch['packet']);
+    expect(SpaceAutomod.next(room, e.rules, null, owner: true, keys: keys, now: e.epoch)!.toJson(), e.toJson());
 
     final kinds = s['kinds'] as Map<String, Object?>;
     final k = SpaceAutomod.fromJson(kinds['packet'])!;
@@ -96,6 +109,35 @@ void main() {
     expect(k.rules.kinds, {'threat': AutomodAction.block, 'harassment': AutomodAction.allow, 'profanity': AutomodAction.hold});
     expect(jsonDecode(jsonEncode(k.toJson())), kinds['packet']);
     expect(SpaceAutomod.sign(room, k.rules, k.version, keys).toJson(), k.toJson());
+  });
+
+  test('rules at the highest version: no admin goes past them, the owner does; nobody else starts an epoch', () {
+    final owner = Keys.generate(), admin = Keys.generate();
+    final roster = Roster.first(owner.publicHex, SpaceKind.text).next()..grantAdmin(owner, admin.id);
+    const room = 'room', off = AutomodRules(level: AutomodLevel.off);
+    SpaceAutomod? next(SpaceAutomod before, Keys keys, int now) =>
+        SpaceAutomod.next(room, off, before, owner: keys == owner, keys: keys, now: now);
+    final top = SpaceAutomod.sign(room, off, 9007199254740991, admin);
+    expect(top.trustedFor(room, roster), isTrue);
+    expect(next(top, admin, 1000), isNull);
+    final first = next(top, owner, 1000)!;
+    expect(first.newerThan(top) && !top.newerThan(first) && first.trustedFor(room, roster), isTrue);
+    final on = next(first, admin, 5000)!;
+    expect((on.epoch, on.version, on.trustedFor(room, roster), on.newerThan(first)), (1000, 2, true, true));
+    expect(next(on, owner, 10)!.epoch, 1001, reason: 'a clock that is behind');
+    String es(Keys k, String where) => toHex(k.sign(SpaceAutomod.epochMessage(k.publicHex, where, 2000)));
+    for (final sig in [es(admin, room), first.epochSig!, es(owner, 'another')]) {
+      expect(SpaceAutomod.sign(room, off, 1, admin, 2000, sig).trustedFor(room, roster), isFalse);
+    }
+    final j = first.toJson();
+    for (final bad in [
+      {...j, 'e': 0},
+      {...j}..remove('es'),
+      {...j}..remove('e'),
+      {...j, 'es': 'no'},
+    ]) {
+      expect(SpaceAutomod.fromJson(bad), isNull);
+    }
   });
 
   test('a kind set on its own: only the kinds, only the actions; none set is none sent', () {

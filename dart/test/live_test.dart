@@ -296,7 +296,7 @@ void main() {
       // The member signs an approval of a message of their own before saying it, its edit time as far ahead as can
       // be, and says both: it doesn't count, and it doesn't keep the owner's from counting.
       const id = '00112233aabbccdd';
-      final forged = AutomodApproval.sign(space.chatRoom, id, 9007199254740991, memberKeys);
+      final forged = AutomodApproval.sign(space.chatRoom, id, 9007199254740991, rude, memberKeys);
       b.sendRoom(space.chatRoom, seal(space.key, jsonEncode({'t': 'amok', 'a': forged.toJson()})), keep: true);
       await sleep(300);
       final heldA = chatA.next((e) => e is HeldEvent && e.message.id == id ? true : null);

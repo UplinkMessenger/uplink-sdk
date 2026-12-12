@@ -188,7 +188,7 @@ test('the automod: a member\'s own approval stands in nobody\'s way; an admin\'s
   const held = chatA.next((e) => (e.type === 'held' ? e : undefined));
   const sent = await chatB.send('you are a stupid bitch');
   await held;
-  const forged = AutomodApproval.sign(space.chatRoom, sent.id, Number.MAX_SAFE_INTEGER, bKeys);
+  const forged = AutomodApproval.sign(space.chatRoom, sent.id, Number.MAX_SAFE_INTEGER, 'you are a stupid bitch', bKeys);
   b.sendRoom(space.chatRoom, seal(space.key, JSON.stringify({ t: 'amok', a: forged.toJson() })));
   await sleep(300);
   assert.equal(chatC.held.length, 1, 'still held after the member\'s own approval');

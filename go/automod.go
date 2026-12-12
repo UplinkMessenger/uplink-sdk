@@ -11,12 +11,14 @@ package uplink
 // Everything here counts in code points (runes), never bytes, as the other libraries do.
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -1916,30 +1918,65 @@ type SpaceAutomod struct {
 	Version int64
 	// By, ByKey and Sig are who signed it, their public key and the signature.
 	By, ByKey, Sig string
+	// Epoch is 0 for the rules an admin set before the owner ever did. Only the owner starts one, and rules of a later
+	// one win whatever the versions, so no admin's version can keep the owner from setting them.
+	Epoch int64
+	// EpochSig is the owner's signature over the epoch (128 hex), where the epoch is above 0; "" where it is 0.
+	EpochSig string
 }
 
-// SpaceAutomodSignedBytes answers what is signed: "ghost-hangout automod|" and {c, r, v, by, k}, naming the room so
-// rules can't be carried to another space.
-func SpaceAutomodSignedBytes(room string, rules AutomodRules, version int64, by, byKey string) []byte {
-	body := Obj{{"c", room}, {"r", rules.JSON()}, {"v", version}, {"by", by}, {"k", byKey}}
-	return append([]byte("ghost-hangout automod|"), JSON(body)...)
+// SpaceAutomodEpochMessage answers the message an owner (their key, hex) signs to start an epoch of the rules of the
+// space whose chat room is room.
+func SpaceAutomodEpochMessage(owner, room string, epoch int64) []byte {
+	return []byte("ghost-hangout automod epoch|" + owner + "|" + room + "|" + strconv.FormatInt(epoch, 10))
 }
 
 // SignSpaceAutomod signs rules (as every reader will read them) as version, for the space whose chat room is room.
 func SignSpaceAutomod(room string, rules AutomodRules, version int64, keys *Keys) *SpaceAutomod {
-	rules = rules.normalized()
-	sig := keys.Sign(SpaceAutomodSignedBytes(room, rules, version, keys.ID(), keys.PublicHex()))
-	return &SpaceAutomod{Rules: rules, Version: version, By: keys.ID(), ByKey: keys.PublicHex(), Sig: hex.EncodeToString(sig)}
+	return signSpaceAutomodIn(room, rules, version, 0, "", keys)
 }
 
-// SignedBytes answers what it signs, in the space whose chat room is room.
+func signSpaceAutomodIn(room string, rules AutomodRules, version, epoch int64, epochSig string, keys *Keys) *SpaceAutomod {
+	a := &SpaceAutomod{Rules: rules.normalized(), Version: version, By: keys.ID(), ByKey: keys.PublicHex(), Epoch: epoch, EpochSig: epochSig}
+	a.Sig = hex.EncodeToString(keys.Sign(a.SignedBytes(room)))
+	return a
+}
+
+// NextSpaceAutomod signs the rules to follow before (nil: none): the owner starts a new epoch, numbered by the clock
+// (now, in milliseconds) so that it is later than any they began and no longer hold; an admin goes on in the one held.
+// nil where an admin would have to go past the highest version: only the owner can set them then.
+func NextSpaceAutomod(room string, rules AutomodRules, before *SpaceAutomod, owner bool, keys *Keys, now uint64) *SpaceAutomod {
+	if before == nil {
+		before = &SpaceAutomod{}
+	}
+	if owner {
+		epoch := max(int64(now), before.Epoch+1)
+		es := keys.Sign(SpaceAutomodEpochMessage(keys.PublicHex(), room, epoch))
+		return signSpaceAutomodIn(room, rules, 1, epoch, hex.EncodeToString(es), keys)
+	}
+	if before.Version >= TimeMost {
+		return nil
+	}
+	return signSpaceAutomodIn(room, rules, before.Version+1, before.Epoch, before.EpochSig, keys)
+}
+
+// SignedBytes answers what it signs in the space whose chat room is room: "ghost-hangout automod|" and
+// {c, r, v, by, k}, then e and es where there is an epoch, naming the room so rules can't be carried to another space.
 func (a *SpaceAutomod) SignedBytes(room string) []byte {
-	return SpaceAutomodSignedBytes(room, a.Rules, a.Version, a.By, a.ByKey)
+	body := Obj{{"c", room}, {"r", a.Rules.JSON()}, {"v", a.Version}, {"by", a.By}, {"k", a.ByKey}}
+	if a.Epoch > 0 {
+		body = append(body, Obj{{"e", a.Epoch}, {"es", a.EpochSig}}...)
+	}
+	return append([]byte("ghost-hangout automod|"), JSON(body)...)
 }
 
-// JSON answers it as said: {r, v, by, k, s}.
+// JSON answers it as said: {r, v, by, k, s}, and e and es where there is an epoch.
 func (a *SpaceAutomod) JSON() Obj {
-	return Obj{{"r", a.Rules.JSON()}, {"v", a.Version}, {"by", a.By}, {"k", a.ByKey}, {"s", a.Sig}}
+	o := Obj{{"r", a.Rules.JSON()}, {"v", a.Version}, {"by", a.By}, {"k", a.ByKey}, {"s", a.Sig}}
+	if a.Epoch > 0 {
+		o = append(o, Obj{{"e", a.Epoch}, {"es", a.EpochSig}}...)
+	}
+	return o
 }
 
 // SpaceAutomodFromJSON reads it from the wire; nil where a field is missing or the version is below 1. Not yet checked:
@@ -1956,18 +1993,37 @@ func SpaceAutomodFromJSON(j any) *SpaceAutomod {
 	if !ok || !ok2 || !isLowerHex(k, 66) || !isLowerHex(s, 128) || !isObject(o.Get("r")) {
 		return nil
 	}
-	return &SpaceAutomod{Rules: AutomodRulesFromJSON(o.Get("r")), Version: v, By: by, ByKey: k, Sig: s}
+	a := &SpaceAutomod{Rules: AutomodRulesFromJSON(o.Get("r")), Version: v, By: by, ByKey: k, Sig: s}
+	// An epoch is above 0 and signed, or not there at all.
+	if slices.ContainsFunc(o, func(f Field) bool { return f.Key == "e" || f.Key == "es" }) {
+		e, ok := intIn(o, "e", 1, TimeMost)
+		es, _ := o.Str("es")
+		if !ok || !isLowerHex(es, 128) {
+			return nil
+		}
+		a.Epoch, a.EpochSig = e, es
+	}
+	return a
 }
 
-// SignedIn says whether it is signed by the key it names, in the space whose chat room is room.
-func (a *SpaceAutomod) SignedIn(room string) bool {
-	return signedBy(a.ByKey, a.By, a.SignedBytes(room), a.Sig)
+// SignedIn says whether it is signed by the key it names, in the space whose chat room is room, and its epoch by the
+// owner of roster.
+func (a *SpaceAutomod) SignedIn(room string, roster *Roster) bool {
+	if !signedBy(a.ByKey, a.By, a.SignedBytes(room), a.Sig) {
+		return false
+	}
+	if a.Epoch == 0 {
+		return a.EpochSig == ""
+	}
+	owner, err := hex.DecodeString(roster.Owner)
+	es, err2 := hex.DecodeString(a.EpochSig)
+	return a.Epoch > 0 && err == nil && err2 == nil && Verify(owner, SpaceAutomodEpochMessage(roster.Owner, room, a.Epoch), es)
 }
 
-// TrustedFor says whether it is signed by the key it names, in the space whose chat room is room, and that key the
-// owner's or an admin's ([Roster.CanManage]).
+// TrustedFor says whether it is signed rightly ([SpaceAutomod.SignedIn]), by the space's owner or an admin
+// ([Roster.CanManage]).
 func (a *SpaceAutomod) TrustedFor(room string, roster *Roster) bool {
-	return roster.CanManage(a.By) && a.SignedIn(room)
+	return roster.CanManage(a.By) && a.SignedIn(room, roster)
 }
 
 func (a *SpaceAutomod) clone() *SpaceAutomod {
@@ -1976,36 +2032,47 @@ func (a *SpaceAutomod) clone() *SpaceAutomod {
 	return &c
 }
 
-// AutomodApproval is a moderator letting a held message through, as it stood when edited at Edited (0: never edited).
-// On the wire: {t: "amok", a: {m, e, by, k, s}}.
+// AutomodWords answers what an approval holds of a message's words ([AutomodText]): their SHA-256, in hex.
+func AutomodWords(text string) string {
+	h := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(h[:])
+}
+
+// AutomodApproval is a moderator letting a held message through, as it stood when edited at Edited (0: never edited),
+// with the words it had then: other words under the same id and time are not let through.
+// On the wire: {t: "amok", a: {m, e, by, k, h, s}}.
 type AutomodApproval struct {
 	ID     string
 	Edited uint64
 	// By, ByKey and Sig are who signed it, their public key and the signature.
 	By, ByKey, Sig string
-}
-
-// AutomodApprovalSignedBytes answers what is signed: "ghost-hangout automod ok|" and {c, m, e, by, k}.
-func AutomodApprovalSignedBytes(room, id string, edited uint64, by, byKey string) []byte {
-	body := Obj{{"c", room}, {"m", id}, {"e", edited}, {"by", by}, {"k", byKey}}
-	return append([]byte("ghost-hangout automod ok|"), JSON(body)...)
+	// Words is the SHA-256 of what the automod read of it ([AutomodWords]), 64 hex.
+	Words string
 }
 
 // SignAutomodApproval signs letting message id through as it stood when edited at edited, in the space whose chat
-// room is room.
-func SignAutomodApproval(room, id string, edited uint64, keys *Keys) *AutomodApproval {
-	sig := keys.Sign(AutomodApprovalSignedBytes(room, id, edited, keys.ID(), keys.PublicHex()))
-	return &AutomodApproval{ID: id, Edited: edited, By: keys.ID(), ByKey: keys.PublicHex(), Sig: hex.EncodeToString(sig)}
+// room is room. text is what the automod read of it: [AutomodText].
+func SignAutomodApproval(room, id string, edited uint64, text string, keys *Keys) *AutomodApproval {
+	a := &AutomodApproval{ID: id, Edited: edited, By: keys.ID(), ByKey: keys.PublicHex(), Words: AutomodWords(text)}
+	a.Sig = hex.EncodeToString(keys.Sign(a.SignedBytes(room)))
+	return a
 }
 
-// SignedBytes answers what it signs, in the space whose chat room is room.
+// SignedBytes answers what it signs in the space whose chat room is room: "ghost-hangout automod ok|" and
+// {c, m, e, by, k, h}.
 func (a *AutomodApproval) SignedBytes(room string) []byte {
-	return AutomodApprovalSignedBytes(room, a.ID, a.Edited, a.By, a.ByKey)
+	body := Obj{{"c", room}, {"m", a.ID}, {"e", a.Edited}, {"by", a.By}, {"k", a.ByKey}, {"h", a.Words}}
+	return append([]byte("ghost-hangout automod ok|"), JSON(body)...)
 }
 
-// JSON answers it as said: {m, e, by, k, s}.
+// JSON answers it as said: {m, e, by, k, h, s}.
 func (a *AutomodApproval) JSON() Obj {
-	return Obj{{"m", a.ID}, {"e", a.Edited}, {"by", a.By}, {"k", a.ByKey}, {"s", a.Sig}}
+	return Obj{{"m", a.ID}, {"e", a.Edited}, {"by", a.By}, {"k", a.ByKey}, {"h", a.Words}, {"s", a.Sig}}
+}
+
+// Covers says whether it is of a message that says text (what the automod reads of it) and was last edited at edited.
+func (a *AutomodApproval) Covers(edited uint64, text string) bool {
+	return a.Edited >= edited && a.Words == AutomodWords(text)
 }
 
 // AutomodApprovalFromJSON reads it from the wire; nil where a field is missing or wrong.
@@ -2022,10 +2089,11 @@ func AutomodApprovalFromJSON(j any) *AutomodApproval {
 	by, ok2 := o.Str("by")
 	k, _ := o.Str("k")
 	s, _ := o.Str("s")
-	if !ok || !ok2 || !isLowerHex(k, 66) || !isLowerHex(s, 128) {
+	h, _ := o.Str("h")
+	if !ok || !ok2 || !isLowerHex(k, 66) || !isLowerHex(h, 64) || !isLowerHex(s, 128) {
 		return nil
 	}
-	return &AutomodApproval{ID: m, Edited: e, By: by, ByKey: k, Sig: s}
+	return &AutomodApproval{ID: m, Edited: e, By: by, ByKey: k, Words: h, Sig: s}
 }
 
 // SignedIn says whether it is signed by the key it names, in the space whose chat room is room.

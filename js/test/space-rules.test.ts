@@ -317,10 +317,50 @@ test('what the automod holds is held to the signatures too', { skip }, async () 
 test("the automod's versions and times are whole numbers every library holds", () => {
   const keys = Keys.generate();
   const rules = SpaceAutomod.sign('room', AUTOMOD_DEFAULT, 1, keys).toJson();
-  const ok = AutomodApproval.sign('room', 'a1', 1, keys).toJson();
+  const ok = AutomodApproval.sign('room', 'a1', 1, 'x', keys).toJson();
   assert.ok(SpaceAutomod.fromJson(rules) && AutomodApproval.fromJson(ok));
   for (const n of [1.5, -1, 2 ** 53, '1', null]) {
     assert.equal(SpaceAutomod.fromJson({ ...rules, v: n }), null);
     assert.equal(AutomodApproval.fromJson({ ...ok, e: n }), null);
   }
+});
+
+test('an approval is of its words, and an admin put out leaves no rules behind', { skip }, async () => {
+  const owner = Keys.generate();
+  const space = Space.create('Holes', owner);
+  const room = space.chatRoom;
+  const say = (h: Hub, text: string) => h.sendRoom(room, seal(space.key, text), false);
+  const rude = 'you are a stupid bitch';
+  const [o, w, r] = [await Hub.connect(url!, owner, 't'), await Hub.connect(url!, Keys.generate(), 't'), await Hub.connect(url!, Keys.generate(), 't')];
+  await w.join(room, space.chatToken);
+  const boss = await SpaceChat.open(o, space, 'Owner');
+  const reader = await SpaceChat.open(r, space, 'Reader');
+  // The reader hears the approval and then other words under the same id and time.
+  const id = 'aa'.repeat(8);
+  say(o, JSON.stringify({ t: 'amok', a: AutomodApproval.sign(room, id, 0, rude, owner).toJson() }));
+  await sleep(300);
+  say(w, signPacket(w.keys, room, 'msg', { id, x: 'n1gg3r', at: Date.now(), n: 'W' }));
+  await sleep(400);
+  assert.deepEqual([reader.messages.length, reader.held.length], [0, 1]);
+
+  // An admin signs the highest version there is; put out, their rules go, and the owner sets others.
+  const admin = Keys.generate();
+  boss.grantAdmin(admin.id);
+  await sleep(300);
+  say(w, JSON.stringify({ t: 'automod', a: SpaceAutomod.sign(room, { ...AUTOMOD_DEFAULT, level: 'off' }, Number.MAX_SAFE_INTEGER, admin).toJson() }));
+  await sleep(400);
+  assert.equal(reader.automod.level, 'off');
+  boss.setRole(admin.id, 'member');
+  await sleep(400);
+  assert.equal(reader.automod.level, 'standard');
+  boss.setAutomod({ ...boss.automod, level: 'strict' });
+  await sleep(400);
+  assert.equal(reader.automod.level, 'strict');
+  // Said again, they change nothing, and whoever comes later is handed the owner's.
+  say(w, JSON.stringify({ t: 'automod', a: SpaceAutomod.sign(room, { ...AUTOMOD_DEFAULT, level: 'off' }, Number.MAX_SAFE_INTEGER, admin).toJson() }));
+  const l = await Hub.connect(url!, Keys.generate(), 't');
+  const late = await SpaceChat.open(l, space, 'Late');
+  await sleep(1200);
+  assert.deepEqual([reader.automod.level, late.automod.level], ['strict', 'strict']);
+  for (const h of [o, w, r, l]) h.close();
 });

@@ -24,8 +24,8 @@ lies in its range. Anything else is not that number: the packet or roster that n
 |---|---|
 | a roster's `v` and `e` | 0 … 2,147,483,647 |
 | a role's `r` | −2,147,483,648 … 2,147,483,647 |
-| a message's `at`, an edit's `ed`, an approval's `e` | 0 … 9,007,199,254,740,991 (2^53 − 1) |
-| the automod rules' `v` | 1 … 9,007,199,254,740,991 |
+| a message's `at`, an edit's `ed`, an approval's `e`, `sync?`'s `amv` and `ame` | 0 … 9,007,199,254,740,991 (2^53 − 1) |
+| the automod rules' `v` and `e` | 1 … 9,007,199,254,740,991 |
 
 A message or edit dated more than 5 minutes after the reader's clock is dropped.
 
@@ -123,9 +123,13 @@ What it finds, and its two signed packets (`automod`, `amok`), are in `automod/R
 - An unsigned message is taken as the hub says who sent it here too: the owner's and the moderators' are never looked
   at, so a relay that says one in their name isn't held back by the automod either.
 
-What this doesn't do: an approval names a message by its id and the time of its last edit, not its words, so a writer
-who signs other words under the same id and time has them let through for whoever hears those first. And rules are
-ordered by version alone: an admin who signs the highest version keeps everyone, the owner too, from setting them again.
+- An approval holds the SHA-256 of the words it lets through, so other words its writer signs under the same id and time
+  are held as if it weren't there. One without it (written before 2026-12-11) isn't read.
+- The rules have epochs, as form 2's rosters have: only the owner starts one, and rules of a later epoch win whatever
+  their versions. With a roster that no longer lets their signer set them, the rules are let go.
+
+What this doesn't do: the words are what the automod reads (a message's text, and its cards' titles, lines and fields).
+A writer who changes only what it doesn't read, as a card's link, keeps the approval.
 
 ## People here
 

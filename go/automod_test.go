@@ -3,6 +3,7 @@ package uplink
 // The automod answers ../vectors/automod.json as every Uplink library must.
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -124,7 +125,22 @@ func TestVectorAutomodSigned(t *testing.T) {
 	if got, want := string(JSON(ok.JSON())), string(JSON(approval.Get("packet"))); got != want {
 		t.Errorf("approval written back:\n got %s\nwant %s", got, want)
 	}
-	if again := SignAutomodApproval(room, ok.ID, ok.Edited, keys); again.Sig != ok.Sig {
+	text, _ := approval.Str("text")
+	if !ok.Covers(ok.Edited, text) || ok.Covers(ok.Edited, "other words") || ok.Covers(ok.Edited+1, text) {
+		t.Error("the approval covers the wrong words")
+	}
+	epoch := s.Get("epoch").(Obj)
+	e := SpaceAutomodFromJSON(epoch.Get("packet"))
+	if want, _ := epoch.Str("bytes"); e == nil || string(e.SignedBytes(room)) != want || string(JSON(e.JSON())) != string(JSON(epoch.Get("packet"))) {
+		t.Fatal("rules in an epoch not read and written alike")
+	}
+	if !e.TrustedFor(room, roster) || e.TrustedFor("another-room", roster) {
+		t.Error("rules in an epoch trusted wrongly")
+	}
+	if again := NextSpaceAutomod(room, e.Rules, nil, true, keys, uint64(e.Epoch)); again.Sig != e.Sig || again.EpochSig != e.EpochSig {
+		t.Error("rules in an epoch signed again differ")
+	}
+	if again := SignAutomodApproval(room, ok.ID, ok.Edited, text, keys); again.Sig != ok.Sig {
 		t.Errorf("RFC 6979: the approval signed again differs: %s", again.Sig)
 	}
 	if !ok.CountsFor("someone", roster) {
@@ -292,6 +308,17 @@ func kinds(es []ChatEvent) string {
 	return strings.Join(out, " ")
 }
 
+// words answers what the automod reads of the message with id, as it stands here; "kys" where it isn't yet.
+func (h *heardChat) words(id string) string {
+	if m, ok := h.held[id]; ok {
+		return AutomodText(*m)
+	}
+	if m, ok := h.byID[id]; ok {
+		return AutomodText(*m)
+	}
+	return "kys"
+}
+
 func (h *heardChat) shown(id string) bool { _, ok := h.Message(id); return ok }
 
 func (h *heardChat) heldIDs() []string {
@@ -350,7 +377,7 @@ func TestTheChatHoldsWhatTheAutomodHoldsUntilItIsLetThrough(t *testing.T) {
 	// An approval counts from the owner, as the message stood when approved.
 	stranger, _ := GenerateKeys()
 	amok := func(k *Keys, id string, edited uint64) Obj {
-		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, id, edited, k).JSON()}}
+		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, id, edited, h.words(id), k).JSON()}}
 	}
 	if got := kinds(h.hear(stranger.ID(), amok(stranger, "m2", 10))); got != "" || !slices.Contains(h.heldIDs(), "m2") {
 		t.Errorf("a stranger's approval: %s", got)
@@ -453,8 +480,8 @@ func TestACatchingUpHandsOnHeldMessagesTheirApprovalsAndTheRules(t *testing.T) {
 	h.hear(member, writes("m1", "hello", 1))
 	h.hear(member, writes("m2", "kys", 2))
 	h.hear(member, writes("m3", "you are a stupid bitch", 3))
-	h.hear(owner.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m3", 0, owner).JSON()}})
-	h.hear(owner.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "gone", 0, owner).JSON()}})
+	h.hear(owner.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m3", 0, "you are a stupid bitch", owner).JSON()}})
+	h.hear(owner.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "gone", 0, "x", owner).JSON()}})
 	h.hear(owner.ID(), Obj{{"t", "automod"}, {"a", SignSpaceAutomod(h.room, AutomodDefault(), 2, owner).JSON()}})
 
 	answer := func(amv any) []Obj {
@@ -512,7 +539,7 @@ func TestAnAmoksLotFitsOnePacket(t *testing.T) {
 	keys, _ := GenerateKeys()
 	var a []any
 	for i := range approvalLot {
-		a = append(a, SignAutomodApproval("0123456789abcdef", strings.Repeat("f", 15)+strconv.Itoa(i%10), 1765400000000, keys).JSON())
+		a = append(a, SignAutomodApproval("0123456789abcdef", strings.Repeat("f", 15)+strconv.Itoa(i%10), 1765400000000, "x", keys).JSON())
 	}
 	packet := JSON(Obj{{"t", "amoks"}, {"to", strings.Repeat("a", 32)}, {"a", a}})
 	sealed, _ := Seal(make([]byte, 32), packet)
@@ -526,7 +553,7 @@ func TestAnApprovalThatDoesntCountKeepsNoModeratorsOut(t *testing.T) {
 	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
 	member, _ := GenerateKeys()
 	amok := func(k *Keys, id string, edited uint64) Obj {
-		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, id, edited, k).JSON()}}
+		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, id, edited, h.words(id), k).JSON()}}
 	}
 	huge := uint64(1) << 52
 
@@ -664,7 +691,7 @@ func TestARosterThatMakesTheApproverAModeratorLetsThroughWhatIsHeld(t *testing.T
 	owner, _ := GenerateKeys()
 	h := automodChat(t, "me", owner, CreateSpace("Automod", owner))
 	moderator, _ := GenerateKeys()
-	h.hear(moderator.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m1", 0, moderator).JSON()}})
+	h.hear(moderator.ID(), Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m1", 0, "kys", moderator).JSON()}})
 	if got := kinds(h.hear("1111111111111111111111111111111a", writes("m1", "kys", 1))); got != "HeldEvent" {
 		t.Fatalf("before: %s", got)
 	}
@@ -678,7 +705,7 @@ func TestARosterThatMakesTheApproverAModeratorLetsThroughWhatIsHeld(t *testing.T
 func TestTheAutomodsVersionsAndTimesAreWholeNumbersEveryLibraryHolds(t *testing.T) {
 	keys, _ := GenerateKeys()
 	rules := string(JSON(SignSpaceAutomod("room", AutomodDefault(), 1, keys).JSON()))
-	ok := string(JSON(SignAutomodApproval("room", "a1", 1, keys).JSON()))
+	ok := string(JSON(SignAutomodApproval("room", "a1", 1, "x", keys).JSON()))
 	read := func(text string) any { v, _ := ParseJSON([]byte(text)); return v }
 	if SpaceAutomodFromJSON(read(rules)) == nil || AutomodApprovalFromJSON(read(ok)) == nil {
 		t.Fatal("not read at all")
@@ -735,7 +762,7 @@ func TestWhatTheAutomodHoldsIsHeldToTheSignaturesToo(t *testing.T) {
 		t.Errorf("edits: %q %q %q", a, b, c)
 	}
 	// Let through, it is shown, and the comment after it.
-	ok := Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m1", 0, owner).JSON()}}
+	ok := Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m1", 0, rude, owner).JSON()}}
 	if got := hear(owner.ID(), string(JSON(ok))); got != "ReleasedEvent MessageEvent MessageEvent" {
 		t.Errorf("let through: %s", got)
 	}
@@ -754,5 +781,83 @@ func TestWhatTheAutomodHoldsIsHeldToTheSignaturesToo(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "m1 "+rude+" true|m2 have a nice day true|m3 well said true" || len(late.Held()) != 0 {
 		t.Errorf("a latecomer has %v, %d held", got, len(late.Held()))
+	}
+}
+
+func TestAnApprovalLetsThroughOnlyTheWordsItWasGivenFor(t *testing.T) {
+	owner, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Holes", owner))
+	member := "1111111111111111111111111111111a"
+	ok := func(text string) Obj {
+		return Obj{{"t", "amok"}, {"a", SignAutomodApproval(h.room, "m1", 0, text, owner).JSON()}}
+	}
+	// The approval comes first, then other words its writer signed under the same id and time; then it comes again.
+	h.hear(owner.ID(), ok("you are a stupid bitch"))
+	if got := kinds(h.hear(member, writes("m1", "n1gg3r", 1))); got != "HeldEvent" {
+		t.Errorf("other words: %s", got)
+	}
+	if got := kinds(h.hear(owner.ID(), ok("you are a stupid bitch"))); got != "" || h.shown("m1") {
+		t.Errorf("said again: %s", got)
+	}
+	if got := kinds(h.hear(owner.ID(), ok("n1gg3r"))); got != "ReleasedEvent MessageEvent" {
+		t.Errorf("one of its own words: %s", got)
+	}
+}
+
+func TestNoAdminsVersionKeepsTheOwnerFromSettingTheRules(t *testing.T) {
+	owner, _ := GenerateKeys()
+	admin, _ := GenerateKeys()
+	second, _ := GenerateKeys()
+	h := automodChat(t, "me", owner, CreateSpace("Holes", owner))
+	level := func(l AutomodLevel) AutomodRules { r := AutomodDefault(); r.Level = l; return r }
+	next := func(l AutomodLevel, before *SpaceAutomod, k *Keys, now uint64) *SpaceAutomod {
+		return NextSpaceAutomod(h.room, level(l), before, k == owner, k, now)
+	}
+	tell := func(a *SpaceAutomod) AutomodLevel {
+		h.hear("hub", Obj{{"t", "automod"}, {"a", a.JSON()}})
+		return h.Automod().Level
+	}
+	both := h.Roster().Next()
+	both.GrantAdmin(owner, admin.ID())
+	both.GrantAdmin(owner, second.ID())
+	both = both.SignedBy(owner)
+	h.hear(owner.ID(), Obj{{"t", "roster"}, {"r", both.JSON()}})
+
+	// An admin at the highest version: no other admin goes past it, the owner does.
+	top := SignSpaceAutomod(h.room, level(AutomodOff), TimeMost, admin)
+	if got := tell(top); got != AutomodOff || next(AutomodStrict, top, second, 1000) != nil {
+		t.Fatalf("at the highest version: %s", got)
+	}
+	first := next(AutomodStrict, top, owner, 1000)
+	if got := tell(first); got != AutomodStrict || first.Epoch != 1000 || first.Version != 1 {
+		t.Errorf("the owner's: %s", got)
+	}
+	// Nobody else starts an epoch, nor moves the owner's to another number, or to another space.
+	es := func(k *Keys, room string) string {
+		return hex.EncodeToString(k.Sign(SpaceAutomodEpochMessage(k.PublicHex(), room, 2000)))
+	}
+	for _, sig := range []string{es(admin, h.room), first.EpochSig, es(owner, "another")} {
+		if got := tell(signSpaceAutomodIn(h.room, level(AutomodOff), 1, 2000, sig, admin)); got != AutomodStrict {
+			t.Errorf("an epoch not the owner's: %s", got)
+		}
+	}
+	// An admin goes on in the owner's epoch; an owner whose clock is behind still goes past it.
+	on := next(AutomodRelaxed, first, admin, 5000)
+	if got := tell(on); got != AutomodRelaxed || on.Epoch != 1000 || on.Version != 2 || next(AutomodOff, on, owner, 10).Epoch != 1001 {
+		t.Errorf("an admin's next: %s", got)
+	}
+	// Their signer put out: the rules are let go, here as for a newcomer; the next admin goes on from them.
+	out := both.Next()
+	delete(out.Assigned, admin.ID())
+	delete(out.AdminGrants, admin.ID())
+	if got := kinds(h.hear(owner.ID(), Obj{{"t", "roster"}, {"r", out.SignedBy(owner).JSON()}})); got != "RosterEvent AutomodEvent" {
+		t.Errorf("put out: %s", got)
+	}
+	if h.Automod().Level != AutomodStandard || h.automodGone == nil || tell(on) != AutomodStandard {
+		t.Error("rules of one put out not let go")
+	}
+	after := next(AutomodOff, h.automodGone, second, 5000)
+	if got := tell(after); got != AutomodOff || after.Epoch != 1000 || after.Version != 3 || h.automodGone != nil {
+		t.Errorf("the next admin's: %s", got)
 	}
 }

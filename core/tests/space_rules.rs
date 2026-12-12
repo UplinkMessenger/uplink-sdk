@@ -518,7 +518,7 @@ fn the_automods_versions_and_times_are_whole_numbers_every_library_holds() {
     use uplink_core::{AutomodApproval, AutomodRules, SpaceAutomod};
     let keys = Keys::generate();
     let rules = SpaceAutomod::sign("room", AutomodRules::default(), 1, &keys).to_json();
-    let ok = AutomodApproval::sign("room", "a1", 1, &keys).to_json();
+    let ok = AutomodApproval::sign("room", "a1", 1, "x", &keys).to_json();
     assert!(SpaceAutomod::from_json(&rules).is_some() && AutomodApproval::from_json(&ok).is_some());
     for n in ["1.0", "1e0", "-1", "9007199254740992", "\"1\""] {
         let n: Value = serde_json::from_str(n).unwrap();
