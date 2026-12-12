@@ -316,6 +316,57 @@ void main() {
     expect(chatO.roster.canManage(a.id), isTrue);
   }, skip: skip);
 
+  test("an unsigned deletion counts only from above, and never of what whoever runs the chat signed", () async {
+    final k = [for (var i = 0; i < 8; i++) Keys.generate()];
+    final [owner, a, b, mod, mod2, banned, v, v2] = k;
+    final space = Space.create('Deletions', owner);
+    final room = space.chatRoom;
+    final chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+    for (final x in [a, b, banned]) {
+      chatO.grantAdmin(x.id);
+    }
+    chatO.setRole(mod.id, Role.moderator);
+    chatO.setRole(mod2.id, Role.moderator);
+    chatO.updateRoster((r) => r.banned.add(banned.id));
+    final chatR = await SpaceChat.open(await connect(), space, 'Reader');
+    for (var i = 0; i < 50 && chatR.roster.sig != chatO.roster.sig; i++) {
+      await sleep(100);
+    }
+    expect(chatR.roster.sig, chatO.roster.sig);
+    final relay = await stranger(space);
+    final at = <Keys, Hub>{};
+    for (final x in k) {
+      at[x] = await connect(x);
+      await at[x]!.join(room, space.chatToken);
+    }
+    var n = 16;
+    Future<bool> taken(Keys by, Keys writer, {bool signed = false}) async {
+      final m = id(n++), mark = id(n++);
+      final here = message(chatR, m);
+      say(relay, space, signPacket(writer, room, 'msg', msg(m, 'words of mine', now())));
+      await here;
+      final after = message(chatR, mark);
+      say(at[by]!, space, signed ? signPacket(by, room, 'del', {'id': m}) : jsonEncode({'t': 'del', 'id': m}));
+      say(by == banned ? relay : at[by]!, space, signPacket(v2, room, 'msg', msg(mark, 'after it', now())));
+      await after;
+      return !chatR.messages.any((x) => x.id == m);
+    }
+
+    for (final by in [owner, a, mod]) {
+      expect(await taken(by, v), isTrue);
+      expect(await taken(by, owner), isFalse);
+    }
+    for (final by in [v, v2, banned]) {
+      expect(await taken(by, v), isFalse);
+    }
+    for (final one in [a, mod]) {
+      for (final by in [owner, b, mod2, one]) {
+        expect(await taken(by, one), isFalse);
+      }
+      expect(await taken(owner, one, signed: true), isTrue);
+    }
+  }, skip: skip);
+
   test('a hub with only the old sign-in, or a short number, is refused', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

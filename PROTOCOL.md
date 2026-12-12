@@ -107,7 +107,17 @@ A message (`msg`), an edit (`edit`), a deletion (`del`) and a kick (`kick`) are 
 - `sl`, `sh` and `se` in a packet are the app's own signatures, in another form. A library passes over them and writes
   no field by those names.
 - A signed packet whose writer is banned is dropped, whoever sent it on.
-- A signed message is edited only by a signed edit from its writer, deleted only by a signed deletion.
+- A signed message is edited only by a signed edit from its writer. It is deleted by a signed deletion, from its writer
+  or from the owner or somebody above its writer who may manage messages.
+- **An unsigned deletion** of a signed message counts too, as the app signs none yet: only where the hub says it came
+  from the owner, or from somebody above the message's writer who may manage messages. It never counts from the writer,
+  nor of a message by whoever runs the chat: the owner, and anyone not banned who may manage messages, may change the
+  roster, or has a role of rank 20 (a moderator's) or more. It is one message a packet, as a signed one, and isn't taken
+  from a history.
+  **What this costs:** who sent it is only the hub's word. A dishonest relay can take any other writer's messages away
+  from whoever reads through it, as many as it likes, in the owner's name. It could leave them out already; now it can
+  also take away what is on the screen. It can't change words, write in anybody's name, or take away what the owner, the
+  admins and the moderators signed.
 - An edit is taken only where its `ed` is later than the message's last edit, and only of words: a poll (`pl`), a
   sticker (`st`), a plugin's note (`pn`) and a voice message (`vo` 1) aren't edited.
 - An edit or a deletion of a message that isn't here is passed over, not kept for it.
@@ -153,7 +163,7 @@ What it finds, and its two signed packets (`automod`, `amok`), are in `automod/R
   thread's post shown. A comment on a post that is held waits as if the post weren't here, and is looked at when the
   post is let through.
 - A held message is changed as a shown one is: where it was signed, only by its writer's signed edit, later than its
-  last, or a signed deletion. It is looked at again after an edit.
+  last, or a deletion as above. It is looked at again after an edit.
 - A held message goes in a history as any other, its packet and its latest edit's; then the approvals (`amoks`).
 - Names are cut before they are looked at, and words too: what is read is what would be shown.
 - An unsigned message is taken as the hub says who sent it here too: the owner's and the moderators' are never looked

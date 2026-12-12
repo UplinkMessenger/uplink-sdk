@@ -1097,13 +1097,7 @@ class SpaceChat {
         final id = m['id'];
         if (id is! String) break;
         final msg = _byId[id] ?? _held[id]?.message;
-        if (msg != null &&
-            (signed || !msg.signed) &&
-            (msg.from == writer ||
-                roster.isOwner(writer) ||
-                (roster.can(writer, Perm.manageMessages) && roster.outranks(writer, msg.from)))) {
-          _drop(id);
-        }
+        if (msg != null && _mayDelete(roster, writer, signed, msg)) _drop(id);
       case 'roster':
         final r = Roster.fromJson(m['r']);
         if (r != null && r.replaces(roster) && r.trustedIn(space.owner, room)) _takeRoster(r);
@@ -1199,3 +1193,16 @@ class SpaceChat {
 
 /// Crypto's [open]: inside [SpaceChat] the word is its own.
 Uint8List? _openSealed(List<int> key, List<int> sealed) => open(key, sealed);
+
+/// Whether [by] may take [m] away: its writer, the owner, or one above them with the right to manage messages. The app
+/// signs no deletion yet, so an unsigned one, whose sender is only the relay's word, counts of a signed message too, but
+/// never from its writer, and never of one by whoever runs the chat ([_runsChat]).
+bool _mayDelete(Roster r, String by, bool signed, Message m) {
+  if (by == m.from) return signed || !m.signed;
+  final above = r.isOwner(by) || (r.can(by, Perm.manageMessages) && r.outranks(by, m.from));
+  return above && (signed || !m.signed || !_runsChat(r, m.from));
+}
+
+/// The owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or above.
+bool _runsChat(Roster r, String id) =>
+    r.isOwner(id) || (!r.banned.contains(id) && (r.can(id, Perm.manageMessages) || r.canManage(id) || r.roleOf(id).rank >= 20));

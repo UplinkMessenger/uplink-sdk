@@ -467,3 +467,63 @@ test("a ban takes an admin's role, and only the owner lifts one that left it", {
   chatO.unban(a.id);
   assert.ok(chatO.roster.canManage(a.id));
 });
+
+test("an unsigned deletion, as the app's are, counts only from above, and never of what whoever runs the chat signed", { skip }, async () => {
+  const [owner, a, b, mod, mod2, gone, banned, v, v2] = Array.from({ length: 9 }, () => Keys.generate());
+  const space = Space.create('Deletions', owner!);
+  const room = space.chatRoom;
+  const chatO = await SpaceChat.open(await connect(owner), space, 'Owner');
+  for (const k of [a, b, gone, banned]) chatO.grantAdmin(k!.id);
+  for (const k of [mod, mod2]) chatO.setRole(k!.id, Role.MODERATOR);
+  chatO.setRole(gone!.id, Role.MEMBER);
+  chatO.ban(banned!.id);
+  const chatR = await SpaceChat.open(await connect(), space, 'Reader');
+  for (let i = 0; i < 50 && chatR.roster.sig !== chatO.roster.sig; i++) await sleep(100);
+  assert.equal(chatR.roster.sig, chatO.roster.sig);
+  const relay = await stranger(space);
+  const as = new Map<Keys, Hub>();
+  for (const k of [owner, a, b, mod, mod2, gone, banned, v, v2]) {
+    const h = await connect(k);
+    await h.join(room, space.chatToken);
+    as.set(k!, h);
+  }
+  let n = 100;
+  // Whether `by`'s deletion, unsigned or signed, of what `writer` signed is taken.
+  const taken = async (by: Keys, writer: Keys, signed = false) => {
+    const [m, mark] = [id(n++), id(n++)];
+    const here = hears(chatR, m);
+    say(relay, space, signPacket(writer, room, 'msg', { ...msg(0, 'words of mine'), id: m }));
+    await here;
+    const after = hears(chatR, mark);
+    const h = as.get(by)!;
+    say(h, space, signed ? signPacket(by, room, 'del', { id: m }) : JSON.stringify({ t: 'del', id: m }));
+    say(h, space, signPacket(v2!, room, 'msg', { ...msg(0, 'after it'), id: mark }));
+    if (by === banned) say(relay, space, signPacket(v2!, room, 'msg', { ...msg(0, 'after it'), id: mark }));
+    await after;
+    return !chatR.messages.some((x) => x.id === m);
+  };
+  for (const by of [owner!, a!, mod!]) assert.ok(await taken(by, v!), 'a visitor, from above');
+  for (const by of [v2!, v!, gone!, banned!]) assert.ok(!(await taken(by, v!)), 'a visitor, from no one above; nor from itself');
+  for (const one of [a!, mod!]) {
+    for (const by of [owner!, b!, mod2!, one]) assert.ok(!(await taken(by, one)), 'an admin or a moderator, from anyone');
+    assert.ok(await taken(owner!, one, true), 'and signed, from the owner');
+  }
+  for (const by of [a!, mod!, owner!]) assert.ok(!(await taken(by, owner!)), 'the owner, from anyone');
+  assert.ok(await taken(owner!, gone!) && (await taken(a!, gone!)), 'who runs it no longer');
+
+  // A flood: one message a packet, whatever it says, and nothing from a history.
+  const ids = Array.from({ length: 40 }, () => id(n++));
+  const all = hears(chatR, ids[39]!);
+  for (const m of ids) say(relay, space, signPacket(v!, room, 'msg', { ...msg(0, 'one of many'), id: m }));
+  await all;
+  const end = hears(chatR, id(n));
+  const o = as.get(owner!)!;
+  for (const x of [{ t: 'del', id: ids }, { t: 'del', ids }, { t: 'del', id: '*' }, { t: 'dels', d: ids }, { t: 'hist', m: ids.map((m) => ({ t: 'del', id: m, f: owner!.id, p: JSON.stringify({ t: 'del', id: m }) })) }])
+    say(o, space, JSON.stringify(x));
+  for (const m of ids) say(as.get(v2!)!, space, JSON.stringify({ t: 'del', id: m }));
+  say(o, space, JSON.stringify({ t: 'del', id: ids[0] }));
+  await sleep(500);
+  say(o, space, signPacket(v2!, room, 'msg', { ...msg(0, 'the end'), id: id(n) }));
+  await end;
+  assert.deepEqual(ids.filter((m) => !chatR.messages.some((x) => x.id === m)), [ids[0]]);
+});

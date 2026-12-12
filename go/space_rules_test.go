@@ -442,3 +442,39 @@ func TestABanTakesAnAdminsRole(t *testing.T) {
 		t.Fatal("the owner could not leave them an admin")
 	}
 }
+
+func TestAnUnsignedDeletionCountsOnlyFromAbove(t *testing.T) {
+	owner, _ := GenerateKeys()
+	me := owner.ID()
+	r := FirstRosterIn(owner.PublicHex(), KindText, "room")
+	r.Assigned = map[string]string{"mod": RoleModerator, "mod2": RoleModerator}
+	for _, id := range []string{"admin", "admin2", "banned"} {
+		r.GrantAdmin(owner, id)
+	}
+	r.Banned = map[string]bool{"banned": true}
+	check := func(want bool, by, of string, bySigned, mSigned bool) {
+		t.Helper()
+		if mayDelete(r, by, bySigned, &Message{From: of, Signed: mSigned}) != want {
+			t.Errorf("by %s (signed %v), of %s (signed %v): not %v", by, bySigned, of, mSigned, want)
+		}
+	}
+	for _, by := range []string{me, "admin", "mod"} {
+		check(true, by, "v", false, true)
+		check(false, by, me, false, true)
+	}
+	for _, by := range []string{"v", "v2", "banned"} {
+		check(false, by, "v", false, true)
+	}
+	// What whoever runs the chat signed: by a signed word alone.
+	for _, of := range []string{"admin", "mod"} {
+		for _, by := range []string{me, "admin2", "mod2", of} {
+			check(false, by, of, false, true)
+		}
+		check(true, me, of, true, true)
+		check(true, me, of, false, false)
+	}
+	check(true, me, "banned", false, true)
+	check(true, "v", "v", true, true)
+	check(false, "v2", "v", true, true)
+	check(false, "mod", "mod2", true, true)
+}

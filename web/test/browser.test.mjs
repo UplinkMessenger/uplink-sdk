@@ -492,6 +492,31 @@ test("an owner's unsigned message says its tag is unverified, and never goes und
   oh.close();
 });
 
+test('the owner, writing in the app, takes a visitor\'s message off the page, and nobody takes the owner\'s signed post off it so', { skip, timeout: 60_000 }, async () => {
+  const { Hub, Keys, Space, SpaceChat, seal } = await import('../../js/src/index.ts');
+  const owner = Keys.generate();
+  const space = Space.create('Signals', owner);
+  const oh = await Hub.connect(HUB, owner, 'leader');
+  const leader = await SpaceChat.open(oh, space, 'Leader');
+  const a = await visitor(space.link, 'Ann');
+  const b = await visitor(space.link, 'Ben');
+  const heard = leader.next((e) => (e.type === 'message' ? e.message : undefined), 8000);
+  await say(a, 'something rude');
+  const m = await heard;
+  assert.ok(m.signed);
+  await b.chat.locator('.row:has-text("something rude")').waitFor();
+  const post = await leader.send('signed words');
+  await b.chat.locator('.row:has-text("signed words")').waitFor();
+  // As the app says a deletion today, with no signature.
+  for (const id of [post.id, m.id]) oh.sendRoom(space.chatRoom, seal(space.key, JSON.stringify({ t: 'del', id })), true);
+  for (const v of [a, b]) {
+    await v.chat.locator('.row:has-text("something rude")').waitFor({ state: 'detached', timeout: 8000 });
+    assert.equal(await v.chat.locator('.row:has-text("signed words")').count(), 1);
+  }
+  leader.close();
+  oh.close();
+});
+
 test('a visitor who comes back holds the owner\'s roster, not a removed admin\'s own, whatever another tab hears', { skip, timeout: 120_000 }, async () => {
   const { Hub, Keys, Role, Roster, Space, SpaceChat, seal, stringify } = await import('../../js/src/index.ts').then(async (m) => ({ ...m, ...(await import('../../js/src/json.ts')) }));
   const owner = Keys.generate();

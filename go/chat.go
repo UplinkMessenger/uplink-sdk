@@ -299,10 +299,20 @@ func (m *Message) edit(from string, signed bool, e wordsEdit) bool {
 }
 
 // mayDelete says whether by may take m away: its writer, the owner, or one above them with the right to manage
-// messages; a signed message only by a signed word.
+// messages. The app signs no deletion yet, so an unsigned one, whose sender is only the relay's word, counts of a signed
+// message too, but never from its writer, and never of one by whoever runs the chat (runsChat).
 func mayDelete(r *Roster, by string, signed bool, m *Message) bool {
-	return (signed || !m.Signed) &&
-		(by == m.From || r.IsOwner(by) || (r.Can(by, PermManageMessages) && r.Outranks(by, m.From)))
+	if by == m.From {
+		return signed || !m.Signed
+	}
+	above := r.IsOwner(by) || (r.Can(by, PermManageMessages) && r.Outranks(by, m.From))
+	return above && (signed || !m.Signed || !runsChat(r, m.From))
+}
+
+// runsChat is the owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or
+// above.
+func runsChat(r *Roster, id string) bool {
+	return r.IsOwner(id) || (!r.Banned[id] && (r.Can(id, PermManageMessages) || r.CanManage(id) || r.RoleOf(id).Rank >= 20))
 }
 
 func (m *Message) copy() Message {

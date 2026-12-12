@@ -30,6 +30,11 @@ admin and can hide messages, shut that visitor out or change what the automod ho
 ends when the owner's roster is heard, which the relay hands out while it is among the space's newest packets: in a busy
 space, open the dashboard now and then, which says it again.
 
+Uplink's app and Uplink Admin don't sign their deletions yet, so the chat takes the relay's word that the owner or a
+moderator sent one. A dishonest relay could use that to hide visitors' messages from the people reading through it, also
+ones already on the screen. It can't change what anyone wrote, write in their name, or hide what the owner, the admins and
+the moderators signed here.
+
 The link is in the page, so anyone who can read the page can read the chat. That is what a site's chat is for; for
 anything private, use a space whose link you don't publish.
 

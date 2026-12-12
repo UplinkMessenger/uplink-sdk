@@ -1539,13 +1539,9 @@ impl SpaceChat {
                 let ok = {
                     let s = self.state.lock().unwrap();
                     let held = s.held.get(id).map(|(_, h)| &h.message);
-                    s.get(id).or(held).map(|msg| {
-                        (signed || !msg.signed)
-                            && (msg.from == writer
-                                || roster.is_owner(&writer)
-                                || (roster.can(&writer, Perm::ManageMessages)
-                                    && roster.outranks(&writer, &msg.from)))
-                    })
+                    s.get(id)
+                        .or(held)
+                        .map(|msg| may_delete(&roster, &writer, signed, msg))
                 };
                 if ok == Some(true) {
                     self.drop_message(id);
@@ -1720,9 +1716,64 @@ impl SpaceChat {
     }
 }
 
+/// Whether `by` may take `m` away: its writer, the owner, or one above them with the right to manage messages. The app
+/// signs no deletion yet, so an unsigned one, whose sender is only the relay's word, counts of a signed message too, but
+/// never from its writer, and never of one by whoever runs the chat ([runs_chat]).
+fn may_delete(r: &Roster, by: &str, signed: bool, m: &Message) -> bool {
+    if by == m.from {
+        return signed || !m.signed;
+    }
+    let above = r.is_owner(by) || (r.can(by, Perm::ManageMessages) && r.outranks(by, &m.from));
+    above && (signed || !m.signed || !runs_chat(r, &m.from))
+}
+
+/// The owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or above.
+fn runs_chat(r: &Roster, id: &str) -> bool {
+    r.is_owner(id)
+        || (!r.banned.contains(id)
+            && (r.can(id, Perm::ManageMessages) || r.can_manage(id) || r.role_of(id).rank >= 20))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Keys, Role, SpaceKind};
+
+    #[test]
+    fn an_unsigned_deletion_counts_only_from_above_and_never_of_what_whoever_runs_the_chat_signed()
+    {
+        let owner = Keys::generate();
+        let me = owner.id();
+        let mut r = Roster::first_in(&owner.public_hex(), SpaceKind::Text, "room");
+        for id in ["admin", "admin2", "banned"] {
+            r.grant_admin(&owner, id);
+        }
+        for id in ["mod", "mod2"] {
+            r.assigned.insert(id.into(), Role::MODERATOR.into());
+        }
+        r.banned.insert("banned".into());
+        let mut m =
+            Message::from_json(&json!({"id": "a1", "x": "x", "at": 1, "n": "N"}), "v").unwrap();
+        let mut may = |by: &str, of: &str, by_signed: bool, m_signed: bool| {
+            (m.from, m.signed) = (of.into(), m_signed);
+            may_delete(&r, by, by_signed, &m)
+        };
+        for by in [me.as_str(), "admin", "mod"] {
+            assert!(may(by, "v", false, true), "a visitor's, by {by}");
+            assert!(!may(by, &me, false, true), "the owner's, by {by}");
+        }
+        for by in ["v", "v2", "banned"] {
+            assert!(!may(by, "v", false, true), "a visitor's, by {by}");
+        }
+        for of in ["admin", "mod"] {
+            for by in [me.as_str(), "admin2", "mod2", of] {
+                assert!(!may(by, of, false, true), "{of}'s, by {by}");
+            }
+            assert!(may(&me, of, true, true) && may(&me, of, false, false));
+        }
+        assert!(may(&me, "banned", false, true) && may("v", "v", true, true));
+        assert!(!may("v2", "v", true, true) && !may("mod", "mod2", true, true));
+    }
 
     #[test]
     fn a_history_says_the_words_as_last_edited() {

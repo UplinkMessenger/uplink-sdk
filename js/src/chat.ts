@@ -278,6 +278,22 @@ export type ChatEvent =
 
 const order = (a: Message, b: Message) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/**
+ * Whether `by` may take `m` away: its writer, the owner, or one above them with the right to manage messages. The app
+ * signs no deletion yet, so an unsigned one, whose sender is only the relay's word, counts of a signed message too, but
+ * never from its writer, and never of one by whoever runs the chat ({@link runsChat}).
+ */
+function mayDelete(r: Roster, by: string, signed: boolean, m: Message): boolean {
+  if (by === m.from) return signed || !m.signed;
+  const above = r.isOwner(by) || (r.can(by, 'manageMessages') && r.outranks(by, m.from));
+  return above && (signed || !m.signed || !runsChat(r, m.from));
+}
+
+/** The owner, and who isn't banned and may manage messages, changes the roster or ranks with a moderator or above. */
+function runsChat(r: Roster, id: string): boolean {
+  return r.isOwner(id) || (!r.banned.has(id) && (r.can(id, 'manageMessages') || r.canManage(id) || r.roleOf(id).rank >= 20));
+}
+
 /** A space's chat, open: joined on the hub, hearing and saying. */
 export class SpaceChat {
   readonly hub: Hub;
@@ -946,14 +962,7 @@ export class SpaceChat {
       }
       case 'del': {
         const msg = typeof m.id === 'string' ? (this.#byId.get(m.id) ?? this.#held.get(m.id)?.message) : undefined;
-        if (
-          msg &&
-          (signed || !msg.signed) &&
-          (msg.from === writer ||
-            roster.isOwner(writer) ||
-            (roster.can(writer, 'manageMessages') && roster.outranks(writer, msg.from)))
-        )
-          this.#drop(msg.id);
+        if (msg && mayDelete(roster, writer, signed, msg)) this.#drop(msg.id);
         break;
       }
       case 'roster': {
