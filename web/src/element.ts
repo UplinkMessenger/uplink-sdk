@@ -588,7 +588,7 @@ export class UplinkChat extends HTMLElement {
       const m = row.message;
       const quoted = m.replyTo ? this.#store.get(m.replyTo) : undefined;
       const count = threads.get(m.id)?.count ?? 0;
-      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}|${count}|${m.automod?.action ?? ''}`;
+      const sig = `${v}|${row.head}|${row.day}|${m.text}|${m.edited}|${m.name}|${quoted?.text ?? ''}|${m.embeds.length}|${count}|${m.automod?.action ?? ''}|${m.signed}`;
       let e = this.#rowEls.get(m.id);
       if (!e || e.dataset.sig !== sig) {
         e = this.#rowEl(row, live, quoted, m === root ? null : count);
@@ -650,7 +650,9 @@ export class UplinkChat extends HTMLElement {
     const role = r?.roleOf(m.from);
     if (role?.color) name.style.color = role.color;
     const tagText = r?.isOwner(m.from) ? 'Owner' : role && role.rank >= 20 ? role.name : '';
-    const tag = tagText ? el('span', { class: 'tag', textContent: tagText }) : null;
+    // Unsigned, as the app's messages still are, it is theirs only by the relay's word, and the tag says so.
+    const tag = tagText ? el('span', { class: 'tag', textContent: m.signed ? tagText : `${tagText} · unverified` }) : null;
+    if (tag && !m.signed) tag.title = 'Not signed by its writer: the relay says who sent it.';
     const time = el('span', { class: 'time', textContent: model.timeLabel(m.at) });
     time.title = new Date(m.at).toLocaleString();
     if (live) e.append(name, tag ?? '');

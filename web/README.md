@@ -126,7 +126,8 @@ uplink-chat {
 }
 ```
 
-Role colours set in the space show on names, and owners, admins and moderators carry a tag.
+Role colours set in the space show on names, and owners, admins and moderators carry a tag. On a message its writer
+didn't sign, as the app's aren't yet, the tag reads "Owner · unverified": who wrote it is then the relay's word.
 
 ## The dashboard
 

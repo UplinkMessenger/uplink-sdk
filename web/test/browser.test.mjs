@@ -470,3 +470,24 @@ test("after a reconnect, nobody but its writer changes a post still on screen, w
   bh.close();
   oh.close();
 });
+
+test("an owner's unsigned message says its tag is unverified, and never goes under a signed one's name", { skip, timeout: 60_000 }, async () => {
+  const { Hub, Keys, Space, SpaceChat, seal } = await import('../../js/src/index.ts');
+  const owner = Keys.generate();
+  const space = Space.create('Signals', owner);
+  const oh = await Hub.connect(HUB, owner, 'leader');
+  const leader = await SpaceChat.open(oh, space, 'Leader');
+  const v = await visitor(space.link, 'Visitor');
+  await leader.send('signed words');
+  // As the app says one today.
+  oh.sendRoom(space.chatRoom, seal(space.key, JSON.stringify({ t: 'msg', id: 'a1', x: 'unsigned words', at: Date.now(), n: 'Leader' })), true);
+  await v.chat.locator('.row:has-text("unsigned words")').waitFor();
+  await leader.send('signed again');
+  const tag = (words) => v.chat.locator(`.row:has(.text:text-is("${words}")) .tag`).innerText({ timeout: 5000 });
+  assert.equal(await tag('signed words'), 'Owner');
+  assert.equal(await tag('unsigned words'), 'Owner · unverified');
+  assert.equal(await tag('signed again'), 'Owner');
+  if (process.env.SHOT) await v.page.screenshot({ path: process.env.SHOT });
+  leader.close();
+  oh.close();
+});

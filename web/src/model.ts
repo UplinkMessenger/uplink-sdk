@@ -95,7 +95,8 @@ export const RUN_MS = 5 * 60_000;
 
 /**
  * The messages as rows: runs by one writer within {@link RUN_MS}, and a day's name over its first. `apart`: each its own
- * (a feed's posts), every one with its writer's name.
+ * (a feed's posts), every one with its writer's name. A run is all signed or all not, so that what is said of the one
+ * under the name is true of those after it.
  */
 export function rows(messages: readonly Message[], now = Date.now(), apart = false): Row[] {
   const out: Row[] = [];
@@ -108,6 +109,7 @@ export function rows(messages: readonly Message[], now = Date.now(), apart = fal
       !prev ||
       prev.from !== m.from ||
       prev.name !== m.name ||
+      prev.signed !== m.signed ||
       m.at - prev.at > RUN_MS ||
       m.replyTo != null;
     out.push({ message: m, head, day: newDay ? dayLabel(m.at, now) : null });
